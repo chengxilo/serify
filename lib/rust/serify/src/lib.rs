@@ -1542,10 +1542,6 @@ fn xor_flip(buf: &mut [u8]) {
 // field_map_diffs and detect_zero_copy are crate-private: detect_zero_copy
 // XOR-flips its buffer argument in place with no synchronization, which is safe
 // only because the NDJSON loop that calls it is strictly sequential.
-//
-// json_field_diffs and detect_output_zero_copy carry no such risk and are unused
-// within the crate; they stay `pub` so they do not trip the dead_code lint CI
-// runs with `-D warnings`.
 
 /// Compare two FieldMaps and return the list of top-level keys that differ.
 #[cfg(feature = "worker")]
@@ -1561,32 +1557,6 @@ pub(crate) fn field_map_diffs(before: &FieldMap, after: &FieldMap) -> Vec<String
     for k in after.fields.keys() {
         if !before.fields.contains_key(k) {
             diffs.push(k.clone());
-        }
-    }
-    diffs.sort();
-    diffs
-}
-
-/// Compare two JSON objects and return the list of top-level keys that differ.
-#[cfg(feature = "worker")]
-pub fn json_field_diffs(before: &Value, after: &Value) -> Vec<String> {
-    let mut diffs = Vec::new();
-    if let (Some(b), Some(a)) = (before.as_object(), after.as_object()) {
-        for (k, bv) in b {
-            match a.get(k) {
-                Some(av) if bv != av => {
-                    diffs.push(k.clone());
-                }
-                None => {
-                    diffs.push(k.clone());
-                }
-                _ => {}
-            }
-        }
-        for k in a.keys() {
-            if !b.contains_key(k) {
-                diffs.push(k.clone());
-            }
         }
     }
     diffs.sort();
@@ -1612,27 +1582,6 @@ pub(crate) fn detect_zero_copy(fm: &mut FieldMap, buf: &mut [u8]) -> Vec<String>
 
     // Restore pristine values (aliasing fields become owned copies).
     *fm = snap;
-
-    aliased
-}
-
-/// XOR-flip the returned buffer and detect which model fields changed
-/// (indicating the serializer output aliases model memory). Flips back after.
-/// Returns the list of top-level field names showing output zero-copy.
-#[cfg(feature = "worker")]
-pub fn detect_output_zero_copy(fm: &FieldMap, buf: &mut [u8]) -> Vec<String> {
-    if buf.is_empty() {
-        return vec![];
-    }
-
-    let before_snap = fm.clone();
-
-    xor_flip(buf);
-
-    let aliased = field_map_diffs(&before_snap, fm);
-
-    // Flip back (involutive — restores any aliased model memory too).
-    xor_flip(buf);
 
     aliased
 }
