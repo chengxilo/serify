@@ -37,6 +37,8 @@ Understanding this split is essential — they are different audiences with thei
      - The `empty` and `no_payload` cases are deliberately quiet: there is nothing to alias in an empty string and nothing to release in an empty buffer. A finding depends on the data, not only the code — do not "fix" those silences.
    - There is **no `serify init` / `templates/` scaffolding** — it was removed and will be rebuilt once libraries/protocol stabilize; new workers start by copying an `examples/appdata/<lang>` worker (into `examples/appdata/`, so its `../../../lib/<lang>` path still resolves).
 
+**License headers:** every source file starts with two lines, `Copyright 2026 Chengxi Luo` and `SPDX-License-Identifier: Apache-2.0`, in that file's comment syntax — not the full Apache boilerplate. The `LICENSE` files carry the text.
+
 **Go and Rust are the reference implementations.** When changing protocol or library behavior, update Go (`lib/go/serify`) and Rust (`lib/rust/`) first, then propagate to the other languages. All 9 libraries are currently at parity for core features (audit, `map<K,V>`, `sum<...>`, FieldMap types), at the FieldMap boundary and through the model path alike — the latter only since the fix described in the next section.
 
 ## Audit on the model path
