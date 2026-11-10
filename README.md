@@ -743,10 +743,10 @@ passes all three and cannot tell them apart:
 
 ```bash
 serify run          --cases examples/audit/cases examples/audit/go examples/audit/rust
-#   → 40 PASS, WARN: 0
+#   → 48 PASS, WARN: 0
 
 serify run --audit  --cases examples/audit/cases examples/audit/go examples/audit/rust
-#   → 40 PASS, WARN: 10, still exit 0
+#   → 48 PASS, WARN: 12, still exit 0
 ```
 
 The two findings are deliberately different in kind. One codec aliases the

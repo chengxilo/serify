@@ -137,11 +137,6 @@ var auditWarnings = []struct {
 // it, so everyone else declines `zero-copy`.
 var auditModelSkipped = map[string][]string{
 	"zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
-	// Rust declines `mutating`: a serify serializer there receives `&M`, so
-	// mutating it is UB and a release build discards the write outright. Not a
-	// fault an honest Rust worker can commit through a model — the same reason
-	// it declines `value-mutating` above and `handoff` in examples/audit.
-	"mutating": {lang.Rust},
 }
 
 // auditModelWarnings is the expected grid for the model path. Every binding
@@ -161,9 +156,11 @@ var auditModelWarnings = []struct {
 		format: "mutating",
 		op:     report.OpAuditMutation,
 		detail: "mutated fields: value",
+		// Rust writes through a `Cell` in its model: a serializer holding `&M`
+		// can mutate it only where the type opts in to interior mutability.
 		warn: []string{
 			lang.Cpp, lang.CSharp, lang.Go, lang.Java,
-			lang.Node, lang.PHP, lang.Python,
+			lang.Node, lang.PHP, lang.Python, lang.Rust,
 		},
 		why: "elixir: every BEAM term is immutable, so a serializer cannot mutate the struct it was handed — its silence is about the runtime, not about audit",
 	},
