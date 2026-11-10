@@ -1,0 +1,172 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// Package idl reads the serify type language: the .serify files in which a
+// suite declares its types. docs/spec/idl.md defines the whole language. This
+// package implements the part the current wire protocol can carry and rejects
+// every other construct by name, so a suite never silently means less than it
+// says.
+package idl
+
+import (
+	"fmt"
+	"math/big"
+	"regexp"
+)
+
+// Pos is a position in a .serify file.
+type Pos struct {
+	File      string
+	Line, Col int
+}
+
+func (p Pos) String() string { return fmt.Sprintf("%s:%d:%d", p.File, p.Line, p.Col) }
+
+// Error is a problem at a position in a .serify file.
+type Error struct {
+	Pos Pos
+	Msg string
+}
+
+func (e *Error) Error() string { return e.Pos.String() + ": " + e.Msg }
+
+func errorf(pos Pos, format string, args ...any) *Error {
+	return &Error{Pos: pos, Msg: fmt.Sprintf(format, args...)}
+}
+
+// Decl is one `type Name = …` declaration. Exactly one of Fields, Arms and
+// Alias is set: a record, a sum, or another name for a type expression.
+type Decl struct {
+	Pos    Pos
+	Name   string
+	Fields []*Field
+	Arms   []*Arm
+	Alias  *Type
+}
+
+// Unit reports whether d is a sum none of whose arms carries a payload — the
+// shape the wire calls an enum.
+func (d *Decl) Unit() bool {
+	if d.Arms == nil {
+		return false
+	}
+	for _, a := range d.Arms {
+		if a.Payload != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Field is one field of a record.
+type Field struct {
+	Pos  Pos
+	Name string
+	Type *Type
+}
+
+// Arm is one arm of a sum. Payload is nil for an arm that carries nothing.
+type Arm struct {
+	Pos     Pos
+	Name    string
+	Payload *Type
+}
+
+// TypeKind says which form a type expression has.
+type TypeKind int
+
+const (
+	Scalar TypeKind = iota + 1
+	List
+	Option
+	Map
+	Named
+)
+
+// Type is a type expression.
+type Type struct {
+	Pos    Pos
+	Kind   TypeKind
+	Scalar string      // Scalar: one of kind.Scalars
+	Name   string      // Named: the declaration referred to
+	Elem   *Type       // List and Option: the element; Map: the value
+	Key    *Type       // Map: the key
+	Refine *Refinement // nil when the expression is not refined
+}
+
+// Refinement narrows a type to the values that satisfy it. Which property its
+// ranges bound depends on the type refined: the value of an integer, the length
+// of a string (in Unicode scalar values) or of bytes (in bytes), the element
+// count of a list or map.
+type Refinement struct {
+	Pos     Pos
+	Src     string  // as written, e.g. "[0..100]" or "[2] ~ /[A-Z]+/"
+	Ranges  []Range // a union; empty means no bound
+	Finite  bool    // floats: no NaN, no infinity
+	Pattern *regexp.Regexp
+}
+
+// Range is a closed interval. A nil bound is open on that side.
+type Range struct{ Lo, Hi *big.Int }
+
+func (r Range) contains(n *big.Int) bool {
+	return (r.Lo == nil || n.Cmp(r.Lo) >= 0) && (r.Hi == nil || n.Cmp(r.Hi) <= 0)
+}
+
+// ContainsInt reports whether n lies in one of the ranges.
+func (r *Refinement) ContainsInt(n *big.Int) bool {
+	if len(r.Ranges) == 0 {
+		return true
+	}
+	for _, rg := range r.Ranges {
+		if rg.contains(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// ContainsLen reports whether a length of n lies in one of the ranges.
+func (r *Refinement) ContainsLen(n int) bool { return r.ContainsInt(big.NewInt(int64(n))) }
+
+// Matches reports whether s matches the whole pattern, if there is one.
+func (r *Refinement) Matches(s string) bool { return r.Pattern == nil || r.Pattern.MatchString(s) }
+
+// ExactLen reports whether the refinement admits exactly one length and
+// nothing else, which on a list makes it a fixed-size array.
+func (r *Refinement) ExactLen() (int, bool) {
+	if len(r.Ranges) != 1 || r.Finite || r.Pattern != nil {
+		return 0, false
+	}
+	rg := r.Ranges[0]
+	if rg.Lo == nil || rg.Hi == nil || rg.Lo.Cmp(rg.Hi) != 0 || !rg.Lo.IsInt64() {
+		return 0, false
+	}
+	return int(rg.Lo.Int64()), true
+}
+
+// Schema is every declaration of a suite, checked.
+type Schema struct {
+	decls map[string]*Decl
+	order []*Decl
+}
+
+// Lookup returns the declaration named name, or nil.
+func (s *Schema) Lookup(name string) *Decl { return s.decls[name] }
+
+// Decls returns the declarations in the order they were read.
+func (s *Schema) Decls() []*Decl { return s.order }
+
+// Underlying follows aliases from t to what gives it its shape: either a type
+// expression that is not a name, or a record or sum declaration. Exactly one of
+// the results is non-nil. The schema has been checked, so the chain ends.
+func (s *Schema) Underlying(t *Type) (*Type, *Decl) {
+	for t.Kind == Named {
+		d := s.decls[t.Name]
+		if d.Alias == nil {
+			return nil, d
+		}
+		t = d.Alias
+	}
+	return t, nil
+}
