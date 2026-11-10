@@ -425,6 +425,10 @@ fn main() {
             .with_format("zero-copy", Format::model::<AuditModel>()
                 .serializer(marshal_model)
                 .deserializer(unmarshal_model_zero_copy),
+            )
+            .with_format("value-mutating", Format::model::<AuditBufModel>()
+                .serializer(marshal_value_mutating)
+                .deserializer(unmarshal_buf_model),
             ),
     ).with_type("audit",
         Type::new()

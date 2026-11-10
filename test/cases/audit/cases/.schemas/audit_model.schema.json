@@ -89,6 +89,7 @@
               "clean",
               "mutating",
               "unstable",
+              "value-mutating",
               "zero-copy"
             ]
           },

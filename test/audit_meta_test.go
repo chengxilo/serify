@@ -44,10 +44,10 @@ import (
 // it because the language cannot commit the fault through what serify hands
 // it. Each one is declared, with its reason, in test/cases/audit/cases/gaps/.
 var auditGaps = map[string][]string{
-	"value-mutating":   {lang.Elixir, lang.PHP, lang.Python},
-	"zero-copy":        {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
-	"list-zero-copy":   {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
-	"output-zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.PHP},
+	"value-mutating":   {lang.Elixir, lang.PHP},
+	"zero-copy":        {lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
+	"list-zero-copy":   {lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
+	"output-zero-copy": {lang.CSharp, lang.Elixir, lang.Java, lang.PHP},
 }
 
 // auditWarnings is the expected warning grid: per (format, audit op), the
@@ -82,31 +82,33 @@ var auditWarnings = []struct {
 	{
 		// The payload's bytes edited in place rather than a field reassigned:
 		// caught only if the snapshot taken before the call copies them. Go
-		// does it through a value receiver, Rust through a RefCell model, the
-		// rest by writing into the array the FieldMap hands back.
+		// does it through a value receiver, Rust and Python through a model
+		// that opts in to a mutable buffer, the rest by writing into the array
+		// the FieldMap hands back.
 		format: "value-mutating",
 		op:     report.OpAuditMutation,
 		detail: "mutated fields: payload",
-		warn:   []string{lang.Go, lang.Rust, lang.Node, lang.Cpp, lang.CSharp, lang.Java},
+		warn:   []string{lang.Go, lang.Rust, lang.Python, lang.Node, lang.Cpp, lang.CSharp, lang.Java},
 	},
 	{
 		format: "value-mutating",
 		op:     report.OpAuditStability,
 		detail: "serializer produced different output on repeat call",
 		warn:   []string{lang.Go, lang.Node, lang.Cpp, lang.CSharp, lang.Java},
-		why:    "rust: the model owns a copy of the payload, rebuilt from the untouched FieldMap for the repeat call",
+		why: "rust, python: the model owns a copy of the payload, rebuilt from the untouched " +
+			"FieldMap for the repeat call",
 	},
 	{
 		format: "zero-copy",
 		op:     report.OpAuditZeroCopy,
 		detail: "zero-copy fields: payload",
-		warn:   []string{lang.Go, lang.Rust, lang.Node},
+		warn:   []string{lang.Go, lang.Rust, lang.Node, lang.Cpp},
 	},
 	{
 		format: "list-zero-copy",
 		op:     report.OpAuditZeroCopy,
 		detail: "zero-copy fields: tags",
-		warn:   []string{lang.Go, lang.Rust},
+		warn:   []string{lang.Go, lang.Rust, lang.Cpp},
 	},
 	{
 		format: "unstable",
@@ -126,7 +128,7 @@ var auditWarnings = []struct {
 		format: "output-zero-copy",
 		op:     report.OpAuditOutputZeroCopy,
 		detail: "output aliases model fields: payload",
-		warn:   []string{lang.Go, lang.Rust, lang.Python, lang.Node},
+		warn:   []string{lang.Go, lang.Rust, lang.Python, lang.Node, lang.Cpp},
 	},
 	{
 		format: "deser-unstable",
@@ -136,11 +138,12 @@ var auditWarnings = []struct {
 	},
 }
 
-// auditModelGaps is auditGaps's twin for the `audit_model` type: only Go, Rust
-// and Node can hand back a model that views the input buffer instead of
-// copying it.
+// auditModelGaps is auditGaps's twin for the `audit_model` type: only Go,
+// Rust, Node and C++ can hand back a model that views the input buffer instead
+// of copying it.
 var auditModelGaps = map[string][]string{
-	"zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
+	"zero-copy":      {lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
+	"value-mutating": {lang.Elixir},
 }
 
 // auditModelWarnings is the expected grid for the model path. Every binding
@@ -179,12 +182,26 @@ var auditModelWarnings = []struct {
 	},
 	{
 		// The deserialize half: a model that views the input buffer rather than
-		// copying it. Node's model holds a `subarray`; it went unreported until
-		// the probe was encoded before the buffer was restored.
+		// copying it. Node's model holds a `subarray`, C++'s a BytesView.
+		// Node's went unreported until the probe was encoded before the buffer
+		// was restored.
 		format: "zero-copy",
 		op:     report.OpAuditZeroCopy,
 		detail: "zero-copy fields: payload",
-		warn:   []string{lang.Go, lang.Rust, lang.Node},
+		warn:   []string{lang.Go, lang.Rust, lang.Node, lang.Cpp},
+	},
+	{
+		// The payload edited in place through the model. Python, Node, Java and
+		// C# once kept a baseline that shared the model's arrays, so it changed
+		// with the model and the edit went unreported.
+		format: "value-mutating",
+		op:     report.OpAuditMutation,
+		detail: "mutated fields: payload",
+		warn: []string{
+			lang.Cpp, lang.CSharp, lang.Go, lang.Java,
+			lang.Node, lang.PHP, lang.Python, lang.Rust,
+		},
+		why: "elixir: every BEAM term is immutable",
 	},
 }
 

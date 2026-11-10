@@ -323,6 +323,9 @@ if __name__ == "__main__":
     })
 ```
 
+A format can speak a different class from its type's with
+`Format(marshal, unmarshal, model=OtherClass)`.
+
 See [`examples/appdata/python/`](examples/appdata/python/) for the full worker.
 
 ### Node / TypeScript
@@ -431,6 +434,13 @@ int main() {
     run_suite(suite);
 }
 ```
+
+A zero-copy decoder keeps views rather than copies: declare the field as
+`std::string_view`, `serify::BytesView` (`std::span<const uint8_t>` under
+C++20) or `std::vector<std::string_view>`, and bind it with the kinds
+`string_view`, `bytes_view` and `list_string_view`. `--audit` then reports when
+such a field still views the buffer it was decoded from, or the buffer a
+serializer returned.
 
 See [`examples/appdata/cpp/`](examples/appdata/cpp/) for the full worker.
 
@@ -758,7 +768,7 @@ Six unsafe behaviours are detected:
 | **Input-buffer mutation** | Snapshot buffer before deserialization, compare after |
 | **Deserialize instability** | Re-deserialize from a fresh clone of the input, diff FieldMaps |
 
-All 9 worker libraries (Go, Rust, Python, Node, C#, C++, Java, Elixir, PHP) implement these. Output zero-copy is the one exception: it only applies where the language's memory model lets a model field mutably alias the output buffer, so C++, Elixir and PHP omit it (their strings/binaries cannot alias).
+All 9 worker libraries (Go, Rust, Python, Node, C#, C++, Java, Elixir, PHP) implement these. Output zero-copy is the one exception: it only applies where a model field can view part of the output buffer, so Elixir and PHP omit it (their binaries and strings cannot), and C++ reports it through a `BytesView` or `std::string_view` model field.
 
 ### A worked example
 

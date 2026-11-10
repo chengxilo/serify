@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""Python audit worker: 6 FieldMap-level audit formats, plus 3 model-level ones.
+"""Python audit worker: 7 audit formats, plus 3 model-level ones.
 
 The `audit_model` type at the bottom injects the same faults over the same
 layout through the *model* path — what real workers use.
@@ -80,6 +80,33 @@ def deser_unstable_deser(data):
         fm.set_u32("value", fm.get_u32("value") + 1)
     _deser_unstable_ctr += 1
     return fm
+
+
+@serify_model
+@dataclass
+class AuditBuf:
+    """`audit` with its payload in a bytearray: a FieldMap holds immutable bytes,
+    so editing a payload in place needs a model that opts in to a mutable one."""
+    payload: bytearray = field(default_factory=bytearray)
+    tag: str = ""
+    value: int = 0
+    tags: list[str] = field(default_factory=list)
+
+    def __post_init__(self):
+        self.payload = bytearray(self.payload)
+
+
+def value_mutating_ser(m):
+    """Scrubs the payload in place after marshaling."""
+    buf = _marshal_model(m)
+    if m.payload:
+        m.payload[0] ^= 0xFF
+    return buf
+
+
+def _unmarshal_buf(data):
+    m = _unmarshal_model(data)
+    return AuditBuf(payload=bytearray(m.payload), tag=m.tag, value=m.value, tags=m.tags)
 
 
 def output_zero_copy_ser(fm):
@@ -162,6 +189,7 @@ if __name__ == '__main__':
         "clean": Format(model_clean_ser, _unmarshal_model),
         "mutating": Format(model_mutating_ser, _unmarshal_model),
         "unstable": Format(model_unstable_ser, _unmarshal_model),
+        "value-mutating": Format(value_mutating_ser, _unmarshal_buf, model=AuditBuf),
     }), "audit": {
         "clean": (clean_ser, clean_deser),
         "mutating": (mutating_ser, clean_deser),
@@ -169,4 +197,5 @@ if __name__ == '__main__':
         "deser-unstable": (clean_ser, deser_unstable_deser),
         "input-mutating": (clean_ser, input_mutating_deser),
         "output-zero-copy": (output_zero_copy_ser, clean_deser),
+        "value-mutating": Format(value_mutating_ser, _unmarshal_buf, model=AuditBuf),
     }})

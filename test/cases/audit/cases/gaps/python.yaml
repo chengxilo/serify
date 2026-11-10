@@ -2,9 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 formats:
-  audit/value-mutating: >-
-    a FieldMap holds immutable bytes, and a model is bound per type, not per
-    format, so this FieldMap-level type has no buffer to edit in place
   audit/zero-copy: >-
     the deserializer is handed a bytes copy of the input, so nothing it returns
     can view the buffer serify flips

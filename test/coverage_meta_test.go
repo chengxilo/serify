@@ -24,15 +24,14 @@ import (
 // exactly like a passing run.
 //
 // The fixture is the audit suite driven by go and python. python's worker does
-// not register four formats, three under `audit` and one under `audit_model`,
-// so it reports eight skips (four formats x two directions) while go reports
+// not register three formats, two under `audit` and one under `audit_model`,
+// so it reports six skips (three formats x two directions) while go reports
 // none. They are coverage skips, not the cascade kind CheckGaps exempts.
 
 const coverageSkipper = lang.Python
 
-// coverageSkipIDs are the four test ids python skips.
+// coverageSkipIDs are the three test ids python skips.
 var coverageSkipIDs = []string{
-	"audit/value-mutating/basic",
 	"audit/zero-copy/basic",
 	"audit/list-zero-copy/basic",
 	"audit_model/zero-copy/basic",
@@ -40,7 +39,6 @@ var coverageSkipIDs = []string{
 
 // pythonGaps declares exactly the formats python skips.
 const pythonGaps = `formats:
-  audit/value-mutating: immutable bytes
   audit/zero-copy: a bytes copy of the input
   audit/list-zero-copy: str is a copy
   audit_model/zero-copy: a bytes copy of the input
@@ -111,9 +109,9 @@ func TestCLI_Gaps(t *testing.T) {
 		for _, id := range coverageSkipIDs {
 			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusGap, nil)
 		}
-		assert.Equal(t, "immutable bytes",
-			grid["audit/value-mutating/basic"][coverageSkipper][report.OpSerialize].Detail)
-		assert.Contains(t, out, "GAP: 8")
+		assert.Equal(t, "a bytes copy of the input",
+			grid["audit/zero-copy/basic"][coverageSkipper][report.OpSerialize].Detail)
+		assert.Contains(t, out, "GAP: 6")
 	})
 
 	// A case gap keeps the case away from the worker entirely, in every format

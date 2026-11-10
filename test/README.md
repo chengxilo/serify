@@ -59,7 +59,7 @@ It is not listed in `scripts/gen-schemas.sh` because it is not a case suite.
 ## Coverage enforcement (`gaps/<lang>.yaml`)
 
 `TestCLI_Gaps` drives the `audit` fixture with go and python. python's worker
-does not register four formats, so it reports eight genuine (non-cascade)
+does not register three formats, so it reports six genuine (non-cascade)
 skips while go reports none: the smallest real subject in the repo.
 
 Each subtest copies the fixture's suite into `t.TempDir()` and writes its own
