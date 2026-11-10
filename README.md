@@ -15,7 +15,19 @@
 
 # What is Serify
 
-Serify is a Cross-language serialization test framework. Define a schema once, verify that every language's serialization implementation produces identical bytes.
+Serify is a cross-language serialization test framework. Declare your types and
+test values once; serify checks that every language's implementation produces
+the same bytes, or, where the format leaves the bytes free (JSON's whitespace
+and float spelling, a map's entry order), decodes to the same values.
+
+Reach for it when the same data is written and read by code in more than one
+language that no single code generator produced:
+
+- **One wire format, hand-written in each language**: a game protocol, a device
+  frame, a CRUD server and its clients.
+- **One standard format through each language's own library**: JSON, MessagePack,
+  CBOR. These disagree where it hurts: an int64 above 2⁵³, a uint64, NaN and
+  ±Inf, -0.0, null against a missing field.
 
 serify is a conformance harness, not a tool for writing a good serializer. It
 assumes you already have one language whose tests you trust, and makes that the
