@@ -166,7 +166,7 @@ func TestParse_Errors(t *testing.T) {
 		{"type O = option<uint8>\ntype T = { x: option<O> }", "option<option<T>> is not supported yet"},
 		{"type P = { x: bool }\ntype T = { m: map<P, bool> }", "a map key must be a scalar or a sum whose arms carry nothing"},
 		{"type S = a(bool) | b\ntype T = { m: map<S, bool> }", "a map key must be a scalar"},
-		{"type T = { x: int }", "`int` is not supported yet: unbounded integers need protocol v3"},
+		{"type T = { x: int }", "`int` is not supported yet: unbounded integers arrive in stage 2"},
 		{"type T = { x: set<string> }", "`set` is not supported yet"},
 		{"type T = { x: optional<string> }", "`optional<T>` is spelled `option<T>`"},
 		{"type T = { x: array<uint8,4> }", "`array<T,N>` is spelled `list<T>[N]`"},

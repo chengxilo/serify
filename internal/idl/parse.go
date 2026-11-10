@@ -17,13 +17,13 @@ var constructors = []string{"list", "option", "map"}
 // rejected by name rather than reported as unknown, so the message can say the
 // construct exists and is not available yet.
 var reserved = map[string]string{
-	"int":      "unbounded integers need protocol v3; use a fixed-width integer such as int64",
-	"float16":  "it needs protocol v3",
-	"bfloat16": "it needs protocol v3",
-	"bits":     "it needs protocol v3",
-	"set":      "it needs protocol v3",
-	"bag":      "it needs protocol v3",
-	"omap":     "it needs protocol v3",
+	"int":      "unbounded integers arrive in stage 2; use a fixed-width integer such as int64",
+	"float16":  "it arrives in stage 2",
+	"bfloat16": "it arrives in stage 2",
+	"bits":     "it arrives in stage 2",
+	"set":      "it arrives in stage 2",
+	"bag":      "it arrives in stage 2",
+	"omap":     "it arrives in stage 2",
 	"never":    "it is reserved for a later stage",
 }
 
