@@ -1,0 +1,31 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+# yaml-language-server: $schema=.schemas/user.schema.json
+# The test data every worker in this example must agree on. The type is in
+# user.serify.
+
+type: User
+
+formats:
+  - name: binary
+    oracle: bytes
+
+cases:
+  - name: typical
+    data:
+      id: 42
+      name: "Ada"
+      active: true
+
+  - name: empty_name
+    data:
+      id: 0
+      name: ""
+      active: false
+
+  - name: unicode
+    data:
+      id: 4294967295
+      name: "周树人"
+      active: true

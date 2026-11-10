@@ -1,46 +1,52 @@
 # Serify Worker Examples
 
-This directory holds three different kinds of example, and it is worth knowing
-which one you are reading.
+| Example | Read it to… | Size |
+| --- | --- | --- |
+| [`hello/`](hello/) | **Start here.** See what a worker is: one type, one format, Go/Python/Rust. | ~50 lines per language |
+| [`appdata/`](appdata/) | Look up how a schema feature (`list`, `map`, `sum`, `int128`, …) is written in your language. | 6 types × 9 languages |
+| [`taskstore/`](taskstore/) | See serify on a real project: a Go CRUD server and eight clients that must agree with it byte for byte. | a runnable program |
+| [`audit/`](audit/) | See what `serify run --audit` finds that byte comparison cannot. | one type, three codecs |
 
-**Every type** — [`appdata/`](appdata/): a `cases/` directory plus one worker
-directory per language (`appdata/go/`, `appdata/rust/`, …). These are the data
-shapes an application already owns — orders, customers, money, telemetry — and
-it is the suite the libraries themselves are validated against: between them the
-cases exercise every corner of the schema language, every scalar width, `list`,
-`array`, `map`, `optional`, `enum`, `sum`, nested structs and the boundary
-values of each. Read it to find out how a feature is expressed in your language.
-The rest of this file describes it.
+`hello` is a tutorial and `appdata` is a reference: its cases exist to cover
+every corner of the schema language, every scalar width and the boundary values
+of each, not to tell a story. `taskstore` is the story. The rest of this file
+describes `appdata`.
 
-**A project** — [`taskstore/`](taskstore/). A small CRUD server over TCP: Go
-writes the server, the other eight languages write clients, and serify checks
-that every client agrees with it byte for byte. One plausible feature, the
-smallest schema that expresses it, and a program you can run. Read it to find
-out what using serify on real work looks like — and for the cross-language
-notes this suite has no reason to make, such as which bindings can be kept out
-of your own codec and what a `sum` costs in each language.
+## Finding a feature in `appdata`
 
-**One idea** — [`audit/`](audit/). Three codecs over one byte layout, two of
-them unsafe in ways the bytes cannot show: one aliases the buffer it decodes
-from, one empties the caller's data while serializing it. A conformance run
-passes all three; `serify run --audit` finds both. Read it to see what the
-audit flag is actually for, or if you are about to make a codec faster.
+Each type's worker file is named after its case file: `order.go`, `order.py`,
+`OrderRecord.java`, and so on.
 
-## Layout
+| You want to see… | Look at |
+| --- | --- |
+| scalars, `bytes`, `array<T,N>`, `optional<string>` | `customer` |
+| a nested struct, `list<struct>`, `map<string,struct>`, `map<string,string>` | `customer` |
+| a second format (`json`) beside `binary` | `customer` |
+| `enum` | `order` (and `signals`) |
+| `optional<struct>`, and a struct nested inside a struct | `order` (through `LineItem` → `Money`) |
+| a type only ever nested, shared by several tested types | `Address`, `Money`, `LineItem` in `appdata.serify` |
+| `int128` | `ledger` |
+| `uint128`, `optional<scalar>`, NaN and ±Inf floats | `telemetry` |
+| `list<T>` for every scalar `T` | `signals` |
+| `sum` (unit, scalar, `uint64` and struct payloads) | `notification` (its `Channel` is in `appdata.serify`) |
+
+## How a worker is laid out
 
 Every worker is split the same way, so that the part you would actually write
 for your own project is easy to tell apart from the part serify needs:
 
-| File                          | What it is                                                                                                                                    |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `worker.*` (`main.go`)        | The worker itself. It names the types it can handle and hands serify one serializer/deserializer pair per format. Nothing else.                  |
+| File | What it is |
+| --- | --- |
+| `worker.*` (`main.go`) | The worker itself. It names the types it can handle and hands serify one serializer/deserializer pair per format. Nothing else. |
 | one file per model (`ledger.*`, `signals.*`, …) | Stand-ins for the types an application already owns: the struct, its schema binding (a derive, tags, attributes or macros), and its byte layout. |
-| `wire.*`                      | Byte-level primitives shared by those models — length prefixes and the like.                                                                    |
+| `wire.*` | Byte-level primitives shared by those models, such as length prefixes. |
+
+## Coverage
 
 Every worker carries every model, with one exception: `telemetry` is absent from
 elixir, because the BEAM has no NaN and no infinity and telemetry's float cases
 carry both. A worker is only obliged to implement what it claims, so that gap is
-declared rather than hidden — see below.
+declared rather than hidden. See below.
 
 Go is the `--ref` language and owns the byte layout every other worker has to
 reproduce; the conventions are documented at the top of

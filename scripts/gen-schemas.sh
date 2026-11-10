@@ -21,6 +21,7 @@ cd "$(git rev-parse --show-toplevel)"
 # test/cases/invalid_schema/cases is deliberately absent: its case file is
 # malformed on purpose, so `serify schema` (rightly) refuses to load it.
 CASE_DIRS=(
+	examples/hello/cases
 	examples/audit/cases
 	examples/taskstore/cases
 	examples/appdata/cases
