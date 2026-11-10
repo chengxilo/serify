@@ -668,8 +668,21 @@ failure or is allowed wire freedom, which is not something to leave implicit.
 
 Each worker is re-bound once per format and its cases run again under that
 format, so a single run compares every language for each format. A worker that
-doesn't implement a format is marked `SKIP` for it (and if the reference worker
-lacks it, that whole format is skipped).
+doesn't implement a type or format reports it as skipped, and that **fails the
+run** unless the suite declares the gap, with a reason, in
+`cases/gaps/<lang>.yaml`. A declared gap reads `GAP` in the table and is listed
+apart from the passes:
+
+```yaml
+# cases/gaps/elixir.yaml
+cases:            # never sent to this worker
+  telemetry/float_nan: a BEAM float is always finite, so NaN cannot be held
+formats:          # also: types, and operations (one direction of a type)
+  audit/zero-copy: a BEAM binary cannot be written to
+```
+
+The reference worker cannot declare gaps: every other worker is compared
+against it.
 
 Note that byte-for-byte parity across languages only holds for formats with a
 fully-specified wire layout — that is what `oracle: bytes` asserts. Text formats

@@ -1,0 +1,5 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+formats:
+  audit/list-zero-copy: a JS string is a copy, so no tag can view the input

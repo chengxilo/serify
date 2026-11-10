@@ -424,17 +424,19 @@ resolve it:
 3. **Accept the gap**, with a reason, in `gaps/<lang>.yaml`:
 
    ```yaml
-   telemetry/float_nan: "BEAM floats have no NaN; this format never sends one to the BEAM side"
+   cases:
+     telemetry/float_nan: a BEAM float is always finite, so NaN cannot be held
    ```
 
-   The run continues and the cell reads **GAP**, listed separately in the
-   summary, never as PASS.
+   The case is never sent to that worker, and the cell reads **GAP**, listed
+   separately in the summary, never as PASS.
 
-An accepted gap is re-checked on every run. An entry without a reason, an entry
-naming a case that no longer exists, and an entry for a value that is now
-representable are all load errors. This replaces `expected_skips/` and its
-per-type granularity: `telemetry` stops being skipped wholesale on Elixir for
-two of its eight cases.
+The gaps file is **implemented**; domains and the check against them are not
+yet, so today a gap is found by the run failing and declared by hand. Each
+entry needs a reason and must name a type, format, direction or case the suite
+has, or the run stops at load. Once domains exist, an entry for a value that is
+now representable becomes a load error too. Elixir's `telemetry` already runs
+six of its eight cases this way instead of being skipped wholesale.
 
 A representation that maps two distinct values to one (a JavaScript `number`
 holding 2⁵³ + 1) is not a gap. It is the bug class serify exists to find, and it

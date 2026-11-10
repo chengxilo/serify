@@ -31,6 +31,11 @@ const (
 	StatusError   Status = "ERROR"
 	StatusWarn    Status = "WARN"
 	StatusUnknown Status = "UNKNOWN"
+
+	// StatusGap is coverage a worker declared it cannot give, with the reason,
+	// in the suite's gaps/<lang>.yaml. It does not fail the run, and it is
+	// tallied apart from PASS so a declared gap never reads as coverage.
+	StatusGap Status = "GAP"
 )
 
 // sectionRuleWidth is the width of the "-----" rule under the FAILURES and
@@ -93,7 +98,7 @@ func (r *Report) Add(res Result) {
 		return o.TestID == res.TestID && o.Language == res.Language && o.Operation == res.Operation
 	}
 	switch res.Status {
-	case StatusPass, StatusXFail, StatusSkip:
+	case StatusPass, StatusXFail, StatusSkip, StatusGap:
 	case StatusFail, StatusError:
 		if !slices.ContainsFunc(r.Failures, sameKey) {
 			r.Failures = append(r.Failures, res)
@@ -122,6 +127,7 @@ var (
 	xfailColor = color.New(color.FgYellow)
 	xpassColor = color.New(color.FgYellow, color.Bold)
 	skipColor  = color.New(color.FgCyan)
+	gapColor   = color.New(color.FgBlue)
 	errColor   = color.New(color.FgMagenta, color.Bold)
 	warnColor  = color.New(color.FgYellow)
 )
@@ -138,6 +144,8 @@ func statusColored(s Status) string {
 		return xpassColor.Sprint(StatusXPass)
 	case StatusSkip:
 		return skipColor.Sprint(StatusSkip)
+	case StatusGap:
+		return gapColor.Sprint(StatusGap)
 	case StatusWarn:
 		return warnColor.Sprint(StatusWarn)
 	case StatusError:
@@ -183,6 +191,15 @@ func (r *Report) printTable() {
 		}
 	}
 
+	if gaps := r.gapLines(); len(gaps) > 0 {
+		fmt.Println()
+		fmt.Println(gapColor.Sprint("GAPS (declared in gaps/<lang>.yaml, not compared):"))
+		fmt.Println(strings.Repeat("-", sectionRuleWidth))
+		for _, g := range gaps {
+			fmt.Println(g)
+		}
+	}
+
 	if unimplemented := r.unimplementedTypes(); len(unimplemented) > 0 {
 		fmt.Println()
 		fmt.Println(warnColor.Sprintf(
@@ -191,7 +208,7 @@ func (r *Report) printTable() {
 		fmt.Println("  healthy run — nothing about them was actually compared.")
 	}
 
-	var pass, fail, xfail, xpass, skip, warn int
+	var pass, fail, xfail, xpass, skip, gap, warn int
 	for _, byLang := range r.Results {
 		for _, byOperation := range byLang {
 			for _, res := range byOperation {
@@ -206,6 +223,8 @@ func (r *Report) printTable() {
 					xpass++
 				case StatusSkip:
 					skip++
+				case StatusGap:
+					gap++
 				case StatusWarn:
 					warn++
 				}
@@ -217,15 +236,44 @@ func (r *Report) printTable() {
 		exitStr = "(exit code 1)"
 	}
 
-	fmt.Printf("%v  %v  %v  %v  %v  %v  %s\n",
+	fmt.Printf("%v  %v  %v  %v  %v  %v  %v  %s\n",
 		failColor.Sprintf("FAIL: %d", fail),
 		xfailColor.Sprintf("XFAIL: %d", xfail),
 		xpassColor.Sprintf("XPASS: %d", xpass),
 		skipColor.Sprintf("SKIPPED: %d", skip),
+		gapColor.Sprintf("GAP: %d", gap),
 		warnColor.Sprintf("WARN: %d", warn),
 		passColor.Sprintf("PASSED: %d", pass),
 		exitStr,
 	)
+}
+
+// gapLines lists each declared gap once per language, type and reason, in
+// language then type order: one gap usually covers many cells.
+func (r *Report) gapLines() []string {
+	type key struct{ lang, typ, reason string }
+	seen := map[key]bool{}
+	var keys []key
+	for testID, byLang := range r.Results {
+		typ, _, _ := strings.Cut(testID, "/")
+		for lang, byOperation := range byLang {
+			for _, res := range byOperation {
+				k := key{lang, typ, res.Detail}
+				if res.Status == StatusGap && !seen[k] {
+					seen[k] = true
+					keys = append(keys, k)
+				}
+			}
+		}
+	}
+	slices.SortFunc(keys, func(a, b key) int {
+		return strings.Compare(a.lang+"\x00"+a.typ+"\x00"+a.reason, b.lang+"\x00"+b.typ+"\x00"+b.reason)
+	})
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = fmt.Sprintf("[%s / %s] %s", k.lang, k.typ, k.reason)
+	}
+	return out
 }
 
 // unimplementedTypes returns the types for which every worker skipped every
@@ -320,7 +368,7 @@ func (r *Report) printJUnit() {
 					case StatusFail, StatusError:
 						suite.Failures++
 						tc.Failure = &junitFail{Message: string(res.Status), Text: res.Detail}
-					case StatusSkip, StatusXFail:
+					case StatusSkip, StatusXFail, StatusGap:
 						tc.Skipped = &junitSkip{}
 					case StatusPass, StatusXPass, StatusWarn:
 					}

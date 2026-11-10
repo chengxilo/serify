@@ -1,0 +1,10 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+# A byte[] views another array only by being that array, so no field can alias
+# part of the input or of the returned buffer.
+formats:
+  audit/zero-copy: a byte[] cannot view part of the input array
+  audit/list-zero-copy: a string is a copy, so no tag can view the input
+  audit/output-zero-copy: a byte[] cannot view part of the returned array
+  audit_model/zero-copy: a byte[] cannot view part of the input array

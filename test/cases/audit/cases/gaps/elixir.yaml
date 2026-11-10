@@ -1,0 +1,11 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+# Every BEAM term is immutable, so no fault that mutates or aliases memory can be
+# written in Elixir.
+formats:
+  audit/value-mutating: every BEAM term is immutable, so the payload cannot be edited in place
+  audit/zero-copy: a BEAM binary cannot be written to, so a view of the input is never invalidated
+  audit/list-zero-copy: a BEAM binary cannot be written to, so a view of the input is never invalidated
+  audit/output-zero-copy: a BEAM binary cannot be written to, so a view of the output is never invalidated
+  audit_model/zero-copy: a BEAM binary cannot be written to, so a view of the input is never invalidated

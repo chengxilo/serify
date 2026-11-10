@@ -50,7 +50,7 @@ if [[ $check == true ]]; then
 	# The schemas were just regenerated from whatever the .yaml files currently
 	# say, so an uncommitted edit to a case file is not drift — but scoping the
 	# diff to the case dir made every such edit, and every new file under one
-	# (expected_skips/, for instance), report "schemas are out of date". The
+	# (gaps/, for instance), report "schemas are out of date". The
 	# pre-commit hook runs this, so that false positive blocked exactly the
 	# commits it exists to support.
 	schema_dirs=()

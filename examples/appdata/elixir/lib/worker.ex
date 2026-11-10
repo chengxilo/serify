@@ -10,10 +10,9 @@ defmodule Worker do
   beside it — those stand in for the types an application already owns, each
   carrying its own schema binding and byte layout.
 
-  telemetry is the one type this worker does not register, and it is not
-  coming: the BEAM has no NaN and no infinity, and its float cases carry both.
-  It is reported to the runner as SKIPPED and declared in
-  examples/appdata/cases/expected_skips/elixir.yaml.
+  Every type is registered. Two telemetry cases carry NaN and ±Inf, which no
+  BEAM float can hold; examples/appdata/cases/gaps/elixir.yaml declares them,
+  so the runner never sends them here.
   """
 
   def main(_args) do
@@ -28,6 +27,7 @@ defmodule Worker do
       "ledger" => binary(LedgerEntry),
       "order" => binary(OrderRecord),
       "signals" => binary(SignalCapture),
+      "telemetry" => binary(TelemetryFrame),
       "notification" => binary(NotificationRecord)
     })
   end

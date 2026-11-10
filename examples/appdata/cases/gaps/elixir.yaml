@@ -1,0 +1,11 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+# What the Elixir worker cannot cover, and why. These cases are never sent to it.
+cases:
+  telemetry/float_nan: >-
+    a BEAM float is always finite: arithmetic that would yield NaN raises, and
+    `<<f::float>>` will not match a NaN bit pattern
+  telemetry/float_inf: >-
+    a BEAM float is always finite: arithmetic that would yield ±Inf raises, and
+    `<<f::float>>` will not match an infinity's bit pattern

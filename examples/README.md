@@ -52,8 +52,8 @@ Go is the `--ref` language and owns the byte layout every other worker has to
 reproduce; the conventions are documented at the top of
 [`appdata/go/wire.go`](appdata/go/wire.go).
 
-A type a worker does not register is reported to the runner as SKIPPED rather
-than silently passing, so a partial worker is honest about what it covers. A SKIP
-does not change the exit code, though, so the one remaining gap is declared in
-[`appdata/cases/expected_skips/`](appdata/cases/expected_skips/): any skip that
-is *not* declared there fails the run under `--expect-skips`.
+Every worker implements every type. The one remaining gap is two telemetry
+cases Elixir cannot represent (a BEAM float is always finite, so no NaN or
+±Inf). [`appdata/cases/gaps/elixir.yaml`](appdata/cases/gaps/elixir.yaml)
+declares them, so the runner never sends them to Elixir and they read `GAP`.
+Any skip not declared there fails the run.

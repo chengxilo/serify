@@ -6,10 +6,12 @@ package orch
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/lang"
 	"github.com/chengxilo/serify/internal/report"
-	"github.com/stretchr/testify/assert"
 )
 
 func skipReport(t *testing.T, entries ...report.Result) *report.Report {
@@ -29,65 +31,103 @@ func skipAt(testID, op string) report.Result {
 	return report.Result{TestID: testID, Language: lang.Go, Operation: op, Status: report.StatusSkip}
 }
 
-// A skip that is declared stays a skip and keeps the run green.
-func TestCheckExpectedSkips_DeclaredStaysGreen(t *testing.T) {
+func cell(rep *report.Report, testID, op string) report.Result {
+	return rep.Results[testID][lang.Go][op]
+}
+
+// A declared skip becomes a GAP carrying its reason, and keeps the run green.
+func TestCheckGaps_DeclaredBecomesGap(t *testing.T) {
 	rep := skipReport(t,
 		skipAt("wire_name/binary/short", report.OpSerialize),
+		skipAt("frame/handoff/typical", report.OpSerialize),
 		skipAt("get_stream/binary/numeric_1", report.OpDeserialize),
 	)
-	CheckExpectedSkips(rep, map[string]conf.ExpectedSkips{
+	CheckGaps(rep, map[string]conf.Gaps{
 		lang.Go: {
-			Types:      []string{"wire_name"},
-			Operations: map[string][]string{report.OpDeserialize: {"get_stream"}},
+			Types:      map[string]string{"wire_name": "no codec"},
+			Formats:    map[string]string{"frame/handoff": "needs unsafe"},
+			Operations: map[string]map[string]string{report.OpDeserialize: {"get_stream": "encode only"}},
 		},
 	})
-	assert.True(t, rep.Success(), "declared skips must not fail the run")
+	require.True(t, rep.Success(), "declared gaps must not fail the run")
+	assert.Equal(t, report.StatusGap, cell(rep, "wire_name/binary/short", report.OpSerialize).Status)
+	assert.Equal(t, "needs unsafe", cell(rep, "frame/handoff/typical", report.OpSerialize).Detail)
+	assert.Equal(t, report.StatusGap, cell(rep, "get_stream/binary/numeric_1", report.OpDeserialize).Status)
+	assert.Empty(t, rep.Warnings, "every entry was used")
 }
 
-// An undeclared skip is a coverage regression and must fail — this is the whole
-// point: without it, a dropped registration silently turns green.
-func TestCheckExpectedSkips_UndeclaredFails(t *testing.T) {
-	rep := skipReport(t, skipAt("get_client/binary/client_1", report.OpSerialize))
-	CheckExpectedSkips(rep, map[string]conf.ExpectedSkips{
-		lang.Go: {Types: []string{"wire_name"}},
-	})
-	assert.False(t, rep.Success(), "an undeclared skip must fail")
+// An undeclared skip is a coverage regression and must fail. With no gaps
+// file at all, that is every skip.
+func TestCheckGaps_UndeclaredFails(t *testing.T) {
+	for name, gaps := range map[string]map[string]conf.Gaps{
+		"other type declared": {lang.Go: {Types: map[string]string{"wire_name": "x"}}},
+		"no gaps file":        {},
+	} {
+		rep := skipReport(t, skipAt("get_client/binary/client_1", report.OpSerialize))
+		CheckGaps(rep, gaps)
+		assert.False(t, rep.Success(), "%s: an undeclared skip must fail", name)
+		assert.Contains(t, cell(rep, "get_client/binary/client_1", report.OpSerialize).Detail, "gaps/go.yaml")
+	}
 }
 
-// A blanket direction must not be expressible: declaring deserialize for one
-// type must not cover another type's deserialize skip.
-func TestCheckExpectedSkips_OperationIsPerType(t *testing.T) {
-	rep := skipReport(t, skipAt("message_header/binary/simple", report.OpDeserialize))
-	CheckExpectedSkips(rep, map[string]conf.ExpectedSkips{
-		lang.Go: {Operations: map[string][]string{report.OpDeserialize: {"get_stream"}}},
-	})
-	assert.False(t, rep.Success(), "deserialize declared for get_stream must not cover message_header")
+// A format gap names one format, and an operation gap one type's direction.
+func TestCheckGaps_EntriesDoNotLeak(t *testing.T) {
+	rep := skipReport(t,
+		skipAt("frame/safe/typical", report.OpSerialize),
+		skipAt("message_header/binary/simple", report.OpDeserialize),
+	)
+	CheckGaps(rep, map[string]conf.Gaps{lang.Go: {
+		Formats:    map[string]string{"frame/handoff": "x"},
+		Operations: map[string]map[string]string{report.OpDeserialize: {"get_stream": "x"}},
+	}})
+	assert.Equal(t, report.StatusFail, cell(rep, "frame/safe/typical", report.OpSerialize).Status)
+	assert.Equal(t, report.StatusFail, cell(rep, "message_header/binary/simple", report.OpDeserialize).Status)
 }
 
 // A cascade skip (the reference itself could not produce bytes) is fallout from
-// a failure already reported elsewhere, not a coverage statement — declaring it
-// must not be required, or a hung/crashed reference would bury every worker in
-// bogus "undeclared skip" failures.
-func TestCheckExpectedSkips_CascadeSkipsExempt(t *testing.T) {
+// a failure already reported elsewhere, not a coverage statement: requiring a
+// declaration would bury every worker under a hung reference in bogus failures.
+func TestCheckGaps_CascadeSkipsExempt(t *testing.T) {
 	for _, detail := range []string{SkipRefSerializeFailed, SkipRefUnsupported} {
 		rep := skipReport(t, report.Result{
 			TestID: "wrong/binary/hang", Language: lang.Go, Operation: report.OpDeserialize,
 			Status: report.StatusSkip, Detail: detail,
 		})
-		CheckExpectedSkips(rep, map[string]conf.ExpectedSkips{})
+		CheckGaps(rep, map[string]conf.Gaps{})
 		assert.True(t, rep.Success(), "detail %q: cascade skips are not coverage gaps", detail)
 	}
 }
 
-// A declaration that no longer matches anything is reported so it gets removed.
-func TestCheckExpectedSkips_StaleDeclarationWarns(t *testing.T) {
+// A declaration that no longer matches anything is reported so it gets removed;
+// one for a language that did not take part says nothing.
+func TestCheckGaps_StaleDeclarationWarns(t *testing.T) {
 	rep := skipReport(t, report.Result{
 		TestID: "get_client/binary/client_1", Language: lang.Go,
 		Operation: report.OpSerialize, Status: report.StatusPass,
 	})
-	CheckExpectedSkips(rep, map[string]conf.ExpectedSkips{
-		lang.Go: {Types: []string{"wire_name"}},
+	CheckGaps(rep, map[string]conf.Gaps{
+		lang.Go:     {Types: map[string]string{"wire_name": "x"}},
+		lang.Elixir: {Types: map[string]string{"wire_name": "x"}},
 	})
-	assert.NotEmpty(t, rep.Warnings, "want a warning for the stale expected-skip entry")
+	require.Len(t, rep.Warnings, 1, "want exactly go's stale entry")
+	assert.Contains(t, rep.Warnings[0].Detail, "stale gap")
 	assert.True(t, rep.Success(), "a stale entry warns, it does not fail")
+}
+
+// A case gap is settled before anything is sent: the language records GAP for
+// both directions and drops out of that case only.
+func TestWithoutCaseGaps(t *testing.T) {
+	rep := report.New([]string{lang.Go, lang.Elixir}, nil, "table")
+	gaps := map[string]conf.Gaps{lang.Elixir: {Cases: map[string]string{"telemetry/float_nan": "no NaN"}}}
+
+	active := withoutCaseGaps(rep, "telemetry/binary/float_nan", []string{lang.Go, lang.Elixir}, gaps)
+	assert.Equal(t, []string{lang.Go}, active)
+	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
+		res := rep.Results["telemetry/binary/float_nan"][lang.Elixir][op]
+		assert.Equal(t, report.StatusGap, res.Status)
+		assert.Equal(t, "no NaN", res.Detail)
+	}
+
+	active = withoutCaseGaps(rep, "telemetry/binary/zero", []string{lang.Go, lang.Elixir}, gaps)
+	assert.Equal(t, []string{lang.Go, lang.Elixir}, active)
 }
