@@ -6,9 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,25 +15,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
-// Case-file section names, as they appear as YAML/JSON Schema keys.
+// Case-file keys, as they appear as YAML/JSON Schema keys.
 const (
-	keyFields   = "fields"
-	keyVariants = "variants"
-	keyFormats  = "formats"
-	keyCases    = "cases"
+	keyType    = "type"
+	keyFormats = "formats"
+	keyCases   = "cases"
 )
-
-// oneSection requires exactly one of `fields:` (a record) or `variants:` (a sum),
-// which is how a type file declares which of the two it is.
-func oneSection() []any {
-	return []any{
-		obj("required", []any{keyFields}, "not", obj("required", []any{keyVariants})),
-		obj("required", []any{keyVariants}, "not", obj("required", []any{keyFields})),
-	}
-}
 
 // defaultCasesDir is where `serify schema` looks when given no arguments.
 const defaultCasesDir = "cases"
@@ -104,12 +93,14 @@ func object(props J, required []string) J {
 func newSchemaCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "schema [cases-dir...]",
-		Short: "Generate JSON Schema files from case-file field/variant sections",
-		Long: `Generate .schema.json files from the fields:/variants: sections of case YAML
-files, so editors (VS Code, JetBrains) can give autocomplete and validation.
+		Short: "Generate JSON Schema files for case files from the suite's .serify types",
+		Long: `Generate a .schema.json file for each case file, from the .serify type it
+names with type:, so editors (VS Code, JetBrains) can give autocomplete and
+validation of case data, refinements included.
 
-Writes schemas to <cases>/.schemas/ and inserts a # yaml-language-server modeline
-into each case file. Re-run after changing fields:/variants: sections.
+Writes schemas to <cases>/.schemas/, removes any there that no longer belong to
+a case file, and inserts a # yaml-language-server modeline into each case file.
+Re-run after changing a .serify file or a case file's type: or formats:.
 
 An optional <cases>/_config.yaml (formats: [name, ...]) declares the suite's
 format universe: every case file's formats: is then validated against it, in
@@ -120,7 +111,7 @@ Accepts multiple directories. If none given, defaults to "cases".
 
 Examples:
   serify schema                          # generate for ./cases
-  serify schema examples/appdata/cases           # single directory
+  serify schema examples/appdata/cases   # single directory
   serify schema cases1 cases2 cases3     # multiple directories`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -140,40 +131,21 @@ Examples:
 }
 
 func runSchemaGen(casesDir string) error {
-	set, err := conf.LoadSuite(casesDir)
+	files, err := conf.LoadCaseFiles(casesDir)
 	if err != nil {
-		if !errors.Is(err, conf.ErrNoTypesFound) {
-			return fmt.Errorf("load cases: %w", err)
-		}
-		set = &conf.CasesSet{}
+		return fmt.Errorf("load cases: %w", err)
 	}
-	reusable, err := loadReusable(casesDir)
-	if err != nil {
-		return fmt.Errorf("load reusable: %w", err)
-	}
-	if len(set.Types) == 0 && len(reusable) == 0 {
-		return fmt.Errorf("%s: no .yaml files found", casesDir)
-	}
-	allTypes := map[string][]conf.Field{}
-	for _, ty := range set.Types {
-		allTypes[ty.Name] = ty.Schema
-	}
-	maps.Copy(allTypes, reusable)
 
 	registry, err := conf.LoadFormatsRegistry(casesDir)
 	if err != nil {
 		return err
 	}
 	if registry != nil {
-		allowed := make(map[string]bool, len(registry))
-		for _, f := range registry {
-			allowed[f] = true
-		}
-		for _, ty := range set.Types {
-			for _, f := range ty.Formats {
-				if !allowed[f] {
-					return fmt.Errorf("%s/%s.yaml: format %q is not declared in %s (has: %s)",
-						casesDir, ty.Name, f, conf.SuiteConfigFile, strings.Join(registry, ", "))
+		for _, cf := range files {
+			for _, f := range cf.Formats {
+				if !slices.Contains(registry, f) {
+					return fmt.Errorf("%s: format %q is not declared in %s (has: %s)",
+						cf.Path, f, conf.SuiteConfigFile, strings.Join(registry, ", "))
 				}
 			}
 		}
@@ -182,47 +154,48 @@ func runSchemaGen(casesDir string) error {
 	schemasDir := filepath.Join(casesDir, ".schemas")
 	_ = os.MkdirAll(schemasDir, 0750)
 
-	for _, ty := range set.Types {
-		if err := writeTypeSchema(
-			casesDir,
-			schemasDir,
-			ty.Name,
-			ty.Schema,
-			ty.Formats,
-			registry,
-			allTypes,
-		); err != nil {
+	written := map[string]bool{}
+	for _, cf := range files {
+		// With a _config.yaml registry the format universe is suite-level: the
+		// enum is the registry, not the formats this file happens to use.
+		formats := cf.Formats
+		if registry != nil {
+			formats = registry
+		}
+		name := strings.TrimSuffix(filepath.Base(cf.Path), filepath.Ext(cf.Path))
+		if err := writeSchema(casesDir, schemasDir, name, fileSchema(cf, formatsSchema(formats))); err != nil {
 			return err
 		}
+		written[name+".schema.json"] = true
 	}
-	// A reusable type has no cases:, so its schema is the file skeleton alone.
-	for name := range reusable {
-		if err := writeSchema(casesDir, schemasDir, name, reusableFileSchema()); err != nil {
-			return err
-		}
+	if err := pruneSchemas(schemasDir, written); err != nil {
+		return err
 	}
 
-	fmt.Printf("\nWrote %d schemas to %s\n", len(set.Types)+len(reusable), schemasDir)
+	fmt.Printf("\nWrote %d schemas to %s\n", len(files), schemasDir)
 	return nil
 }
 
-func writeTypeSchema(
-	casesDir, schemasDir, name string,
-	fields []conf.Field,
-	formats []string,
-	registry []string,
-	allTypes map[string][]conf.Field,
-) error {
-	// With a _config.yaml registry the format universe is suite-level: the enum
-	// is the registry, not the formats this file happens to use.
-	if registry != nil {
-		formats = registry
+// pruneSchemas removes generated schemas whose case file is gone. The
+// directory is this command's own output, so nothing in it is hand-written.
+func pruneSchemas(schemasDir string, keep map[string]bool) error {
+	stale, err := filepath.Glob(filepath.Join(schemasDir, "*.schema.json"))
+	if err != nil {
+		return err
 	}
-	return writeSchema(casesDir, schemasDir, name, fileSchema(allTypes, fields, formatsSchema(formats)))
+	for _, p := range stale {
+		if keep[filepath.Base(p)] {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+		fmt.Printf("  removed .schemas/%s (no case file)\n", filepath.Base(p))
+	}
+	return nil
 }
 
-// writeSchema writes one type's schema and points its case file at it. Every
-// case file gets exactly one schema file, named after it.
+// writeSchema writes one case file's schema and points the case file at it.
 func writeSchema(casesDir, schemasDir, name string, schema J) error {
 	if err := writeJSON(filepath.Join(schemasDir, name+".schema.json"), schema); err != nil {
 		return err
@@ -265,79 +238,69 @@ func formatsSchema(formats []string) J {
 	return obj("type", "array", "minItems", 1, "items", entry)
 }
 
-// typeFileSchema is the skeleton the two generated file schemas share. A case
-// file and a reusable file differ only in their title, in the extra properties
-// they allow, and in what they require.
-//
-// used carries whatever the caller's data schema already reached for; the
-// skeleton adds its own and the closure is inlined as this file's definitions.
-func typeFileSchema(title string, used defRefs, extraProps ...any) J {
-	used.add("fieldsSection", "variantsSection")
-	props := []any{
-		"import", array(obj("type", "string", "pattern", "\\.yaml$")),
-		keyFields, ref(defRef("fieldsSection")),
-		keyVariants, ref(defRef("variantsSection")),
-		"transparent", obj("type", "boolean"),
-	}
+func fileSchema(cf *conf.CasesFile, formatsJ J) J {
+	used := defRefs{}
+	data := fieldToSchema(used, cf.Root)
 	return obj(
 		"$schema", "http://json-schema.org/draft-07/schema#",
 		"$comment", "AUTO-GENERATED by `serify schema`. Do not edit manually.",
-		"title", title,
+		"title", "serify case file for "+cf.TypeName,
 		"type", "object", "additionalProperties", false,
-		// Keys starting with "_" are scratch space (YAML anchors etc.); the
-		// loader ignores unknown keys, so the schema must not flag them.
+		// Keys starting with "_" are scratch space (YAML anchors); the loader
+		// allows them, so the schema must not flag them.
 		"patternProperties", obj("^_", obj()),
-		"oneOf", oneSection(),
-		"properties", obj(append(props, extraProps...)...),
+		"required", []any{keyType, keyFormats, keyCases},
+		"properties", obj(
+			keyType, obj("const", cf.TypeName),
+			keyFormats, formatsJ,
+			keyCases, array(obj(
+				"type", "object", "additionalProperties", false,
+				"required", []any{"name", "data"},
+				"properties", obj("name", String, "description", String, "data", data),
+			)),
+		),
 		"definitions", definitions(used),
 	)
 }
 
-func fileSchema(allTypes map[string][]conf.Field, fields []conf.Field, formatsJ J) J {
-	used := defRefs{}
-	data := dataSchema(allTypes, used, fields)
-	s := typeFileSchema("serify case file", used,
-		keyFormats, formatsJ,
-		keyCases, array(obj(
-			"type", "object", "additionalProperties", false,
-			"required", []any{"name", "data"},
-			"properties", obj("name", String, "description", String, "data", data),
-		)),
-	)
-	s.set("required", []any{keyFormats, keyCases})
-	return s
-}
-
-// reusableFileSchema describes a type file with no cases of its own, pulled in
-// by another file's import:. It has no case data, so it is the skeleton alone.
-func reusableFileSchema() J {
-	s := typeFileSchema("serify reusable type file", defRefs{})
-	s.set("description", "For types with no cases of their own (pulled in via import:).")
-	return s
-}
-
-func dataSchema(allTypes map[string][]conf.Field, used defRefs, fields []conf.Field) J {
+func dataSchema(used defRefs, fields []conf.Field) J {
 	props := J{}
 	var req []string
 	for _, f := range fields {
-		props[f.Name] = fieldToSchema(allTypes, used, f.Type)
+		props[f.Name] = fieldToSchema(used, f.Type)
 		req = append(req, f.Name)
 	}
 	return object(props, req)
 }
 
-func fieldToSchema(allTypes map[string][]conf.Field, used defRefs, ft conf.FieldType) J {
+// fieldToSchema describes a value of ft as case data writes it, refinements
+// included where JSON Schema can say them.
+func fieldToSchema(used defRefs, ft conf.FieldType) J {
+	j := shapeSchema(used, ft)
+	parts := []any{j}
+	for _, r := range ft.Refine {
+		if c := refinementSchema(ft, r); c != nil {
+			parts = append(parts, c)
+		}
+	}
+	if len(parts) == 1 {
+		return j
+	}
+	return obj("allOf", parts)
+}
+
+func shapeSchema(used defRefs, ft conf.FieldType) J {
 	switch ft.Base {
 	case kind.Optional:
-		return optional(fieldToSchema(allTypes, used, *ft.Elem))
+		return optional(fieldToSchema(used, *ft.Elem))
 	case kind.List:
-		return array(fieldToSchema(allTypes, used, *ft.Elem))
+		return array(fieldToSchema(used, *ft.Elem))
 	case kind.Array:
-		return fixedArray(ft.ArrayN, fieldToSchema(allTypes, used, *ft.Elem))
+		return fixedArray(ft.ArrayN, fieldToSchema(used, *ft.Elem))
 	case kind.Map:
-		return mapOf(fieldToSchema(allTypes, used, *ft.Elem))
+		return mapOf(fieldToSchema(used, *ft.Elem))
 	case kind.Struct:
-		return dataSchema(allTypes, used, ft.Fields)
+		return dataSchema(used, ft.Fields)
 	case kind.Enum:
 		vals := make([]any, len(ft.Values))
 		for i, v := range ft.Values {
@@ -348,7 +311,7 @@ func fieldToSchema(allTypes map[string][]conf.Field, used defRefs, ft conf.Field
 		used.add(kind.Bytes)
 		return ref(defRef(kind.Bytes))
 	case kind.Sum:
-		return sumSchema(allTypes, used, ft.Variants)
+		return sumSchema(used, ft.Variants)
 	default:
 		j, name := scalarSchema(ft.Base)
 		used.add(name)
@@ -356,13 +319,76 @@ func fieldToSchema(allTypes map[string][]conf.Field, used defRefs, ft conf.Field
 	}
 }
 
+// refinementSchema is the JSON Schema form of one refinement, or nil where
+// JSON Schema has no way to say it (`finite`: a JSON number is finite anyway).
+// A union of ranges becomes an anyOf. Bounds on a 64/128-bit integer constrain
+// its number form only; the loader checks the quoted form.
+func refinementSchema(ft conf.FieldType, r *idl.Refinement) J {
+	var alts []any
+	for _, rg := range r.Ranges {
+		switch ft.Base {
+		case kind.String:
+			alts = append(alts, bounds("minLength", "maxLength", rg))
+		case kind.List, kind.Array:
+			alts = append(alts, bounds("minItems", "maxItems", rg))
+		case kind.Map:
+			alts = append(alts, bounds("minProperties", "maxProperties", rg))
+		case kind.Bytes:
+			hex := obj("type", "string", "pattern", hexLengthPattern(rg))
+			list := bounds("minItems", "maxItems", rg)
+			list.set("type", "array")
+			alts = append(alts, obj("anyOf", []any{hex, list}))
+		default:
+			alts = append(alts, bounds("minimum", "maximum", rg))
+		}
+	}
+	var c J
+	switch len(alts) {
+	case 0:
+		c = J{}
+	case 1:
+		c = alts[0].(J)
+	default:
+		c = obj("anyOf", alts)
+	}
+	if r.Pattern != nil {
+		c.set("pattern", r.Pattern.String())
+	}
+	if len(c) == 0 {
+		return nil
+	}
+	return c
+}
+
+func bounds(minKey, maxKey string, rg idl.Range) J {
+	j := J{}
+	if rg.Lo != nil {
+		j.set(minKey, json.Number(rg.Lo.String()))
+	}
+	if rg.Hi != nil {
+		j.set(maxKey, json.Number(rg.Hi.String()))
+	}
+	return j
+}
+
+func hexLengthPattern(rg idl.Range) string {
+	lo, hi := "0", ""
+	if rg.Lo != nil {
+		lo = rg.Lo.String()
+	}
+	if rg.Hi != nil {
+		hi = rg.Hi.String()
+	}
+	return fmt.Sprintf("^([0-9a-fA-F]{2}){%s,%s}$", lo, hi)
+}
+
 // sumSchema describes a sum value as it is written in case data. There are two
-// spellings and the loader is strict about which one applies where: a unit
-// variant is written bare, as just its tag, while a variant carrying a payload
-// must be a single-key mapping {tag: payload}. Writing a payload variant bare
-// ("variant %q needs a payload"), naming an unknown tag, or naming two variants
-// at once are all load errors, so none of them validate here either.
-func sumSchema(allTypes map[string][]conf.Field, used defRefs, variants []conf.Variant) J {
+// spellings and the loader is strict about which one applies where: an arm
+// without a payload is written bare, as just its tag, while an arm carrying a
+// payload must be a single-key mapping {tag: payload}. Writing a payload arm
+// bare ("arm %q needs a payload"), naming an unknown tag, or naming two arms at
+// once are all load errors, so none of them validate here either.
+func sumSchema(used defRefs, variants []conf.Variant) J {
 	var units []any
 	tagged := J{}
 	for _, v := range variants {
@@ -371,7 +397,7 @@ func sumSchema(allTypes map[string][]conf.Field, used defRefs, variants []conf.V
 			tagged[v.Name] = Null
 			continue
 		}
-		tagged[v.Name] = fieldToSchema(allTypes, used, *v.Type)
+		tagged[v.Name] = fieldToSchema(used, *v.Type)
 	}
 	mapping := obj(
 		"type", "object", "additionalProperties", false,
@@ -413,30 +439,6 @@ var scalarSchema = func() func(string) (J, string) {
 		return String, ""
 	}
 }()
-
-func loadReusable(dir string) (map[string][]conf.Field, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]conf.Field{}
-	for _, e := range entries {
-		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".yaml") || strings.HasPrefix(n, "_") {
-			continue
-		}
-		name := strings.TrimSuffix(n, ".yaml")
-		cf, err := conf.LoadCases(filepath.Join(dir, n))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", n, err)
-		}
-		if len(cf.Cases) > 0 {
-			continue
-		}
-		out[name] = cf.Schema
-	}
-	return out, nil
-}
 
 func writeJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
@@ -509,7 +511,7 @@ func definitions(used defRefs) J {
 }
 
 // allDefinitions is every definition a generated schema may inline: scalar
-// bounds and the file-level helpers.
+// bounds and the two spellings of bytes.
 var allDefinitions = func() J {
 	defs := J{}
 
@@ -551,19 +553,6 @@ var allDefinitions = func() J {
 		"pattern": "^[0-9]{1,39}$",
 	})
 
-	defs.set("fieldsSection", obj(
-		"description", "Record type: one `name: type` pair per field.",
-		"type", "array", "minItems", 1,
-		"items", obj("type", "object", "minProperties", 1, "maxProperties", 1,
-			"additionalProperties", obj("type", "string")),
-	))
-	defs.set("variantsSection", obj(
-		"description", "Sum type: one `tag: payload-type` pair per entry. "+
-			"An entry with no type is a unit variant.",
-		"type", "array", "minItems", 1,
-		"items", obj("type", "object", "minProperties", 1, "maxProperties", 1,
-			"additionalProperties", obj("type", []any{"string", "null"})),
-	))
 	defs.set("bytes", obj("anyOf", []any{
 		obj("type", "string", "pattern", "^([0-9a-fA-F]{2})*$", "description", "hex string"),
 		obj("type", "array", "items", ref(defRef(kind.Uint8)), "description", "byte array, e.g. [0xde, 0xad]"),

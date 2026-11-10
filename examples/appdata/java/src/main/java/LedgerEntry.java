@@ -10,7 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Mirrors examples/appdata/cases/ledger.yaml.
+ * Mirrors Ledger in examples/appdata/cases/appdata.serify.
  *
  * <p>The annotations are the entire schema binding — nothing here calls a
  * FieldMap accessor. Everything else is the byte layout.

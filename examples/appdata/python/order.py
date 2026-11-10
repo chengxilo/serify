@@ -1,9 +1,9 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`OrderRecord` mirrors examples/appdata/cases/order.yaml — a placed order.
+"""`OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
 
-`LineItem` mirrors the reusable line_item.yaml it imports, which itself nests
+`LineItem` mirrors its declaration in appdata.serify, and itself nests
 money — so any type using it exercises struct-inside-struct. `Address` and
 `Money` come from customer.py, as they do in the Go worker.
 
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from customer import Address, Money, pack_str, unpack_str
 from serify import serify_model
 
-# Declaration order of the `status` enum in examples/appdata/cases/order.yaml.
+# Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
 _STATUSES = ["pending", "paid", "shipped", "delivered", "cancelled"]
 
 

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `OrderRecord` mirrors examples/appdata/cases/order.yaml — a placed order.
+ * `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
  *
- * `LineItem` mirrors the reusable line_item.yaml it imports, which itself nests
+ * `LineItem` mirrors its declaration in appdata.serify, and itself nests
  * money — so any type using it exercises struct-inside-struct. `Address`,
  * `Money` and the buffer cursor come from customer.ts, as they do in the Go
  * worker.
@@ -28,7 +28,7 @@ import { Serify } from '@chengxilo/serify';
 import { Address, Money, Reader } from './customer';
 import { lenPrefixedStr } from './wire';
 
-/** Declaration order of the `status` enum in examples/appdata/cases/order.yaml. */
+/** Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify. */
 const STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
 
 @Serify.Model()

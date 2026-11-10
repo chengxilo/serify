@@ -52,23 +52,21 @@ and builds each one before running it.
 
 ## The contract
 
-Two types cross the socket, and both are records wrapping a sum:
+Two types cross the socket, and both are records wrapping a sum. From
+`cases/taskstore.serify`:
 
-```yaml
-# cases/request.yaml
-fields:
-  - request_id: uint32
-  - op: op            # cases/op.yaml
 ```
+type Request = {
+  request_id: uint32,
+  op:         Op,
+}
 
-```yaml
-# cases/op.yaml
-variants:
-  - list_all:         # a unit variant, no payload
-  - create: draft
-  - read: uint64
-  - update: task
-  - delete: uint64
+type Op =
+  | list_all          // a unit variant, no payload
+  | create(Draft)
+  | read(uint64)
+  | update(Task)
+  | delete(uint64)
 ```
 
 A sum is the honest shape here. A delete carries an id and nothing else; a
@@ -78,7 +76,7 @@ supply defaults for the fields it does not use, and nothing would stop it
 naming a `kind` whose payload was not filled in. As a sum, a request that
 means two things at once cannot be constructed.
 
-The response is the same shape over `cases/result.yaml` — `accepted`, `found`,
+The response is the same shape over `Result` — `accepted`, `found`,
 `listing`, or `failed`. Note that a failure is one of the four: an error is a
 value the client decodes, not an exception beside the protocol.
 

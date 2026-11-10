@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// Money mirrors the reusable examples/appdata/cases/money.yaml.
+// Money mirrors its declaration in examples/appdata/cases/appdata.serify.
 //
 // It lives in its own header because three case files import it — notification
 // (as its struct-payload variant), customer and order — and SERIFY_TO expands

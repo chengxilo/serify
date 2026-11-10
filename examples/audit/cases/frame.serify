@@ -1,0 +1,13 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// A log frame: a small header and a blob. Chosen so that every field except the
+// id is aliasing-capable, which is what the zero-copy detector walks — it
+// snapshots `string`, `list<string>` and `bytes` values and recurses into nested
+// structs (see collectFieldSnaps in lib/go/serify/auditcheck.go).
+type Frame = {
+  stream_id: uint32,
+  title:     string,
+  tags:      list<string>,
+  payload:   bytes,
+}

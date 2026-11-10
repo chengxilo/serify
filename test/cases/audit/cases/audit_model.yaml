@@ -21,7 +21,8 @@
 # conversion goes silent here and its `warn` assertion fails. See "Audit on the
 # model path" in AGENTS.md, and the expectation grid in test/audit_meta_test.go.
 #
-# Fields mirror `audit` exactly so a worker can reuse its existing wire helpers.
+# Its fields mirror `audit` exactly so a worker can reuse its existing wire
+# helpers.
 #
 # Binary layout — little-endian, identical to `audit`:
 #
@@ -29,11 +30,7 @@
 #   tag      u8 byte length + UTF-8 bytes
 #   payload  u32 byte length + the raw bytes
 #   tags     u8 count, then each tag as a u8-length-prefixed string
-fields:
-  - payload: bytes
-  - tag: string
-  - value: uint32
-  - tags: list<string>
+type: AuditModel
 
 # Three formats, deliberately few. Each one is here to answer a question the
 # others cannot:

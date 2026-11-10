@@ -37,7 +37,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().String("cases", "cases", "Path to the directory of per-type test case files")
+	cmd.Flags().String("cases", "cases", "Path to the suite directory: its .serify types and the case files that test them")
 	return cmd
 }
 

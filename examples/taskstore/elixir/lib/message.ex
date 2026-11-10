@@ -3,7 +3,7 @@
 
 defmodule Request do
   @moduledoc """
-  One request frame: cases/request.yaml.
+  One request frame: `Request` in cases/taskstore.serify.
 
   Elixir has no sum type to declare, and needs none — a tagged tuple already
   *is* a tag and a payload, so `serify_field(:op, :sum)` is the whole binding.
@@ -74,7 +74,7 @@ end
 
 defmodule Response do
   @moduledoc """
-  One response frame: cases/response.yaml. `request_id` echoes the request's, so
+  One response frame: `Response` in cases/taskstore.serify. `request_id` echoes the request's, so
   a client with several in flight can tell them apart.
 
   The arms are named for the outcome rather than the operation, because several

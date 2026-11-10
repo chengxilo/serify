@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`SignalCapture` mirrors examples/appdata/cases/signals.yaml, which uses every scalar
+"""`SignalCapture` mirrors Signals in examples/appdata/cases/appdata.serify, which uses every scalar
 the schema allows as a list element.
 
 Python's annotations cannot distinguish the integer widths — `list[int]` covers

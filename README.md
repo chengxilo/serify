@@ -43,12 +43,13 @@ agreement by hand.
   - [PHP](#php)
 - [Case definition syntax](#case-definition-syntax)
   - [Directory layout](#directory-layout)
-  - [Defining a type](#defining-a-type)
+  - [Declaring types](#declaring-types)
   - [Field types](#field-types)
+  - [Refinements](#refinements)
+  - [Writing a case file](#writing-a-case-file)
   - [Writing test data](#writing-test-data)
   - [Testing formats](#testing-formats)
-  - [Reusing types with `import`](#reusing-types-with-import)
-  - [Sum types: `variants:`](#sum-types-variants)
+  - [Sum types](#sum-types)
 - [Audit mode](#audit-mode)
   - [A worked example](#a-worked-example)
 - [Model binding](#model-binding)
@@ -509,50 +510,111 @@ See [`examples/appdata/php/`](examples/appdata/php/) for the full worker.
 
 ## Case definition syntax
 
-Test cases live in a **directory** of YAML files. You define each data type once
-(its schema), attach test cases to it, and reuse types across files with
-`import`. The schema describes the *logical* shape of your data — the actual byte
-layout is decided by each worker's serializer, which is exactly what serify tests.
+A suite is a **directory**: `.serify` files declare the types, and YAML case
+files test them. A type describes the *logical* shape of your data — the actual
+byte layout is decided by each worker's serializer, which is exactly what serify
+tests.
 
 ### Directory layout
 
 ```text
 cases/
-  user.yaml         # type "user"
-  order.yaml        # type "order"
-  address.yaml      # type "address"
+  _config.yaml      # reference_language, and the format names the suite uses
+  shop.serify       # type declarations; one file may hold many
+  user.yaml         # tests User
+  order.yaml        # tests Order
 ```
 
-- Each non `_`-prefixed `*.yaml` defines **exactly one type**, named after the
-  file: `user.yaml` → type `user`. (There is no `type:` field — the filename is
-  the name, so they can never disagree. Files starting with `_` are ignored.)
-- `cases` decides only whether a type is **tested** (run in the suite). Any type
-  can be **imported** and reused regardless — `import` takes a file's schema and
-  ignores its cases. A type with no `cases` is simply reusable-only.
+- Every type declared in any `.serify` file of the directory is in scope in all
+  of them; there is no `import`.
+- Each non-`_`-prefixed `*.yaml` is a case file: it names the type it tests with
+  `type:`, the formats to test it in, and its cases. A type needs a case file
+  only to be **tested** — one that is only ever nested in others (an `Address`)
+  needs none.
+- On the wire and in test ids a type goes by its declared name in snake_case:
+  `LineItem` → `line_item`.
 - The reference language is declared by the suite, in `_config.yaml`
   (`reference_language: go`). `--ref` overrides it, and is required only for a
   suite that declares none.
 
-### Defining a type
+### Declaring types
 
-A type file has a `formats:` list, an optional `import:` list, a `fields:`
-section (or `variants:` for a sum, see below), and a `cases:` list.
+```
+// cases/shop.serify
+type Address = {
+  street: string,
+  zip:    uint32,
+}
+
+type User = {
+  user_id:  uint64,
+  username: string,
+  score:    float32,
+  tags:     list<string>[..8],   // at most eight
+  address:  Address,             // a declared type: a nested struct
+  nickname: option<string>,
+  status:   Status,
+}
+
+type Status  = active | suspended | closed               // arms that carry nothing: an enum
+type Channel = silent | sms(string) | push(uint64)      // a sum
+```
+
+`type Name = { field: type, … }` declares a record, `type Name = a | b(T)` a
+sum, and `type Name = <type>` another name for a type. Type names start with an
+uppercase letter, field and arm names with a lowercase one, and `//` starts a
+comment. A trailing comma is allowed, and a sum may start with `|` so its arms
+can go one per line.
+
+### Field types
+
+| Category          |                         Types                          |
+|-------------------|--------------------------------------------------------|
+| Unsigned          | `uint8` `uint16` `uint32` `uint64` `uint128`           |
+| Signed            | `int8` `int16` `int32` `int64` `int128`                |
+| Float             | `float32` `float64`                                    |
+| Other             | `bool` `string` `bytes`                                |
+| List              | `list<T>` — variable length                            |
+| Fixed-length list | `list<T>[N]`                                           |
+| Option            | `option<T>` — a value or `null`                        |
+| Map               | `map<K, V>` — `K` is a scalar or an enum               |
+| Declared type     | its name (e.g. `Address`)                              |
+
+Containers nest freely: `map<string, list<uint32>>`, `option<Address>`,
+`list<uint8>[16]`, and so on.
+
+### Refinements
+
+A type can be narrowed with `[…]` and `~ /…/`. Case data outside it is a load
+error, reported before any worker runs; refinements constrain the cases and
+never reach the workers.
+
+| Refinement | Example |
+|---|---|
+| an integer's value: a range, or a union of ranges | `uint8[0..100]`, `uint32[0..0xD7FF, 0xE000..0x10FFFF]`, `int64[..-1]` |
+| a length: of a string (in Unicode characters), bytes, a list or a map | `string[1..64]`, `bytes[32]`, `map<string, uint8>[1..]` |
+| a pattern the whole string must match ([RE2](https://github.com/google/re2/wiki/Syntax)) | `string[3] ~ /[A-Z]+/` |
+| no NaN and no infinity | `float64[finite]` |
+
+A bound can be written as a power, `2^64-1` or `-2^63`. An alias carries its
+refinement to every use (`type Pct = uint8[0..100]`), and a use can narrow it
+further (`Pct[0..50]`).
+
+The language is specified in full in [`docs/spec/idl.md`](docs/spec/idl.md).
+The constructs that need a newer protocol — recursive types, `set`, unbounded
+`int`, tuples, map keys that are not a scalar or an enum, nested options, empty
+records — are rejected by name rather than reported as unknown.
+
+### Writing a case file
 
 ```yaml
 # cases/user.yaml
-formats:                  # serialization formats to test this type with
+type: User                # the .serify type this file tests
+formats:                  # serialization formats to test it with
   - name: binary          # every format must name its comparison oracle:
     oracle: bytes         #   bytes    — compared byte-for-byte
   - name: json
     oracle: semantic      #   semantic — compared by decoded value
-import:
-  - address.yaml          # makes the `address` type available below
-fields:                   # one `name: type` per line, order is preserved
-  - user_id: uint64
-  - username: string
-  - score: float32
-  - tags: list<string>
-  - address: address      # a named type -> nested struct
 
 cases:
   - name: basic
@@ -562,26 +624,9 @@ cases:
       score: 3.14
       tags: ["admin", "user"]
       address: { street: "Main St", zip: 10001 }
+      nickname: null
+      status: active
 ```
-
-### Field types
-
-Each schema entry is `name: <type>`, where `<type>` is one of:
-
-| Category   |                                         Types                               |
-|------------|-----------------------------------------------------------------------------|
-| Unsigned   | `uint8` `uint16` `uint32` `uint64` `uint128`                                |
-| Signed     | `int8` `int16` `int32` `int64` `int128`                                     |
-| Float      | `float32` `float64` (aliases `float` `double`)                              |
-| Other      | `bool` (alias `boolean`) `string` `bytes`                                   |
-| List       | `list<T>` — variable length                                                 |
-| Array      | `array<T,N>` — fixed length `N`                                             |
-| Optional   | `optional<T>` — a value or `null`                                           |
-| Map        | `map<K,V>` — `K` is usually `string`                                        |
-| Named type | the name of another type file (e.g. `address`) — inlined as a nested struct |
-
-Containers nest freely: `map<string, list<uint32>>`, `optional<address>`,
-`array<uint8,16>`, and so on.
 
 ### Writing test data
 
@@ -594,10 +639,12 @@ In `data:`, write each field's value in YAML according to its type:
 | `bool`                     | `true` / `false`          | `active: true`                                      |
 | `string`                   | a string                  | `username: "Alice"`                                 |
 | `bytes`                    | a byte array or hex string | `metadata: [0xde, 0xad]` or `metadata: "dead"` (empty = `[]` or `""`) |
-| `list<T>` / `array<T,N>`   | a sequence                | `counts: [1, 2, 3, 4]`                              |
-| `optional<T>`              | the value, or `null`      | `profile: null`                                     |
-| named type / struct        | a mapping                 | `address: { street: "x", zip: 1 }`                  |
-| `map<K,V>`                 | a mapping                 | `scores: { math: 95 }`                              |
+| `list<T>` / `list<T>[N]`   | a sequence                | `counts: [1, 2, 3, 4]`                              |
+| `option<T>`                | the value, or `null`      | `nickname: null`                                    |
+| record                     | a mapping                 | `address: { street: "x", zip: 1 }`                  |
+| `map<K, V>`                | a mapping                 | `scores: { math: 95 }`                              |
+| an arm that carries nothing | the arm's name           | `status: active`                                    |
+| an arm with a payload      | a one-key mapping         | `channel: { sms: "hi" }`                            |
 
 Each case has a `name`, and its **global id is `type/format/case`** (e.g.
 `user/binary/basic`) — the format is part of it because the same case runs once
@@ -606,18 +653,17 @@ workers as the request `id`.
 
 ### Testing formats
 
-Every tested type **must declare its `formats:`** explicitly (there is no
-implicit default — a type with `cases:` but no `formats:` is rejected at load
-time), and **every format must name its `oracle:`** — `bytes` to compare the
-serialized bytes, `semantic` to compare the decoded value. That is mandatory too,
-and for the same reason: it decides whether a disagreement between two workers is
-a failure or is allowed wire freedom, which is not something to leave implicit.
+Every case file **must declare its `formats:`** explicitly (there is no implicit
+default — a type with `cases:` but no `formats:` is rejected at load time), and
+**every format must name its `oracle:`** — `bytes` to compare the serialized
+bytes, `semantic` to compare the decoded value. That is mandatory too, and for
+the same reason: it decides whether a disagreement between two workers is a
+failure or is allowed wire freedom, which is not something to leave implicit.
 
 Each worker is re-bound once per format and its cases run again under that
 format, so a single run compares every language for each format. A worker that
 doesn't implement a format is marked `SKIP` for it (and if the reference worker
-lacks it, that whole format is skipped). Reusable-only types (no `cases:`,
-imported by others) don't need `formats:`.
+lacks it, that whole format is skipped).
 
 Note that byte-for-byte parity across languages only holds for formats with a
 fully-specified wire layout — that is what `oracle: bytes` asserts. Text formats
@@ -626,86 +672,45 @@ any type holding a `map<K,V>` differs by construction, since a map is unordered
 and workers do not sort it. Those want `oracle: semantic`, which compares the
 decoded value instead. See `docs/protocol.md` § Comparison oracles.
 
-### Reusing types with `import`
+### Sum types
 
-Any type file can be imported by path so your schema can reference it by name —
-`import` takes the imported file's `fields:` (or `variants:`) section and ignores
-any `cases:` it has. So you can import a tested type just as well; a type with no
-`cases:` is just one that exists *only* to be reused:
+A sum's value is *exactly one* of its arms. An arm without a payload is written
+as its bare name; one with a payload is written `name(T)`:
 
-```yaml
-# cases/address.yaml — reusable-only (no cases)
-fields:
-  - street: string
-  - zip: uint32
+```
+type Money   = { currency: string, amount_minor: int64 }
+type Channel =
+  | silent             // no payload
+  | sms(string)        // a scalar payload
+  | push(uint64)
+  | invoice(Money)     // a record payload
+type Notification = { notification_id: uint32, channel: Channel, urgent: bool }
 ```
 
-```yaml
-# cases/order.yaml
-import:
-  - address.yaml
-fields:
-  - order_id: uint64
-  - shipping: address     # resolves to address.yaml's schema, inlined
-```
+Referenced from a record, a sum **is** the field's type — there is no wrapping
+struct, and the arm sits directly at `channel`. A sum whose arms all carry
+nothing is an enum: it travels as the arm's name.
 
-`import` is **transitive** (imports of imported files are followed) and
-cycle-safe; a single file may import several others.
-
-### Sum types: `variants:`
-
-Under `variants:` each entry is `tag: payload`, a value is *exactly one* of them,
-and an entry with no type is a unit variant. The section name is the whole
-declaration — there is no separate flag.
-
-```yaml
-# cases/money.yaml — reusable-only, the struct payload below refers to it
-fields:
-  - currency: string
-  - amount_minor: int64
-```
-
-```yaml
-# cases/channel.yaml
-import:
-  - money.yaml
-variants:
-  - silent:              # no type -> a unit variant
-  - sms: string          # a scalar payload
-  - push: uint64
-  - invoice: money       # a named type -> a struct payload
-```
-
-Referenced from another type, a sum **is** the field's type — there is no
-wrapping struct:
-
-```yaml
-fields:
-  - notification_id: uint32
-  - channel: channel     # the variant sits directly at `channel`
-  - urgent: bool
-```
-
-Tested on its own (a `variants:` file with its own `formats:` and `cases:`), the
-sum is carried under the single key `value`, because the top level of a schema is
-a list of named fields and a bare sum is not one:
+A sum can be tested on its own (`type: Channel`), and its data is then the sum
+itself:
 
 ```yaml
 cases:
   - name: pushed
-    data: { value: { push: 12345 } }
+    data: { push: 12345 }
   - name: quiet
-    data: { value: silent }   # a unit variant is written bare, as just the tag
+    data: silent          # an arm with no payload is written bare
 ```
 
-The tag ordinal is **not** on the wire — only the name is — so each worker
-chooses its own byte encoding for the tag, usually the declaration order.
+On the wire the bind schema's top level is a list of named fields, so serify
+carries a tested sum under the single field `value`; a worker's model binding
+does the same. The tag ordinal is **not** on the wire — only the name is — so
+each worker chooses its own byte encoding for the tag, usually the declaration
+order.
 
 Do **not** model a sum as a `kind` tag plus flat payload fields: every inactive
 field then needs a default on the round-trip, and nothing stops a case from
-setting a payload that does not belong to the declared tag. Use `enum<a,b,c>`
-when the variants carry no data at all, and a `variants:` type as soon as one
-does.
+setting a payload that does not belong to the declared tag.
 
 ## Audit mode
 
@@ -817,7 +822,7 @@ serify validate --cases examples/appdata/cases # validate a named directory
 serify validate --cases examples/appdata/cases examples/appdata/go   # also detect a worker
 ```
 
-Checks the case files for structural validity (schema consistency, cross-references, format declarations) without running workers. Useful as a pre-commit check.
+Checks a suite without running workers: the `.serify` declarations (names, refinements, what the protocol can carry), every case file's `type:` and `formats:`, and every case's data against its type and refinements. Useful as a pre-commit check.
 
 Positional arguments are **worker directories**, exactly as in `serify run`; the case directory is named with `--cases`. Passing a case directory positionally is rejected with a message pointing at the flag.
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,171 +19,210 @@ func mustWrite(t *testing.T, path, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
-func TestImport(t *testing.T) {
+// suite writes a .serify file and any number of case files (name → body) into
+// a fresh directory.
+func suite(t *testing.T, types string, caseFiles map[string]string) string {
+	t.Helper()
 	dir := t.TempDir()
-	// Every type is a `fields:` record. order imports a leaf type (label) and a
-	// whole type (buyer), which itself imports address — so order picks up
-	// address transitively without naming it directly.
-	mustWrite(t, filepath.Join(dir, "address.yaml"), "fields:\n  - street: string\n  - zip: uint32\n")
-	mustWrite(t, filepath.Join(dir, "label.yaml"), "fields:\n  - value: string\n  - priority: uint32\n")
-	mustWrite(t, filepath.Join(dir, "buyer.yaml"),
-		"import:\n  - address.yaml\nfields:\n  - id: uint64\n  - home: address\n")
-	mustWrite(t, filepath.Join(dir, "order.yaml"),
-		"import:\n  - label.yaml\n  - buyer.yaml\nfields:\n  - tag: label\n  - who: buyer\n")
-
-	cf, err := LoadCases(filepath.Join(dir, "order.yaml"))
-	require.NoError(t, err, "LoadCases: %v", err)
-	byName := map[string]FieldType{}
-	for _, f := range cf.Schema {
-		byName[f.Name] = f.Type
+	mustWrite(t, filepath.Join(dir, "types.serify"), types)
+	for name, body := range caseFiles {
+		mustWrite(t, filepath.Join(dir, name), body)
 	}
-
-	// tag <- imported registry (_labels.yaml)
-	tag := byName["tag"]
-	assert.Equal(t, "struct", tag.Base, "imported Label not resolved: %+v", tag)
-	assert.Len(t, tag.Fields, 2, "imported Label not resolved: %+v", tag)
-	// who <- imported per-type file (buyer); buyer.home <- auto-loaded Address
-	who := byName["who"]
-	require.Equal(t, "struct", who.Base, "imported buyer not resolved: %+v", who)
-	require.Len(t, who.Fields, 2, "imported buyer not resolved: %+v", who)
-	assert.Equal(t, "home", who.Fields[1].Name, "buyer.home (cross-ref to Address) not resolved: %+v", who.Fields[1])
-	assert.Equal(t, "struct", who.Fields[1].Type.Base, "buyer.home (cross-ref to Address) not resolved: %+v", who.Fields[1])
+	return dir
 }
 
-func TestSchemaResolver(t *testing.T) {
-	named := map[string]rawType{
-		"Point": {fields: []rawTypeField{{name: "x", typ: "int32"}, {name: "y", typ: "int32"}}},
-	}
-	r := newSchemaResolver(named)
+const oneCase = "formats:\n  - name: binary\n    oracle: bytes\ncases:\n  - name: c1\n    data:\n"
 
-	// Every type form resolves to the expected canonical String() (long form).
-	cases := map[string]string{
-		"uint64":             "uint64",
-		"string":             "string",
-		"array<uint32,4>":    "array<uint32,4>",
-		"list<string>":       "list<string>",
-		"optional<string>":   "optional<string>",
-		"map<string,uint32>": "map<string,uint32>",
-		"Point":              "struct", // named type -> nested struct
-	}
-	for in, want := range cases {
-		ft, err := r.typeOf(in)
-		if !assert.NoError(t, err, "typeOf(%q): %v", in, err) {
-			continue
-		}
-		assert.Equal(t, want, ft.String(), "typeOf(%q) = %q, want %q", in, ft.String(), want)
-	}
-
-	// The named type's fields are inlined.
-	pt, _ := r.typeOf("Point")
-	if assert.Len(t, pt.Fields, 2, "named type not resolved: %+v", pt.Fields) {
-		assert.Equal(t, "x", pt.Fields[0].Name, "named type not resolved: %+v", pt.Fields)
-		assert.Equal(t, "int32", pt.Fields[0].Type.Base, "named type not resolved: %+v", pt.Fields)
-	}
-
-	_, err := r.typeOf("nope")
-	assert.Error(t, err, "expected error for unknown type")
-}
-
-// A transparent named type is a newtype: referenced as a field it contributes
-// its single inner field's type directly (bare), not a one-field struct.
-func TestSchemaResolver_Transparent(t *testing.T) {
-	r := newSchemaResolver(map[string]rawType{
-		"wire_name": {
-			fields: []rawTypeField{{
-				name: "value",
-				typ:  "string",
-			},
-			},
-			transparent: true},
+func TestLoadSuite_TypesAreSharedAcrossTheSuite(t *testing.T) {
+	dir := suite(t, `
+type Address = { street: string, zip: uint32 }
+type Label   = { value: string, priority: uint32 }
+type Buyer   = { id: uint64, home: Address }
+type Order   = { tag: Label, who: Buyer }
+`, map[string]string{
+		"order.yaml": "type: Order\n" + oneCase +
+			"      tag: { value: x, priority: 1 }\n      who: { id: 7, home: { street: s, zip: 1 } }\n",
 	})
+	set, err := LoadSuite(dir)
+	require.NoError(t, err)
+	require.Len(t, set.Types, 1)
+	order := set.Types[0]
+	assert.Equal(t, "order", order.Name)
+	assert.Equal(t, "Order", order.TypeName)
 
-	ft, err := r.typeOf("wire_name")
-	require.NoError(t, err, "typeOf(wire_name): %v", err)
-	assert.Equal(t, kind.String, ft.Base, "transparent field ref = %q, want a bare string", ft.String())
+	who := order.Schema[1].Type
+	require.Equal(t, kind.Struct, who.Base)
+	assert.Equal(t, "Buyer", who.Name)
+	home := who.Fields[1].Type
+	assert.Equal(t, kind.Struct, home.Base, "a record nested two deep is inlined")
+	assert.Equal(t, "Address", home.Name)
 }
 
-// A `variants:` type's entries are variants, and an entry with no type is a unit
-// variant. Referenced as a field the type *is* the sum; as the type under test it
-// becomes the `{value: <variant>}` record the top level of a schema requires.
-func TestSchemaResolver_Sum(t *testing.T) {
-	named := map[string]rawType{
-		"identifier": {
-			fields: []rawTypeField{
-				{name: "numeric", typ: "uint32"},
-				{name: "string", typ: "string"},
-				{name: "unset"}, // no type: a unit variant
-			},
-			sum: true,
-		},
+func TestLower(t *testing.T) {
+	s, err := idl.Parse("t.serify", []byte(`
+type Point  = { x: int32, y: int32 }
+type Status = idle | busy
+type Shape  = dot | circle(float64) | at(Point)
+type Pct    = uint8[0..100]
+type Bytes4 = list<uint8>
+type T = {
+  a: uint64,
+  b: list<string>,
+  c: option<Point>,
+  d: map<Status, uint32>,
+  e: Status,
+  f: Shape,
+  g: list<uint32>[4],
+  h: Pct,
+  i: Pct[0..50],
+  j: Bytes4[4],
+  k: list<uint8>[1..4],
+}
+`))
+	require.NoError(t, err)
+	tt := lowerDecl(s, s.Lookup("T"))
+	want := map[string]string{
+		"a": "uint64",
+		"b": "list<string>",
+		"c": "optional<struct>",
+		"d": "map<enum<idle,busy>,uint32>",
+		"e": "enum<idle,busy>",
+		"f": "sum<dot, circle: float64, at: struct>",
+		"g": "array<uint32,4>",
+		"h": "uint8",
+		"i": "uint8",
+		"j": "array<uint8,4>",
+		"k": "list<uint8>",
 	}
-	r := newSchemaResolver(named)
-
-	// Referenced as a field: the sum itself, no wrapping struct.
-	ft, err := r.typeOf("identifier")
-	require.NoError(t, err, "typeOf(identifier): %v", err)
-	require.Equal(t, kind.Sum, ft.Base, "sum field ref = %q, want a bare sum", ft.String())
-	require.Len(t, ft.Variants, 3, "variants = %d, want 3", len(ft.Variants))
-	assert.Equal(t, "numeric", ft.Variants[0].Name, "variant[0] = %+v, want numeric: uint32", ft.Variants[0])
-	assert.Equal(t, kind.Uint32, ft.Variants[0].Type.Base, "variant[0] = %+v, want numeric: uint32", ft.Variants[0])
-	assert.Equal(t, "unset", ft.Variants[2].Name, "variant[2] = %+v, want the unit variant `unset`", ft.Variants[2])
-	assert.Nil(t, ft.Variants[2].Type, "variant[2] = %+v, want the unit variant `unset`", ft.Variants[2])
-
-	// As the type under test: the sum carried under `value`.
-	standalone, err := r.sumSchema(named["identifier"].fields)
-	require.NoError(t, err, "sumSchema: %v", err)
-	if assert.Len(t, standalone, 1, "sum standalone = %+v, want a {value: sum} record", standalone) {
-		assert.Equal(t, "value", standalone[0].Name, "sum standalone = %+v, want a {value: sum} record", standalone)
-		assert.Equal(t, kind.Sum, standalone[0].Type.Base, "sum standalone = %+v, want a {value: sum} record", standalone)
+	byName := map[string]FieldType{}
+	for _, f := range tt.Fields {
+		byName[f.Name] = f.Type
+		assert.Equal(t, want[f.Name], f.Type.String(), "field %s: the wire spelling is unchanged by the IDL", f.Name)
 	}
+
+	assert.Nil(t, byName["f"].Variants[0].Type, "an arm without a payload stays a unit variant")
+	assert.Equal(t, "Point", byName["f"].Variants[2].Type.Name)
+	assert.Empty(t, byName["g"].Refine, "an exact length is the array itself, not a refinement on it")
+	require.Len(t, byName["h"].Refine, 1, "an alias's refinement follows it to the use site")
+	assert.Equal(t, "[0..100]", byName["h"].Refine[0].Src)
+	require.Len(t, byName["i"].Refine, 2, "a use site refines an alias further; both apply")
+	require.Len(t, byName["k"].Refine, 1, "a length range keeps the list a list")
 }
 
-// The sum type expression is gone; the error must say what replaced it rather
-// than reporting an unknown type.
-func TestSchemaResolver_SumExpressionRejected(t *testing.T) {
-	r := newSchemaResolver(map[string]rawType{})
-	_, err := r.typeOf("sum<a: uint32, b>")
-	require.Error(t, err, "expected the sum type expression to be rejected")
-	assert.Contains(t, err.Error(), "variants:", "error should point at `variants:`: %v", err)
+// The wire carries a sum under test as {value: <arm>}; case data writes it
+// directly.
+func TestTypeUnderTest_Sum(t *testing.T) {
+	dir := suite(t, "type Channel = silent | sms(string)\n", map[string]string{
+		"channel.yaml": "type: Channel\nformats:\n  - name: binary\n    oracle: bytes\ncases:\n" +
+			"  - name: quiet\n    data: silent\n  - name: text\n    data: { sms: hi }\n",
+	})
+	set, err := LoadSuite(dir)
+	require.NoError(t, err)
+	ch := set.Types[0]
+	require.Len(t, ch.Schema, 1)
+	assert.Equal(t, "value", ch.Schema[0].Name)
+	assert.Equal(t, kind.Sum, ch.Schema[0].Type.Base)
+	assert.Equal(t, kind.Sum, ch.Root.Base)
+	assert.Equal(t, map[string]any{"value": map[string]any{"silent": nil}}, ch.Cases[0].Data)
+	assert.Equal(t, map[string]any{"value": map[string]any{"sms": "hi"}}, ch.Cases[1].Data)
 }
 
-// A `fields:` entry with no type is a missing type; the same entry under
-// `variants:` is a unit variant. The section it sits in decides.
-func TestCheckSections_UntypedEntry(t *testing.T) {
-	entries := []map[string]string{{"x": "uint32"}, {"oops": ""}}
-	fs := []rawTypeField{{name: "x", typ: "uint32"}, {name: "oops"}}
-
-	err := checkSections("t.yaml", entries, nil, fs, false)
-	require.Error(t, err, "expected an error for a schema field with no type")
-	assert.Contains(t, err.Error(), "variants:", "error should point at `variants:`: %v", err)
-	assert.NoError(t, checkSections("t.yaml", nil, entries, fs, false), "the same entries are legal under variants")
+func TestTypeUnderTest_MustBeRecordOrSum(t *testing.T) {
+	dir := suite(t, "type Port = uint16[1..65535]\n", map[string]string{"port.yaml": "type: Port\n" + oneCase + "      x: 1\n"})
+	_, err := LoadSuite(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a tested type must be a record or a sum")
 }
 
-// A type is a record or a sum, never both and never neither.
-func TestCheckSections_ExactlyOneSection(t *testing.T) {
-	entries := []map[string]string{{"a": "uint32"}}
-	fs := []rawTypeField{{name: "a", typ: "uint32"}}
-
-	assert.Error(t, checkSections("t.yaml", entries, entries, fs, false), "expected both sections at once to be rejected")
-	assert.Error(t, checkSections("t.yaml", nil, nil, nil, false), "expected a file with neither section to be rejected")
-	// transparent modifies a record; a sum is already inlined at the reference.
-	assert.Error(t, checkSections("t.yaml", nil, entries, fs, true), "expected transparent on a sum to be rejected")
+// The name on the wire and in test ids is the declared name in snake_case,
+// whatever the case file is called.
+func TestWireNameIsSnakeCase(t *testing.T) {
+	dir := suite(t, "type LineItem = { sku: string }\n", map[string]string{"items.yaml": "type: LineItem\n" + oneCase + "      sku: a\n"})
+	set, err := LoadSuite(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "line_item", set.Types[0].Name)
+	assert.Equal(t, []string{"line_item/binary/c1"}, set.TestIDs())
 }
 
-// An unknown top-level key is an error: YAML drops what it does not recognise, so
-// a misspelled section would silently read as an empty type.
-func TestCheckKeys(t *testing.T) {
-	assert.NoError(t, checkKeys("t.yaml", []byte("variants:\n  - a: uint32\n")), "known keys must pass")
-	// The keys this replaced (schema:, and the earlier sum:), and a plain typo.
-	for _, src := range []string{"schema:\n  - a: uint32\n", "sum: true\nfields:\n  - a: uint32\n", "feilds:\n  - a: uint32\n"} {
-		err := checkKeys("t.yaml", []byte(src))
-		if !assert.Error(t, err, "expected an unknown-key error for %q", src) {
-			continue
+func TestTwoCaseFilesForOneType(t *testing.T) {
+	body := "type: User\n" + oneCase + "      id: 1\n"
+	dir := suite(t, "type User = { id: uint32 }\n", map[string]string{"a.yaml": body, "b.yaml": body})
+	_, err := LoadSuite(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "both test User")
+}
+
+func TestCaseFile_Type(t *testing.T) {
+	for body, want := range map[string]string{
+		oneCase + "      id: 1\n":                  "missing `type:`",
+		"type: Nope\n" + oneCase + "      id: 1\n": "type Nope is not declared in any .serify file",
+	} {
+		dir := suite(t, "type User = { id: uint32 }\n", map[string]string{"u.yaml": body})
+		_, err := LoadSuite(dir)
+		if assert.Error(t, err) {
+			assert.Contains(t, err.Error(), want)
 		}
-		assert.Contains(t, err.Error(), "unknown key", "error should name the problem: %v", err)
 	}
-	// Underscore keys are scratch space (YAML anchors) and stay legal.
-	assert.NoError(t, checkKeys("t.yaml", []byte("_anchors: x\nvariants:\n  - a: uint32\n")), "underscore keys must pass")
+}
+
+func TestLoadSuite_NeedsSerifyFiles(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "u.yaml"), "type: User\n"+oneCase+"      id: 1\n")
+	_, err := LoadSuite(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no .serify files")
+}
+
+func TestLoadSuite_ReportsIDLErrorsWithPositions(t *testing.T) {
+	dir := suite(t, "type User = { id: Nope }\n", map[string]string{"u.yaml": "type: User\n" + oneCase + "      id: 1\n"})
+	_, err := LoadSuite(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "types.serify:1:19: unknown type Nope")
+}
+
+// A case file with no cases yet is a type someone is about to write cases for:
+// `serify schema` still serves it, a run has nothing to do with it.
+func TestCaseFileWithoutCases(t *testing.T) {
+	dir := suite(t, "type User = { id: uint32 }\ntype Pet = { name: string }\n", map[string]string{
+		"user.yaml": "type: User\n" + oneCase + "      id: 1\n",
+		"pet.yaml":  "type: Pet\nformats:\n  - name: binary\n    oracle: bytes\n",
+	})
+	files, err := LoadCaseFiles(dir)
+	require.NoError(t, err)
+	assert.Len(t, files, 2)
+	set, err := LoadSuite(dir)
+	require.NoError(t, err)
+	require.Len(t, set.Types, 1)
+	assert.Equal(t, "user", set.Types[0].Name)
+}
+
+func TestDuplicateCaseName(t *testing.T) {
+	dir := suite(t, "type User = { id: uint32 }\n", map[string]string{
+		"u.yaml": "type: User\nformats:\n  - name: binary\n    oracle: bytes\ncases:\n" +
+			"  - name: a\n    data: { id: 1 }\n  - name: a\n    data: { id: 2 }\n",
+	})
+	_, err := LoadSuite(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `case "a" appears twice`)
+}
+
+// An unknown top-level key is an error: YAML drops what it does not recognise,
+// so a misspelled section would silently read as nothing to test.
+func TestCheckKeys(t *testing.T) {
+	assert.NoError(t, checkKeys("t.yaml", []byte("type: T\nformats: []\ncases: []\n")))
+	assert.NoError(t, checkKeys("t.yaml", []byte("_anchors: x\ntype: T\n")), "underscore keys are scratch space")
+
+	err := checkKeys("t.yaml", []byte("type: T\nfeilds: x\n"))
+	if assert.Error(t, err) {
+		assert.Contains(t, err.Error(), "unknown key feilds")
+	}
+	// The type sections a case file used to carry point at where types live now.
+	for _, k := range []string{"fields", "variants", "import", "transparent"} {
+		err := checkKeys("t.yaml", []byte(k+": x\n"))
+		if assert.Error(t, err, k) {
+			assert.Contains(t, err.Error(), "declare the type in a .serify file", k)
+		}
+	}
 }
 
 func TestLoadSuite_Directory(t *testing.T) {
@@ -192,60 +232,28 @@ func TestLoadSuite_Directory(t *testing.T) {
 	for _, ty := range set.Types {
 		byName[ty.Name] = ty
 	}
-	require.Contains(t, byName, "customer", "missing type customer")
-	require.Contains(t, byName, "order", "missing type order")
-	order := byName["order"]
+	require.Contains(t, byName, "customer")
+	require.Contains(t, byName, "order")
 
-	// The shared `address` type, pulled in by both files via `import:`, must be
-	// resolved and inlined as a struct in each of their schemas.
+	// The shared Address is inlined as a struct in both types that use it.
 	for _, ty := range []string{"customer", "order"} {
-		var addr *FieldType
-		for _, f := range byName[ty].Schema {
-			if f.Type.Base == "struct" && len(f.Type.Fields) >= 2 {
-				ft := f.Type
-				addr = &ft
+		found := false
+		var walk func(ft FieldType)
+		walk = func(ft FieldType) {
+			if ft.Name == "Address" && ft.Base == kind.Struct && len(ft.Fields) == 5 {
+				found = true
+			}
+			for _, f := range ft.Fields {
+				walk(f.Type)
+			}
+			if ft.Elem != nil {
+				walk(*ft.Elem)
 			}
 		}
-		require.NotNil(t, addr, "type %q: no struct field using shared address", ty)
-		assert.GreaterOrEqual(t, len(addr.Fields), 2, "type %q: shared address not resolved (got %d fields): %+v", ty, len(addr.Fields), addr.Fields)
+		walk(byName[ty].Root)
+		assert.True(t, found, "type %s: shared Address not inlined", ty)
 	}
-
-	assert.NotEmpty(t, order.Cases, "order has no cases")
-}
-
-func TestParseType_Aliases(t *testing.T) {
-	// Canonical names are the long form; a few aliases normalize to them.
-	cases := map[string]string{
-		"float":   "float32",
-		"double":  "float64",
-		"boolean": "bool",
-		// canonical long forms pass through unchanged
-		"uint32":  "uint32",
-		"uint128": "uint128",
-		"int64":   "int64",
-		"string":  "string",
-		// aliases inside parameterized types are normalized recursively
-		"list<float>":            "list<float32>",
-		"optional<double>":       "optional<float64>",
-		"array<uint32,4>":        "array<uint32,4>",
-		"map<string,uint64>":     "map<string,uint64>",
-		"list<map<int32,uint8>>": "list<map<int32,uint8>>",
-	}
-	for in, want := range cases {
-		ft, err := ParseType(in)
-		if !assert.NoError(t, err, "ParseType(%q): unexpected error %v", in, err) {
-			continue
-		}
-		assert.Equal(t, want, ft.String(), "ParseType(%q).String() = %q, want %q", in, ft.String(), want)
-	}
-}
-
-func TestParseType_UnknownStillErrors(t *testing.T) {
-	// The short forms (u8, f32, …) were removed and must now error.
-	for _, in := range []string{"uint", "u33", "nope", "u8", "u64", "i32", "f32", "f64"} {
-		_, err := ParseType(in)
-		assert.Error(t, err, "ParseType(%q): expected error, got nil", in)
-	}
+	assert.NotEmpty(t, byName["order"].Cases)
 }
 
 // The oracle is per (type, format), not per format. This is the case that
@@ -254,15 +262,12 @@ func TestParseType_UnknownStillErrors(t *testing.T) {
 // one keeps byte parity, which is the only place cross-language byte agreement
 // is actually checked. Resolving per format could not express this.
 func TestOracleIsPerTypeNotPerFormat(t *testing.T) {
-	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "_config.yaml"), "formats:\n  - binary\n")
-	mustWrite(t, filepath.Join(dir, "withmap.yaml"),
-		"fields:\n  - m: map<string,uint32>\nformats:\n  - name: binary\n    oracle: semantic\n"+
-			"cases:\n  - name: c1\n    data:\n      m: {a: 1}\n")
-	mustWrite(t, filepath.Join(dir, "nomap.yaml"),
-		"fields:\n  - x: uint32\nformats:\n  - name: binary\n    oracle: bytes\n"+
-			"cases:\n  - name: c1\n    data:\n      x: 1\n")
-
+	dir := suite(t, "type WithMap = { m: map<string, uint32> }\ntype NoMap = { x: uint32 }\n", map[string]string{
+		"_config.yaml": "formats:\n  - binary\n",
+		"withmap.yaml": "type: WithMap\nformats:\n  - name: binary\n    oracle: semantic\n" +
+			"cases:\n  - name: c1\n    data:\n      m: {a: 1}\n",
+		"nomap.yaml": "type: NoMap\n" + oneCase + "      x: 1\n",
+	})
 	set, err := LoadSuite(dir)
 	require.NoError(t, err, "LoadSuite: %v", err)
 
@@ -270,21 +275,20 @@ func TestOracleIsPerTypeNotPerFormat(t *testing.T) {
 	for _, ty := range set.Types {
 		byName[ty.Name] = ty
 	}
-	require.Contains(t, byName, "withmap", "withmap type not loaded")
-	require.Contains(t, byName, "nomap", "nomap type not loaded")
-
-	assert.Equal(t, OracleSemantic, byName["withmap"].OracleFor("binary"),
+	require.Contains(t, byName, "with_map")
+	require.Contains(t, byName, "no_map")
+	assert.Equal(t, OracleSemantic, byName["with_map"].OracleFor("binary"),
 		"the map-bearing type must resolve binary to semantic")
-	assert.Equal(t, OracleBytes, byName["nomap"].OracleFor("binary"),
+	assert.Equal(t, OracleBytes, byName["no_map"].OracleFor("binary"),
 		"the map-free type must keep binary on bytes, sharing the name changes nothing")
 }
 
 // Declaring the oracle is mandatory: a bare name is a load error naming the
 // format and showing the fix, rather than a verdict chosen silently.
 func TestOracleMustBeDeclared(t *testing.T) {
-	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "t.yaml"),
-		"fields:\n  - x: uint32\nformats:\n  - binary\ncases:\n  - name: c1\n    data:\n      x: 1\n")
+	dir := suite(t, "type T = { x: uint32 }\n", map[string]string{
+		"t.yaml": "type: T\nformats:\n  - binary\ncases:\n  - name: c1\n    data:\n      x: 1\n",
+	})
 	_, err := LoadSuite(dir)
 	require.Error(t, err, "a bare format name must not load")
 	assert.Contains(t, err.Error(), "must declare an oracle", "error = %v", err)
@@ -292,10 +296,10 @@ func TestOracleMustBeDeclared(t *testing.T) {
 }
 
 func TestOracleUnknownValue(t *testing.T) {
-	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "t.yaml"),
-		"fields:\n  - x: uint32\nformats:\n  - name: binary\n    oracle: bogus\n"+
-			"cases:\n  - name: c1\n    data:\n      x: 1\n")
+	dir := suite(t, "type T = { x: uint32 }\n", map[string]string{
+		"t.yaml": "type: T\nformats:\n  - name: binary\n    oracle: bogus\n" +
+			"cases:\n  - name: c1\n    data:\n      x: 1\n",
+	})
 	_, err := LoadSuite(dir)
 	require.Error(t, err, "LoadSuite error = %v, want unknown oracle", err)
 	assert.Contains(t, err.Error(), "unknown oracle", "LoadSuite error = %v, want unknown oracle", err)
@@ -305,13 +309,11 @@ func TestOracleUnknownValue(t *testing.T) {
 // author reaching for the old per-format spelling, and is rejected rather than
 // silently ignored — ignoring it would leave them believing they had set it.
 func TestSuiteConfigRejectsOracle(t *testing.T) {
-	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "_config.yaml"),
-		"formats:\n  - name: binary\n    oracle: semantic\n")
-	mustWrite(t, filepath.Join(dir, "t.yaml"),
-		"fields:\n  - x: uint32\nformats:\n  - name: binary\n    oracle: bytes\n"+
-			"cases:\n  - name: c1\n    data:\n      x: 1\n")
+	dir := suite(t, "type T = { x: uint32 }\n", map[string]string{
+		"_config.yaml": "formats:\n  - name: binary\n    oracle: semantic\n",
+		"t.yaml":       "type: T\n" + oneCase + "      x: 1\n",
+	})
 	_, err := LoadSuite(dir)
 	require.Error(t, err, "an oracle in the registry must be rejected")
-	assert.Contains(t, err.Error(), "oracles belong in each type file", "error = %v", err)
+	assert.Contains(t, err.Error(), "oracles belong in each case file", "error = %v", err)
 }

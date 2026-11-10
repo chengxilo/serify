@@ -30,7 +30,7 @@
 
 namespace taskstore {
 
-/// The operation a request asks for: the `sum` in cases/op.yaml.
+/// The operation a request asks for: the `Op` sum in cases/taskstore.serify.
 using Op = std::variant<
     std::monostate,  // list_all — arity 0, a unit variant
     Draft,           // create   — arity N, a struct payload
@@ -41,7 +41,7 @@ using Op = std::variant<
 
 SERIFY_SUM(Op, "list_all", "create", "read", "update", "delete")
 
-/// What the server answers with: the `sum` in cases/result.yaml.
+/// What the server answers with: the `Result` sum in cases/taskstore.serify.
 using ApiResult = std::variant<
     std::monostate,  // accepted — nothing to send back
     Task,            // found
@@ -51,13 +51,13 @@ using ApiResult = std::variant<
 
 SERIFY_SUM(ApiResult, "accepted", "found", "listing", "failed")
 
-/// One request frame: cases/request.yaml.
+/// One request frame: `Request` in cases/taskstore.serify.
 struct Request {
     uint32_t request_id{};
     Op       op;
 };
 
-/// One response frame: cases/response.yaml. request_id echoes the request's, so
+/// One response frame: `Response` in cases/taskstore.serify. request_id echoes the request's, so
 /// a client with several in flight can tell them apart.
 struct Response {
     uint32_t  request_id{};
@@ -87,7 +87,7 @@ inline std::vector<uint8_t> request_marshal(const Request& req) {
     put_u32(out, req.request_id);
 
     // The tag ordinal is the alternative's index in the variant above, which is
-    // the declaration order of cases/op.yaml.
+    // the declaration order of `Op` in cases/taskstore.serify.
     out.push_back(static_cast<uint8_t>(req.op.index()));
     switch (req.op.index()) {
         case 0: break;  // a unit variant is nothing but its tag

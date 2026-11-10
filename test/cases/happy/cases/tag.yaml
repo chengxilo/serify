@@ -1,7 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-# yaml-language-server: $schema=.schemas/tag.schema.json
-fields:
-  - name: string
-  - weight: uint32

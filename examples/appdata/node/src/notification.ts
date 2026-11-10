@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `NotificationRecord` mirrors examples/appdata/cases/notification.yaml, whose
+ * `NotificationRecord` mirrors Notification in examples/appdata/cases/appdata.serify, whose
  * `channel` field is a `sum`.
  *
  * TypeScript's union type is erased before the code runs, so unlike Rust, Java,

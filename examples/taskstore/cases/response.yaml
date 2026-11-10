@@ -6,17 +6,12 @@
 # server writes, and a follower's client has to decode them into the same values.
 #
 #   request_id  u32   the id from the request this answers
-#   result      the sum from result.yaml: u8 tag ordinal + payload
-import:
-  - result.yaml
+#   result      the Result sum (taskstore.serify): u8 tag ordinal + payload
+type: Response
 
 formats:
   - name: binary
     oracle: bytes
-
-fields:
-  - request_id: uint32
-  - result: result
 
 cases:
   # A delete that worked. Nothing to send back but the acknowledgement.

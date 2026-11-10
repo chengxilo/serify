@@ -1,0 +1,19 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// The two audit meta-test types. Their fields are identical so a worker can
+// reuse one set of wire helpers for both; audit.yaml and audit_model.yaml say
+// what each one is for.
+type Audit = {
+  payload: bytes,
+  tag:     string,
+  value:   uint32,
+  tags:    list<string>,
+}
+
+type AuditModel = {
+  payload: bytes,
+  tag:     string,
+  value:   uint32,
+  tags:    list<string>,
+}

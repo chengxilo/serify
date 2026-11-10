@@ -14,8 +14,8 @@ import (
 // package imports the standard library and nothing else. The conformance worker
 // in ../main.go is the only file here that links serify.
 
-// Priority is the urgency of a task: the `enum<low, normal, high>` in
-// cases/task.yaml. It is a plain string because that is what an enum travels
+// Priority is the urgency of a task: `Priority` in cases/taskstore.serify. It
+// is a plain string because that is what an enum travels
 // as; priorityVariants below fixes the ordinals the bytes use.
 const (
 	PriorityLow    = "low"
@@ -23,11 +23,11 @@ const (
 	PriorityHigh   = "high"
 )
 
-// priorityVariants is the declaration order of the enum in cases/task.yaml and
-// cases/draft.yaml. Position is the ordinal on the wire.
+// priorityVariants is the declaration order of `Priority` in
+// cases/taskstore.serify. Position is the ordinal on the wire.
 var priorityVariants = []string{PriorityLow, PriorityNormal, PriorityHigh}
 
-// Error codes: the `enum<not_found, invalid, conflict>` in cases/api_error.yaml.
+// Error codes: `ErrorCode` in cases/taskstore.serify.
 const (
 	CodeNotFound = "not_found"
 	CodeInvalid  = "invalid"
@@ -36,7 +36,7 @@ const (
 
 var codeVariants = []string{CodeNotFound, CodeInvalid, CodeConflict}
 
-// Task is a stored task, mirroring cases/task.yaml.
+// Task is a stored task, mirroring `Task` in cases/taskstore.serify.
 type Task struct {
 	ID       uint64   `serify:"id"`
 	Title    string   `serify:"title"`
@@ -46,7 +46,7 @@ type Task struct {
 	DueAt    *int64   `serify:"due_at"` // optional<int64>, unix seconds
 }
 
-// Draft is a task the server has not assigned an id to yet: cases/draft.yaml.
+// Draft is a task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
 type Draft struct {
 	Title    string   `serify:"title"`
 	Priority string   `serify:"priority"`
@@ -54,13 +54,13 @@ type Draft struct {
 	DueAt    *int64   `serify:"due_at"`
 }
 
-// TaskPage is the body of a list response: cases/task_page.yaml.
+// TaskPage is the body of a list response: `TaskPage` in cases/taskstore.serify.
 type TaskPage struct {
 	Items []Task `serify:"items"`
 	Total uint32 `serify:"total"`
 }
 
-// APIError is a failed request: cases/api_error.yaml.
+// APIError is a failed request: `ApiError` in cases/taskstore.serify.
 type APIError struct {
 	Code    string `serify:"code"`
 	Message string `serify:"message"`

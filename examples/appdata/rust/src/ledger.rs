@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `LedgerEntry` mirrors examples/appdata/cases/ledger.yaml. Rust has native 128-bit
+//! `LedgerEntry` mirrors Ledger in examples/appdata/cases/appdata.serify. Rust has native 128-bit
 //! integers, so int128 maps straight onto i128 — the Go worker has to reach for
 //! math/big to hold the same range.
 //!

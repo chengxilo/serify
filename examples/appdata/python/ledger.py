@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`LedgerEntry` mirrors examples/appdata/cases/ledger.yaml.
+"""`LedgerEntry` mirrors Ledger in examples/appdata/cases/appdata.serify.
 
 `@serify_model` is the entire schema binding — it reads the dataclass annotations
 and generates `from_field_map` / `to_field_map`, so nothing here calls a

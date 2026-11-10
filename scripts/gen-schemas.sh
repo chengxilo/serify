@@ -9,7 +9,8 @@
 #                                    pre-commit hook, on every commit)
 #   scripts/gen-schemas.sh --check   regenerate, then fail if anything changed
 #                                    (for CI: proves the committed schemas are
-#                                    in sync with the schema: sections)
+#                                    in sync with the .serify types and the
+#                                    case files that name them)
 
 set -euo pipefail
 

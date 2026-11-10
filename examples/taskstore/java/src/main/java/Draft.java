@@ -8,7 +8,7 @@ import io.serify.WorkerLib.SerifyField;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 
-/** A task the server has not assigned an id to yet: cases/draft.yaml. */
+/** A task the server has not assigned an id to yet: {@code Draft} in cases/taskstore.serify. */
 @WorkerLib.SerifyModel
 public final class Draft {
     @SerifyField public String title = "";

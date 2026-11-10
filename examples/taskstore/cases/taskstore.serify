@@ -1,0 +1,104 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// The taskstore wire format: a request and a response frame (each tested by a
+// case file of its own) and everything they carry. Binary layouts are
+// little-endian; the conventions are in go/api/wire.go.
+
+type Priority = low | normal | high   // u8 ordinal: 0=low 1=normal 2=high
+
+// A stored task — the resource this server does CRUD on. A task never travels
+// on its own: it reaches the client inside a response and the server inside an
+// update, and those two are what the suite tests.
+//
+//   id        u64
+//   title     u32 byte length + UTF-8 bytes
+//   done      u8   0 or 1
+//   priority  u8   ordinal: 0=low 1=normal 2=high
+//   tags      u32 count + each tag as a length-prefixed string
+//   due_at    u8 presence flag, then i64 unix seconds if present
+type Task = {
+  id:       uint64,
+  title:    string,
+  done:     bool,
+  priority: Priority,
+  tags:     list<string>,
+  due_at:   option<int64>,
+}
+
+// What a client sends to create a task: a task minus the id, because the id is
+// the server's to assign. Modelling that as its own type rather than reusing
+// Task with a zero id is what makes "the client cannot choose the id" a
+// property of the schema instead of a rule in a comment.
+type Draft = {
+  title:    string,
+  priority: Priority,
+  tags:     list<string>,
+  due_at:   option<int64>,
+}
+
+// The body of a list response: the tasks on this page, plus how many exist in
+// total. The `total` is why this is a record and not a bare list<Task> — a list
+// endpoint that cannot say how much it did not return is one that has to be
+// redesigned the first time the store outgrows a page.
+type TaskPage = {
+  items: list<Task>,
+  total: uint32,
+}
+
+type ErrorCode = not_found | invalid | conflict
+
+// A failed request. `code` is what a client switches on; `message` is for a human.
+//
+//   code     u8   ordinal: 0=not_found 1=invalid 2=conflict
+//   message  u32 byte length + UTF-8 bytes
+type ApiError = {
+  code:    ErrorCode,
+  message: string,
+}
+
+// The operation a request asks for — the C, R, U and D, plus a list.
+//
+// A sum is the right shape here and a `kind` enum beside a flat payload is not:
+// a delete carries an id and nothing else, a create carries a draft and no id at
+// all, and there is no way to write those as one flat record without inventing
+// defaults for every field the current operation does not use. Here each arm
+// carries exactly its own payload, and a request that names two is unwritable.
+//
+// The three payload arities all appear:
+//
+//   list_all        arity 0 — a unit variant, no payload
+//   read / delete   arity 1 — a scalar payload (the id)
+//   create / update arity N — a struct payload
+//
+// Wire: u8 tag ordinal (declaration order below), then the payload.
+type Op =
+  | list_all
+  | create(Draft)
+  | read(uint64)
+  | update(Task)
+  | delete(uint64)
+
+// What the server answers with. A sum again, and for the same reason: a response
+// is a task, or a page of tasks, or an acknowledgement, or an error — never two
+// of those, and never a task and an error both left half-filled.
+//
+// The tags are named for the outcome rather than the operation, because several
+// operations share one: create, read and update all answer `found`.
+//
+// Wire: u8 tag ordinal (declaration order below), then the payload.
+type Result =
+  | accepted            // a delete that worked: nothing to send back
+  | found(Task)
+  | listing(TaskPage)
+  | failed(ApiError)
+
+type Request = {
+  request_id: uint32,
+  op:         Op,
+}
+
+type Response = {
+  request_id: uint32,
+  result:     Result,
+}

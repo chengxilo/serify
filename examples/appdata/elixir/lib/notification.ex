@@ -3,7 +3,7 @@
 
 defmodule NotificationRecord do
   @moduledoc """
-  Mirrors examples/appdata/cases/notification.yaml, whose `channel` field is a `sum`.
+  Mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel` field is a `sum`.
 
   Elixir has no sum type to declare, and needs none — a tagged tuple already
   *is* a tag and a payload, so `serify_field(:channel, :sum)` is the whole

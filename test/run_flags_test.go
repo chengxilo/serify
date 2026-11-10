@@ -122,8 +122,9 @@ func TestCLI_Run_FlagValidation(t *testing.T) {
 	// no-reference error still fires needs a suite that does not.
 	t.Run("no reference anywhere", func(t *testing.T) {
 		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "t.serify"), []byte("type T = { x: uint32 }\n"), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "t.yaml"), []byte(
-			"fields:\n  - x: uint32\nformats:\n  - name: binary\n    oracle: bytes\n"+
+			"type: T\nformats:\n  - name: binary\n    oracle: bytes\n"+
 				"cases:\n  - name: c1\n    data:\n      x: 1\n"), 0644))
 		out, code := testutil.RunSerify(t, "run", "--cases", dir, happy.WorkerPaths()[0])
 		require.NotEqual(t, 0, code, "expected non-zero exit, got 0\n%s", out)

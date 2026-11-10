@@ -3,8 +3,8 @@
 
 defmodule SignalCapture do
   @moduledoc """
-  Mirrors examples/appdata/cases/signals.yaml, which uses every scalar the schema allows
-  as a list element.
+  Mirrors Signals in examples/appdata/cases/appdata.serify, which uses every
+  scalar the schema allows as a list element.
 
   Elixir needs no per-width handling: integers are arbitrary-precision and the
   bitstring syntax takes the size and signedness directly, so each list is a

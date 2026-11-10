@@ -12,7 +12,7 @@ import java.util.Map;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors examples/appdata/cases/order.yaml — a placed order.
+ * Mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
  *
  * <p>Between them the fields cover the four composite types nothing else in the
  * suite exercises end to end: an {@code enum}, a {@code list<struct>}, a
@@ -31,7 +31,7 @@ import io.serify.WorkerLib;
 @WorkerLib.SerifyModel
 public final class OrderRecord {
 
-    /** Declaration order of the `status` enum in examples/appdata/cases/order.yaml. */
+    /** Declaration order of {@code OrderStatus} in examples/appdata/cases/appdata.serify. */
     private static final List<String> STATUSES =
             List.of("pending", "paid", "shipped", "delivered", "cancelled");
 

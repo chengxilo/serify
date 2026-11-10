@@ -3,7 +3,7 @@
 
 defmodule LedgerEntry do
   @moduledoc """
-  Mirrors examples/appdata/cases/ledger.yaml.
+  Mirrors Ledger in examples/appdata/cases/appdata.serify.
 
   The `serify_field` declarations are the entire schema binding — nothing here
   touches a raw map key. Everything else is the byte layout.

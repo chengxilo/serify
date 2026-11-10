@@ -15,15 +15,15 @@ using Serify;
 
 internal static class Enums
 {
-    /// <summary>Declaration order of the enum in cases/task.yaml.</summary>
+    /// <summary>Declaration order of `Priority` in cases/taskstore.serify.</summary>
     internal static readonly string[] Priorities = { "low", "normal", "high" };
 
-    /// <summary>Declaration order of the enum in cases/api_error.yaml.</summary>
+    /// <summary>Declaration order of `ErrorCode` in cases/taskstore.serify.</summary>
     internal static readonly string[] ErrorCodes = { "not_found", "invalid", "conflict" };
 }
 
 /// <summary>
-/// A stored task: cases/task.yaml.
+/// A stored task: `Task` in cases/taskstore.serify.
 ///
 /// Named TaskItem rather than Task because ImplicitUsings brings in
 /// System.Threading.Tasks. The class name never reaches the wire — the schema
@@ -61,7 +61,9 @@ internal sealed class TaskItem
     };
 }
 
-/// <summary>A task the server has not assigned an id to yet: cases/draft.yaml.</summary>
+/// <summary>
+/// A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
+/// </summary>
 [SerifyModel]
 internal sealed class Draft
 {
@@ -87,7 +89,7 @@ internal sealed class Draft
     };
 }
 
-/// <summary>The body of a list response: cases/task_page.yaml.</summary>
+/// <summary>The body of a list response: `TaskPage` in cases/taskstore.serify.</summary>
 [SerifyModel]
 internal sealed class TaskPage
 {
@@ -110,7 +112,7 @@ internal sealed class TaskPage
     }
 }
 
-/// <summary>A failed request: cases/api_error.yaml.</summary>
+/// <summary>A failed request: `ApiError` in cases/taskstore.serify.</summary>
 [SerifyModel]
 internal sealed class ApiError
 {

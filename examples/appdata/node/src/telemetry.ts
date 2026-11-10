@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `TelemetryFrame` mirrors examples/appdata/cases/telemetry.yaml — one reading from a
+ * `TelemetryFrame` mirrors Telemetry in examples/appdata/cases/appdata.serify — one reading from a
  * field device.
  *
  * This is the type that covers the corners the other examples do not: a

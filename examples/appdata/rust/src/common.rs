@@ -1,8 +1,8 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! The two reusable models — examples/appdata/cases/address.yaml and
-//! examples/appdata/cases/money.yaml — shared by more than one type in the suite.
+//! The two shared models — Address and Money in
+//! examples/appdata/cases/appdata.serify — nested in more than one type in the suite.
 //!
 //! `#[derive(SerifyModel)]` is the whole binding: the derive maps each field
 //! onto its FieldMap slot by name, and nesting one of these inside another model

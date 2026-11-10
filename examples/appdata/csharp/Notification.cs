@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// NotificationRecord mirrors examples/appdata/cases/notification.yaml, whose `channel`
+// NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel`
 // field is a `sum`.
 //
 // C# has no discriminated union keyword, but an abstract record with a private

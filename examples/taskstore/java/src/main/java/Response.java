@@ -8,7 +8,7 @@ import io.serify.WorkerLib.SerifyField;
 import java.io.ByteArrayOutputStream;
 
 /**
- * One response frame: cases/response.yaml. {@code requestId} echoes the
+ * One response frame: {@code Response} in cases/taskstore.serify. {@code requestId} echoes the
  * request's, so a client with several in flight can tell them apart.
  */
 @WorkerLib.SerifyModel

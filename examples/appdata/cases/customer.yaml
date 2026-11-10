@@ -6,28 +6,7 @@
 # bytes, array<uint8,N>, optional<string>, struct (money), list<struct>
 # (address), list<string>, map<string,string>, map<string,struct> (address).
 
-# All reused types come in via import (there is no implicit registry).
-import:
-  - address.yaml
-  - money.yaml
-
-fields:
-  - customer_id: uint64
-  - email: string
-  - display_name: string
-  - age: uint8
-  - email_verified: bool
-  - fraud_score: float32          # 0.0 (clean) .. 1.0 (block)
-  - loyalty_points: uint32
-  - signup_ts: int64              # unix seconds
-  - avatar_sha256: bytes
-  - pin: array<uint8,4>
-  - referral_code: optional<string>
-  - store_credit: money
-  - shipping_addresses: list<address>
-  - address_book: map<string,address>   # label ("home", "work") → address
-  - wishlist_skus: list<string>
-  - preferences: map<string,string>
+type: Customer
 
 # Serialization formats to test this type with. Each worker is re-initialized
 # once per format; workers that don't implement a format are skipped for it.

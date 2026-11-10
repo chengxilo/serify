@@ -4,12 +4,7 @@
 # `wrong` type with a hang-injection format.
 # The hang format sleeps 3 s before serializing — triggers worker timeout.
 # yaml-language-server: $schema=.schemas/wrong.schema.json
-fields:
-  - binary_serialize: bool
-  - binary_deserialize: bool
-  - json_serialize: bool
-  - json_deserialize: bool
-  - langs: list<string>
+type: Wrong
 
 formats:
   - name: hang

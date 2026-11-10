@@ -1,8 +1,8 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `SignalCapture` mirrors examples/appdata/cases/signals.yaml, which uses every scalar
-//! the schema allows as a list element. Rust needs no special handling for any
+//! `SignalCapture` mirrors Signals in examples/appdata/cases/appdata.serify,
+//! which uses every scalar the schema allows as a list element. Rust needs no special handling for any
 //! of them: each field is the obvious `Vec<T>`, and `#[derive(SerifyModel)]`
 //! maps it. `list<uint8>` and `bytes` are both `Vec<u8>` here, which is why the
 //! library carries them as the same FieldMap value.

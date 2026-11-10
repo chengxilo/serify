@@ -18,7 +18,7 @@ declare(strict_types=1);
 use Serify\Attributes\SerifyField;
 use Serify\Attributes\SerifyModel;
 
-/** A stored task: cases/task.yaml. */
+/** A stored task: `Task` in cases/taskstore.serify. */
 #[SerifyModel]
 class Task
 {
@@ -53,7 +53,7 @@ class Task
     }
 }
 
-/** A task the server has not assigned an id to yet: cases/draft.yaml. */
+/** A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify. */
 #[SerifyModel]
 class Draft
 {
@@ -82,7 +82,7 @@ class Draft
     }
 }
 
-/** The body of a list response: cases/task_page.yaml. */
+/** The body of a list response: `TaskPage` in cases/taskstore.serify. */
 #[SerifyModel]
 class TaskPage
 {
@@ -111,7 +111,7 @@ class TaskPage
     }
 }
 
-/** A failed request: cases/api_error.yaml. */
+/** A failed request: `ApiError` in cases/taskstore.serify. */
 #[SerifyModel]
 class ApiError
 {

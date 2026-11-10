@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `SignalCapture` mirrors examples/appdata/cases/signals.yaml, which uses every scalar
+ * `SignalCapture` mirrors Signals in examples/appdata/cases/appdata.serify, which uses every scalar
  * the schema allows as a list element.
  *
  * TypeScript element types are erased at runtime, so the binding cannot tell a

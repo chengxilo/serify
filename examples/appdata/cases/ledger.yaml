@@ -8,17 +8,7 @@
 # 64/128-bit values may be written bare or as quoted decimal strings — the
 # loader decodes them from the literal text with full precision either way.
 
-fields:
-  - entry_id: uint64
-  - block_number: uint64
-  - block_time: int64
-  - tx_hash: bytes                 # 32 bytes
-  - account: string
-  - asset: string                  # e.g. "ETH"
-  - amount_base_units: int128      # signed; negative = debit
-  - balance_after: int128
-  - confirmed: bool
-  - memo: optional<string>
+type: Ledger
 
 formats:
   - name: binary

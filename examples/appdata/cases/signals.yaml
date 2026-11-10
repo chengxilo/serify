@@ -15,40 +15,7 @@
 # that drops an element type — or mishandles an array length or a null optional —
 # fails here, byte-for-byte, in every language at once.
 
-fields:
-  - capture_id: uint64
-  - flags: list<bool>
-  - raw_frame: list<uint8>
-  - port_numbers: list<uint16>
-  - sample_counts: list<uint32>
-  - byte_totals: list<uint64>
-  - trim_offsets: list<int8>
-  - drift_deltas: list<int16>
-  - temperatures_c: list<int32>
-  - timestamps_ns: list<int64>
-  - counters: list<uint128>
-  - balances: list<int128>
-  - gains: list<float32>
-  - voltages: list<float64>
-  - channel_names: list<string>
-  - payloads: list<bytes>
-  # Two array<T,N> shapes. Every library used to carry an array as [uint32; 4]
-  # regardless of what the schema said, so `checksum` is the shape that happened
-  # to work and `window` is the one that could not exist: a non-4 length with a
-  # signed element type, which the old decoders truncated and refused.
-  - checksum: array<uint8,4>
-  - window: array<int16,3>
-  # An optional<scalar>. list<string> and optional<string> are already exercised
-  # by ledger; the numeric-optional path is different in the statically-typed
-  # bindings (a Go pointer arm, a Rust OptionScalar, an Elixir {:optional,_}
-  # clause, a C++ std::monostate null) and no all-nine type carried one, so this
-  # is the first cross-language byte check of it — present in two cases, null in two.
-  - dropped_frames: optional<uint32>
-  # An enum. On the wire it is just the variant *name* as a string; the worker
-  # maps it to an ordinal for its byte layout. Nothing else all-nine carries one
-  # (only `order`, which is Go-only), so this is the first cross-language check
-  # that every library routes an enum field through its string path correctly.
-  - mode: "enum<idle, active, fault, calibrating>"
+type: Signals
 
 formats:
   - name: binary

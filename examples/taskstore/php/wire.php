@@ -16,10 +16,10 @@
 
 declare(strict_types=1);
 
-/** Declaration order of the `enum<low, normal, high>` in cases/task.yaml. */
+/** Declaration order of `Priority` in cases/taskstore.serify. */
 const PRIORITIES = ['low', 'normal', 'high'];
 
-/** Declaration order of the enum in cases/api_error.yaml. */
+/** Declaration order of `ErrorCode` in cases/taskstore.serify. */
 const ERROR_CODES = ['not_found', 'invalid', 'conflict'];
 
 /** A cursor over one message's bytes. */

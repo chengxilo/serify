@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! The operation a request asks for: the `sum` in cases/op.yaml.
+//! The operation a request asks for: the `Op` sum in cases/taskstore.serify.
 
 use serify::SerifyModel;
 

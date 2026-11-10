@@ -7,20 +7,20 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/iancoleman/strcase"
 	"gopkg.in/yaml.v3"
 
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
 // ErrNoTypesFound is returned by LoadSuite when a directory has no tested types.
-var ErrNoTypesFound = errors.New("no type files found")
+var ErrNoTypesFound = errors.New("no case files found")
 
 const (
 	extYAML     = ".yaml"
@@ -28,7 +28,9 @@ const (
 	errParseFmt = "parse %s: %w"
 )
 
-// FieldType represents a parsed type from the schema.
+// FieldType is a type as the wire carries it: what an IDL type lowers to (see
+// lower in schema.go). Name and Refine are for the runner alone and never reach
+// a worker.
 type FieldType struct {
 	Base     string     // uint8/16/32/64, int8/16/32/64, float32, float64, bool, string, bytes, optional, list, array, struct, map, enum, sum
 	Elem     *FieldType // for optional<T>, list<T>, array<T,N>, map value type
@@ -37,6 +39,18 @@ type FieldType struct {
 	Fields   []Field    // for struct (and list<struct> / optional<struct> / map<K,struct> via Elem)
 	Values   []string   // for enum
 	Variants []Variant  // for sum
+	Name     string     // the declared name of a struct, enum or sum, for messages
+	// Refine holds every refinement the type picked up on its way here (an
+	// alias's and the use site's both apply). Case data must satisfy all.
+	Refine []*idl.Refinement
+}
+
+// label names the type in a case-data error.
+func (ft FieldType) label() string {
+	if ft.Name != "" {
+		return ft.Name
+	}
+	return ft.String()
 }
 
 // Variant is one arm of a sum<...>: a tag name and its payload type.
@@ -85,14 +99,23 @@ type Field struct {
 	Tags map[string]string // arbitrary metadata forwarded to workers via bind
 }
 
-// CasesFile describes one data type: its schema plus the test cases for it.
-// A single-file load yields one of these; a directory load yields several.
+// CasesFile is one case file: the type it tests, the formats it is tested in,
+// and its cases.
 type CasesFile struct {
-	Name              string   // type name (the worker bind "type"); the filename without .yaml
+	// Name is the type's name on the wire, in the bind message and in test ids:
+	// the declared name in snake_case (LineItem → line_item), the convention
+	// the worker libraries' model bindings already follow for sum tags.
+	Name              string
+	TypeName          string   // the type as declared in the suite's .serify files
+	Path              string   // the case file it was loaded from
 	Formats           []string // serialization formats to test this type with (yaml `formats:`)
 	ReferenceLanguage string   // set by the caller (--ref, or the suite _config.yaml)
-	Schema            []Field
-	Cases             []TestCase // yaml `cases:`
+	// Root is the type under test; Schema is the field list the wire's bind
+	// message carries for it — Root's own fields for a record, Root under the
+	// single field `value` for a sum.
+	Root   FieldType
+	Schema []Field
+	Cases  []TestCase // yaml `cases:`
 	// Oracles maps each of Formats to its comparison oracle. It is declared per
 	// type because map-ness is a property of the type, not of the format: one
 	// format name is shared by map-bearing and map-free types, which want
@@ -106,7 +129,7 @@ func (cf *CasesFile) OracleFor(format string) string {
 }
 
 // CasesSet is a collection of types tested together in one run, sharing a
-// reference language. Each Type is loaded from its own file (one type per file).
+// reference language. Each Type is the type one case file tests.
 type CasesSet struct {
 	ReferenceLanguage string
 	Types             []*CasesFile
@@ -160,70 +183,49 @@ type KnownFailuresFile struct {
 	KnownFailures []KnownFailure `yaml:"known_failures"`
 }
 
-// LoadCases parses a single type file (e.g. cases/user.yaml). Named struct
-// types referenced by its schema must be pulled in via `import:`.
+// LoadCases loads a single case file, against the .serify files beside it.
 func LoadCases(path string) (*CasesFile, error) {
-	return loadTypeFile(path)
+	s, err := loadSchema(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	return loadCaseFile(path, s)
 }
 
-// loadTypeFile parses one type file: a `formats:` list, an `import:` list, a
-// `fields:` (record) or `variants:` (sum) section, and a `cases:` list. The type
-// name is the filename (without .yaml). Named types resolve against imports
-// (no implicit registry).
-func loadTypeFile(path string) (*CasesFile, error) {
+// loadCaseFile parses one case file: the `type:` it tests, its `formats:`, and
+// its `cases:`, whose data is decoded against that type.
+func loadCaseFile(path string, s *idl.Schema) (*CasesFile, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-
 	if err := checkKeys(path, raw); err != nil {
 		return nil, err
 	}
 	var tmp struct {
-		Formats     []FormatSpec        `yaml:"formats"`
-		Import      []string            `yaml:"import"`
-		Fields      []map[string]string `yaml:"fields"`
-		Variants    []map[string]string `yaml:"variants"`
-		Cases       []rawTestCase       `yaml:"cases"`
-		Transparent bool                `yaml:"transparent"`
+		Type    string        `yaml:"type"`
+		Formats []FormatSpec  `yaml:"formats"`
+		Cases   []rawTestCase `yaml:"cases"`
 	}
 	if err := yaml.Unmarshal(raw, &tmp); err != nil {
 		return nil, fmt.Errorf(errParseFmt, path, err)
 	}
-
-	name := strings.TrimSuffix(filepath.Base(path), extYAML)
-
-	registry := map[string]rawType{}
-	seen := map[string]bool{}
-	for _, imp := range tmp.Import {
-		sub, err := loadImportable(filepath.Join(filepath.Dir(path), imp), seen)
-		if err != nil {
-			return nil, fmt.Errorf(errWrapFmt, name, err)
-		}
-		maps.Copy(registry, sub)
+	if tmp.Type == "" {
+		return nil, fmt.Errorf("%s: missing `type:`, the .serify type this file tests", path)
 	}
-
-	isSum := len(tmp.Variants) > 0
-	entries := tmp.Fields
-	if isSum {
-		entries = tmp.Variants
+	d := s.Lookup(tmp.Type)
+	if d == nil {
+		return nil, fmt.Errorf("%s: type %s is not declared in any .serify file of this suite", path, tmp.Type)
 	}
-	rawFields, err := compactFields(entries)
-	if err != nil {
-		return nil, fmt.Errorf("%s schema: %w", name, err)
-	}
-	if err := checkSections(path, tmp.Fields, tmp.Variants, rawFields, tmp.Transparent); err != nil {
-		return nil, err
-	}
-	resolver := newSchemaResolver(registry)
+	root := lowerDecl(s, d)
 	var schema []Field
-	if isSum {
-		schema, err = resolver.sumSchema(rawFields)
-	} else {
-		schema, err = resolver.fields(rawFields)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s schema: %w", name, err)
+	switch root.Base {
+	case kind.Struct:
+		schema = root.Fields
+	case kind.Sum, kind.Enum:
+		schema = []Field{{Name: sumValueKey, Type: root}}
+	default:
+		return nil, fmt.Errorf("%s: type %s is %s; a tested type must be a record or a sum", path, tmp.Type, root)
 	}
 
 	// Decode each case's data schema-directed (see casedata.go): 64/128-bit
@@ -231,9 +233,9 @@ func loadTypeFile(path string) (*CasesFile, error) {
 	// letting yaml.v3 guess a Go type and degrade big values to float64.
 	cases := make([]TestCase, len(tmp.Cases))
 	for i, rc := range tmp.Cases {
-		data, err := decodeCaseData(schema, rc.Data)
+		data, err := decodeRoot(root, &rc.Data)
 		if err != nil {
-			return nil, fmt.Errorf("%s case %q: %w", name, rc.Name, err)
+			return nil, fmt.Errorf("%s case %q: %w", tmp.Type, rc.Name, err)
 		}
 		cases[i] = TestCase{Name: rc.Name, Description: rc.Description, Data: data}
 	}
@@ -255,11 +257,14 @@ func loadTypeFile(path string) (*CasesFile, error) {
 	}
 
 	cf := &CasesFile{
-		Name:    name,
-		Formats: formats,
-		Oracles: oracles,
-		Schema:  schema,
-		Cases:   cases,
+		Name:     strcase.ToSnake(tmp.Type),
+		TypeName: tmp.Type,
+		Path:     path,
+		Formats:  formats,
+		Oracles:  oracles,
+		Root:     root,
+		Schema:   schema,
+		Cases:    cases,
 	}
 	if err := cf.validate(); err != nil {
 		return nil, err
@@ -267,42 +272,68 @@ func loadTypeFile(path string) (*CasesFile, error) {
 	return cf, nil
 }
 
-// LoadSuite loads a set of types from a directory, one type per file. Every non
-// _-prefixed *.yaml is one type (tested if it has cases, otherwise reusable via
-// import).
-func LoadSuite(dir string) (*CasesSet, error) {
+// LoadCaseFiles loads every case file in dir — each non-_-prefixed *.yaml —
+// against the .serify files beside them, including files with no cases yet.
+func LoadCaseFiles(dir string) ([]*CasesFile, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return nil, fmt.Errorf("stat %s: %w", dir, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%s: cases path must be a directory of per-type files", dir)
+		return nil, fmt.Errorf("%s: cases path must be a directory holding .serify and case files", dir)
 	}
-
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	var types []*CasesFile
+	var paths []string
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || strings.HasPrefix(name, "_") || !strings.HasSuffix(name, extYAML) {
-			continue
+		if !e.IsDir() && !strings.HasPrefix(name, "_") && strings.HasSuffix(name, extYAML) {
+			paths = append(paths, filepath.Join(dir, name))
 		}
-		cf, err := loadTypeFile(filepath.Join(dir, name))
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf(errWrapFmt, dir, ErrNoTypesFound)
+	}
+	s, err := loadSchema(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	var files []*CasesFile
+	tested := map[string]string{}
+	for _, p := range paths {
+		cf, err := loadCaseFile(p, s)
 		if err != nil {
 			return nil, err
 		}
-		if len(cf.Cases) == 0 {
-			continue // a reusable type (no cases); only used when imported
+		if prev, dup := tested[cf.Name]; dup {
+			return nil, fmt.Errorf("%s and %s both test %s", prev, p, cf.TypeName)
 		}
-		types = append(types, cf)
+		tested[cf.Name] = p
+		files = append(files, cf)
+	}
+	slices.SortFunc(files, func(a, b *CasesFile) int { return cmp.Compare(a.Name, b.Name) })
+	return files, nil
+}
+
+// LoadSuite loads the types a directory tests, with the suite's _config.yaml.
+// A case file with no cases yet contributes nothing to run.
+func LoadSuite(dir string) (*CasesSet, error) {
+	files, err := LoadCaseFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	var types []*CasesFile
+	for _, cf := range files {
+		if len(cf.Cases) > 0 {
+			types = append(types, cf)
+		}
 	}
 	if len(types) == 0 {
 		return nil, fmt.Errorf(errWrapFmt, dir, ErrNoTypesFound)
 	}
-	slices.SortFunc(types, func(a, b *CasesFile) int { return cmp.Compare(a.Name, b.Name) })
-
 	sc, err := LoadSuiteConfig(dir)
 	if err != nil {
 		return nil, err
@@ -310,72 +341,25 @@ func LoadSuite(dir string) (*CasesSet, error) {
 	return &CasesSet{Types: types, ReferenceLanguage: sc.ReferenceLanguage}, nil
 }
 
-// scalarAliases maps alternative spellings to their canonical long form. They
-// are normalized at parse time, so nothing downstream ever sees an alias.
-var scalarAliases = map[string]string{
-	"float":   kind.Float32,
-	"double":  kind.Float64,
-	"boolean": kind.Bool,
-}
-
-var typeParamRe = regexp.MustCompile(`^(\w+)<(.+)>$`)
-
-// ParseType parses a type string like "uint64", "struct", "optional<string>", "array<uint32,4>", "list<struct>", "map<string,uint32>".
-// Aliases (e.g. "float" for "float32") are normalized to their canonical form.
-func ParseType(s string) (FieldType, error) {
-	return newSchemaResolver(nil).typeOf(s)
-}
-
-// validate checks one type's schema and cases.
+// validate checks a case file's cases against its formats.
 func (cf *CasesFile) validate() error {
-	if len(cf.Schema) == 0 {
-		return fmt.Errorf("type %q: schema must have at least one field", cf.Name)
-	}
 	if len(cf.Cases) > 0 && len(cf.Formats) == 0 {
 		return fmt.Errorf(
-			"type %q: must declare at least one format (add a `formats:` list, e.g. `formats: [binary]`)",
-			cf.Name,
+			"type %s: must declare at least one format (add a `formats:` list, e.g. `formats: [binary]`)",
+			cf.TypeName,
 		)
 	}
-	fieldNames := make(map[string]bool, len(cf.Schema))
-	for _, f := range cf.Schema {
-		fieldNames[f.Name] = true
-	}
-	fieldTypes := make(map[string]FieldType, len(cf.Schema))
-	for _, f := range cf.Schema {
-		fieldTypes[f.Name] = f.Type
-	}
+	seen := make(map[string]bool, len(cf.Cases))
 	for _, tc := range cf.Cases {
 		if tc.Name == "" {
-			return errors.New("test case missing name")
+			return fmt.Errorf("type %s: a test case is missing its name", cf.TypeName)
 		}
-		for k, v := range tc.Data {
-			if !fieldNames[k] {
-				return fmt.Errorf("test case %q: field %q not in schema", tc.Name, k)
-			}
-			if err := validateEnum(fieldTypes[k], v); err != nil {
-				return fmt.Errorf("test case %q: field %q: %w", tc.Name, k, err)
-			}
+		if seen[tc.Name] {
+			return fmt.Errorf("type %s: case %q appears twice, and a test id must name one case", cf.TypeName, tc.Name)
 		}
+		seen[tc.Name] = true
 	}
 	return nil
-}
-
-// validateEnum rejects an enum value that is not one of the declared variants.
-// Enums travel as plain strings, so a typo'd variant would otherwise surface
-// only as a byte mismatch far downstream.
-func validateEnum(ft FieldType, v any) error {
-	if ft.Base != kind.Enum {
-		return nil
-	}
-	s, ok := v.(string)
-	if !ok {
-		return fmt.Errorf("expected one of [%s], got %T", strings.Join(ft.Values, ", "), v)
-	}
-	if slices.Contains(ft.Values, s) {
-		return nil
-	}
-	return fmt.Errorf("%q is not one of [%s]", s, strings.Join(ft.Values, ", "))
 }
 
 // LoadWorkerManifest reads worker.yaml from a directory. Returns nil (no error)
@@ -424,7 +408,7 @@ const (
 	OracleSemantic = "semantic"
 )
 
-// FormatSpec is one entry in a type file's `formats:` list — the format's name
+// FormatSpec is one entry in a case file's `formats:` list — the format's name
 // and the oracle its output is judged by:
 //
 //	formats:
@@ -481,7 +465,7 @@ func loadOptionalYAML[T any](path string) (T, bool, error) {
 type SuiteConfig struct {
 	ReferenceLanguage string
 	// Formats is the declared format-name universe, names only; the oracle is a
-	// property of the (type, format) pair and lives in each type file (see
+	// property of the (type, format) pair and lives in each case file (see
 	// CasesFile.Oracles). Nil means no restriction.
 	Formats []string
 }
@@ -522,7 +506,7 @@ func LoadSuiteConfig(dir string) (SuiteConfig, error) {
 		for i, f := range sc.Formats {
 			if f.Oracle != "" {
 				return SuiteConfig{}, fmt.Errorf(
-					"%s: format %q declares an oracle; oracles belong in each type file's formats: list, not here",
+					"%s: format %q declares an oracle; oracles belong in each case file's formats: list, not here",
 					path, f.Name)
 			}
 			out.Formats[i] = f.Name

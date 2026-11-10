@@ -8,7 +8,7 @@ import java.nio.ByteOrder;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors the reusable examples/appdata/cases/line_item.yaml, imported by order.
+ * Mirrors LineItem in examples/appdata/cases/appdata.serify, nested in order.
  *
  * <p>Its own {@code unit_price} is a money, which makes any type using it the
  * suite's only struct-inside-struct.

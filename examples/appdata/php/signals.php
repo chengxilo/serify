@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * SignalCapture mirrors examples/appdata/cases/signals.yaml, which uses every scalar the
- * schema allows as a list element.
+ * SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+ * which uses every scalar the schema allows as a list element.
  *
  * PHP's `array` says nothing about its elements, so the binding stores each list
  * as-is and the schema decides the element's wire form. PHP's int is only

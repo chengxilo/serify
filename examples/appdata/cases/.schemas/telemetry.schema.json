@@ -19,19 +19,6 @@
         }
       ]
     },
-    "fieldsSection": {
-      "description": "Record type: one `name: type` pair per field.",
-      "items": {
-        "additionalProperties": {
-          "type": "string"
-        },
-        "maxProperties": 1,
-        "minProperties": 1,
-        "type": "object"
-      },
-      "minItems": 1,
-      "type": "array"
-    },
     "int16": {
       "maximum": 32767,
       "minimum": -32768,
@@ -79,46 +66,8 @@
       "maximum": 255,
       "minimum": 0,
       "type": "integer"
-    },
-    "variantsSection": {
-      "description": "Sum type: one `tag: payload-type` pair per entry. An entry with no type is a unit variant.",
-      "items": {
-        "additionalProperties": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "maxProperties": 1,
-        "minProperties": 1,
-        "type": "object"
-      },
-      "minItems": 1,
-      "type": "array"
     }
   },
-  "oneOf": [
-    {
-      "not": {
-        "required": [
-          "variants"
-        ]
-      },
-      "required": [
-        "fields"
-      ]
-    },
-    {
-      "not": {
-        "required": [
-          "fields"
-        ]
-      },
-      "required": [
-        "variants"
-      ]
-    }
-  ],
   "patternProperties": {
     "^_": {}
   },
@@ -245,9 +194,6 @@
       },
       "type": "array"
     },
-    "fields": {
-      "$ref": "#/definitions/fieldsSection"
-    },
     "formats": {
       "items": {
         "additionalProperties": false,
@@ -274,24 +220,15 @@
       "minItems": 1,
       "type": "array"
     },
-    "import": {
-      "items": {
-        "pattern": "\\.yaml$",
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "transparent": {
-      "type": "boolean"
-    },
-    "variants": {
-      "$ref": "#/definitions/variantsSection"
+    "type": {
+      "const": "Telemetry"
     }
   },
   "required": [
+    "type",
     "formats",
     "cases"
   ],
-  "title": "serify case file",
+  "title": "serify case file for Telemetry",
   "type": "object"
 }

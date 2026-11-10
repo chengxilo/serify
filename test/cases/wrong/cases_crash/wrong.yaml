@@ -3,12 +3,7 @@
 
 # `wrong` type with a crash-injection format.
 # The crash format calls os.Exit(3) / std::process::exit(3) during serialization.
-fields:
-  - binary_serialize: bool
-  - binary_deserialize: bool
-  - json_serialize: bool
-  - json_deserialize: bool
-  - langs: list<string>
+type: Wrong
 
 # yaml-language-server: $schema=.schemas/wrong.schema.json
 formats:
