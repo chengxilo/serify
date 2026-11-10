@@ -809,7 +809,7 @@ export function resolveRegistered(
 
   const ser: ModelProbed = (fm: FieldMap) => {
     const m = Serify.fromFieldMap(model as any, fm);
-    state.serBefore = Serify.toFieldMap(m as any);
+    state.serBefore = snapshotFieldMap(Serify.toFieldMap(m as any));
     const out = serialize(m);
     state.serModel = m;
     return out;
@@ -831,6 +831,25 @@ export function resolveRegistered(
   }
 
   return { serialize: ser, deserialize: deser };
+}
+
+/**
+ * A deep copy of a FieldMap, Buffers included. A model hands its Buffer fields
+ * to its FieldMap as the same objects, so a baseline that kept them would change
+ * with the model and hide an in-place edit.
+ */
+function snapshotFieldMap(fm: FieldMap): FieldMap {
+  const copy = (v: unknown): unknown => {
+    if (v instanceof FieldMap) return snapshotFieldMap(v);
+    if (Buffer.isBuffer(v)) return Buffer.from(v);
+    if (Array.isArray(v)) return v.map(copy);
+    if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copy(x)]));
+    if (v instanceof Variant) return new Variant(v.tag, copy(v.value));
+    return v;
+  };
+  const out = new FieldMap();
+  for (const [k, v] of fm._fields) out._fields.set(k, copy(v));
+  return out;
 }
 
 /** Single-type worker: handles whatever type/format the runner asks for. */
