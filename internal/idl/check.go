@@ -123,7 +123,7 @@ func (s *Schema) checkNames() error {
 }
 
 // checkCycles rejects recursive types. The language has them; the wire cannot
-// carry them until the bind schema names its definitions (protocol v3).
+// carry them until the bind schema names its definitions (stage 2).
 func (s *Schema) checkCycles() error {
 	const (
 		unvisited = iota
@@ -143,7 +143,7 @@ func (s *Schema) checkCycles() error {
 			switch state[t.Name] {
 			case active:
 				cycle := append(slices.Clone(path[slices.Index(path, t.Name):]), t.Name)
-				return errorf(t.Pos, "type %s refers to itself (%s); recursive types need protocol v3 and are not supported yet",
+				return errorf(t.Pos, "type %s refers to itself (%s); recursive types arrive in stage 2 and are not supported yet",
 					t.Name, strings.Join(cycle, " → "))
 			case unvisited:
 				return visit(s.decls[t.Name])
@@ -182,7 +182,7 @@ func (s *Schema) checkShapes() error {
 				u, kd := s.Underlying(t.Key)
 				if (u == nil || u.Kind != Scalar) && (kd == nil || !kd.Unit()) {
 					return errorf(t.Key.Pos, "a map key must be a scalar or a sum whose arms carry nothing; "+
-						"other key types need protocol v3")
+						"other key types arrive in stage 2")
 				}
 			}
 			return nil

@@ -300,7 +300,7 @@ no `value:` wrapper.
 Stage 1 implements the rows whose type stage 1 has: record, arm, `option<T>`
 (without nesting), `list`, `map` with text-like keys, integers, floats as
 numbers or `.nan`/`.inf`, and `bytes`. `!some`, `!bits` and `[key, value]`
-pairs arrive with protocol v3, together with the types that need them.
+pairs arrive in stage 2, together with the types that need them.
 
 A case file names its type and keeps the test-only settings:
 
@@ -498,13 +498,18 @@ formats:
 |---|---|---|
 | 1 — **implemented** | records, sums, aliases, `option`, `list`, `list<T>[n]`, `map` with text-like keys, fixed-width integers, `float32`/`float64`, `bool`, `string`, `bytes`, every refinement but `nfc` | the runner only; refinements constrain case data |
 | 1, deferred | `{}` (once each library is confirmed to accept an empty schema), `never`, tuples, `nfc` (it needs a Unicode normalization dependency) | the runner only; built when a suite needs one |
-| 2 (protocol v3) | recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `int`, `float16`, `bfloat16`, `bits`, `option` and payload-free sums on the wire as tagged values, no `value:` wrapper, worker domains in `ping` | all nine libraries, Go and Rust first |
+| 2a (protocol v3) | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
+| 2b (protocol v4) | the breaking wire changes: `option` and payload-free sums as tagged values, no `value:` wrapper | all nine libraries at once, each change small |
+| 2c | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first |
 | 3 | the [Prelude](#prelude): `Instant`, `Duration`, `Date`, `TimeOfDay`, `LocalDateTime`, `OffsetDateTime`, `Decimal`, `ScaledDecimal`, `Dyn`; their invariants and text forms in the loader; a converter hook in the seven libraries without one | stage 2; then each type's converters, built per library when a suite needs that type |
 | 4 | `open` records and sums, field defaults, generics | designed together with schema evolution |
 
-A construct is built when a suite needs it. Stage 2 is the expensive one; stages
-3 and 4 are specified here so that the syntax leaves room for them, not because
-they are scheduled.
+A construct is built when a suite needs it. Stage 2 is the expensive one, so it
+is split: protocol versions must match exactly, which makes a single v3 that one
+library adopts before the others impossible. 2a lets every later kind arrive
+without a version bump, and 2b takes the breaking wire changes while serify has
+no users to break. Stages 3 and 4 are specified here so that the syntax leaves
+room for them, not because they are scheduled.
 
 ## Decisions
 
@@ -525,11 +530,13 @@ they are scheduled.
    `some(none)`). Always writing `none` / `{ some: x }` was rejected: it wraps
    every present value of the common case to serve the rare one. The wire's
    tagged form is a separate matter and does not change this.
-
-Open, until protocol v3:
-
-1. `[key, value]` pairs for non-text map keys, or YAML complex keys
-   (`? {x: 0} : …`).
+8. A map whose keys are not string, integer, bool or payload-free sum is
+   written as a sequence of `[key, value]` pairs. YAML complex keys
+   (`? {x: 0} : …`) were rejected: few authors know them, and editors and JSON
+   Schema handle them poorly.
+9. The first stage-2 driver is SSZ (Ethereum's consensus serialization): it
+   needs `int` (as `uint256`) and `bits`, and its clients already share public
+   test vectors in several languages.
 
 ## Prior art
 
