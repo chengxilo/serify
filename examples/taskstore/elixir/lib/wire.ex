@@ -15,10 +15,10 @@ defmodule Wire do
   @priorities ["low", "normal", "high"]
   @error_codes ["not_found", "invalid", "conflict"]
 
-  @doc "Declaration order of the `enum<low, normal, high>` in cases/task.yaml."
+  @doc "Declaration order of `Priority` in cases/taskstore.serify."
   def priorities, do: @priorities
 
-  @doc "Declaration order of the enum in cases/api_error.yaml."
+  @doc "Declaration order of `ErrorCode` in cases/taskstore.serify."
   def error_codes, do: @error_codes
 
   @doc "A u32 byte length followed by the bytes themselves."

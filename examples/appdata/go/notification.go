@@ -6,15 +6,17 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+
+	"github.com/chengxilo/serify/lib/go/serify"
 )
 
-// Channel is the `sum` from examples/appdata/cases/notification.yaml. Go has no sum
+// Channel is the `Channel` sum in examples/appdata/cases/appdata.serify. Go has no sum
 // type, so the idiomatic encoding is a sealed interface: the unexported marker
 // method means only the four types below can be a Channel — with a bare `any`,
 // `n.Channel = 42` would compile.
 //
 // Sealing is all the marker does; the schema's tag names live in exactly one
-// place, the Channel converter in main.go, and nothing in this file mentions them.
+// place, channelConverter below, which main.go registers.
 //
 // What sealing does *not* buy is exhaustiveness: add a fifth variant and Go will
 // not point at the switches below or at the converter. Rust's `match` would.
@@ -33,12 +35,67 @@ func (SMS) isChannel()     {}
 func (Push) isChannel()    {}
 func (Invoice) isChannel() {}
 
-// NotificationRecord mirrors examples/appdata/cases/notification.yaml.
+// NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify.
 type NotificationRecord struct {
 	NotificationID uint32  `serify:"notification_id"`
 	Channel        Channel `serify:"channel"`
 	Urgent         bool    `serify:"urgent"`
 }
+
+// channelConverter maps each Channel type to its variant tag in the case file.
+var channelConverter = serify.NewConverter(
+	func(v *serify.Variant) (Channel, error) {
+		switch v.Tag {
+		case "silent":
+			return Silent{}, nil
+		case "sms":
+			s, ok := v.Value.(string)
+			if !ok {
+				return nil, fmt.Errorf("sms: expected string, got %T", v.Value)
+			}
+			return SMS(s), nil
+		case "push":
+			n, ok := v.Value.(uint64)
+			if !ok {
+				return nil, fmt.Errorf("push: expected uint64, got %T", v.Value)
+			}
+			return Push(n), nil
+		case "invoice":
+			fm, ok := v.Value.(*serify.FieldMap)
+			if !ok {
+				return nil, fmt.Errorf("invoice: expected a struct payload, got %T", v.Value)
+			}
+			currency, err := fm.GetString("currency")
+			if err != nil {
+				return nil, err
+			}
+			amount, err := fm.GetI64("amount_minor")
+			if err != nil {
+				return nil, err
+			}
+			return Invoice{Currency: currency, AmountMinor: amount}, nil
+		default:
+			return nil, fmt.Errorf("unknown channel variant %q", v.Tag)
+		}
+	},
+	func(c Channel) *serify.Variant {
+		switch ch := c.(type) {
+		case Silent:
+			return &serify.Variant{Tag: "silent"}
+		case SMS:
+			return &serify.Variant{Tag: "sms", Value: string(ch)}
+		case Push:
+			return &serify.Variant{Tag: "push", Value: uint64(ch)}
+		case Invoice:
+			fm := serify.NewFieldMap()
+			fm.SetString("currency", ch.Currency)
+			fm.SetI64("amount_minor", ch.AmountMinor)
+			return &serify.Variant{Tag: "invoice", Value: fm}
+		default:
+			panic(fmt.Sprintf("notification: unhandled channel %T", c))
+		}
+	},
+)
 
 func (n *NotificationRecord) MarshalBinary() ([]byte, error) {
 	if n.Channel == nil {

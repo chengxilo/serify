@@ -416,16 +416,29 @@ The canonical type names used in the `type` field of schema entries:
 |----------|-------|
 | Unsigned ints | `uint8`, `uint16`, `uint32`, `uint64`, `uint128` |
 | Signed ints | `int8`, `int16`, `int32`, `int64`, `int128` |
-| Floats | `float32` (alias: `float`), `float64` (alias: `double`) |
-| Other scalars | `bool` (alias: `boolean`), `string`, `bytes` |
+| Floats | `float32`, `float64` |
+| Other scalars | `bool`, `string`, `bytes` |
 | Compound | `optional<T>`, `list<T>`, `array<T,N>`, `map<K,V>`, `struct` |
 | Enum | `enum<a,b,c>` — self-describing variant list; the variant name travels as a string, and a worker can derive an ordinal for its byte layout from the declared order |
 | Sum | `sum<a, b: T, c: U>` — a tagged union: a value is *exactly one* variant, its tag plus a typed payload |
 
-Note that `sum<...>` is a **wire** spelling. Case files do not write it: a sum
-is declared with a `variants:` section on its own type file, whose entries are
-the variants. The runner renders that into the type string above, so a worker
-library only ever sees this form.
+These are **wire** spellings: what a bind schema carries. A suite declares its
+types in `.serify` files instead (see "Case definition syntax" in the README,
+and `docs/spec/idl.md`), and the runner lowers each declaration to the forms
+above, so a worker library only ever sees these:
+
+| Declared | On the wire |
+|----------|-------------|
+| a record, `type Point = { x: int32, y: int32 }` | `struct`, its fields inlined at every use |
+| a sum whose arms all carry nothing, `type Status = idle \| busy` | `enum<idle,busy>` |
+| any other sum, `type Shape = dot \| circle(float64)` | `sum<dot, circle: float64>` |
+| `list<T>[N]` | `array<T,N>` |
+| `option<T>` | `optional<T>` |
+| an alias, `type Pct = uint8[0..100]` | what it names (`uint8`) |
+
+The declared names do not travel, except that a tested type's snake_case name
+is the bind message's `type`. Refinements (`[0..100]`) are checked by the
+runner against case data and are not sent either.
 
 ### `enum` vs `sum`
 
@@ -452,18 +465,19 @@ carries exactly one variant, so both problems disappear.
 `sum` is a sum-of-products — a variant's payload is any single type, so arity
 needs no special syntax:
 
-| Variant arity | Wire spelling | Case-file entry |
-|---------------|---------------|-----------------|
-| 0 (unit) | `balanced` | `- balanced:` |
-| 1 | `partition_id: uint32` | `- partition_id: uint32` |
-| N | `configured: my_struct` | `- configured: my_struct` (payload is a struct holding the N fields) |
+| Variant arity | Wire spelling | Declared as |
+|---------------|---------------|-------------|
+| 0 (unit) | `balanced` | `balanced` |
+| 1 | `partition_id: uint32` | `partition_id(uint32)` |
+| N | `configured: struct` | `configured(Config)` (payload is a record holding the N fields) |
 
 Two deliberate differences from protobuf's `oneof`: unit variants are allowed,
 where protobuf requires every arm to have a type; and a serify `sum` carries
 **exactly one** variant, where a protobuf `oneof` also has a "none set" state. A
 case file that names zero variants (or two) is a load error, not a default.
 (protobuf's `oneof` is also a field-grouping within a message, not a reusable
-named type — a serify `sum` is a first-class type you declare once and `import`.)
+named type — a serify `sum` is a first-class type you declare once and reference
+by name.)
 
 ### `sum` and your own types
 

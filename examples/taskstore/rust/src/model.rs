@@ -13,15 +13,14 @@ use serify::SerifyModel;
 
 use crate::wire::{put_enum, put_optional_i64, put_str, put_tags, Reader};
 
-/// Declaration order of the `enum<low, normal, high>` in cases/task.yaml.
+/// Declaration order of `Priority` in cases/taskstore.serify.
 /// Position is the ordinal on the wire.
 pub const PRIORITIES: [&str; 3] = ["low", "normal", "high"];
 
-/// Declaration order of the `enum<not_found, invalid, conflict>` in
-/// cases/api_error.yaml.
+/// Declaration order of `ErrorCode` in cases/taskstore.serify.
 pub const ERROR_CODES: [&str; 3] = ["not_found", "invalid", "conflict"];
 
-/// A stored task: cases/task.yaml.
+/// A stored task: `Task` in cases/taskstore.serify.
 ///
 /// An enum needs nothing from the derive — it travels as its variant *name*, so
 /// `priority` is a plain String and PRIORITIES above fixes the ordinal this
@@ -36,7 +35,7 @@ pub struct Task {
     pub due_at: Option<i64>,
 }
 
-/// A task the server has not assigned an id to yet: cases/draft.yaml.
+/// A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct Draft {
     pub title: String,
@@ -45,14 +44,14 @@ pub struct Draft {
     pub due_at: Option<i64>,
 }
 
-/// The body of a list response: cases/task_page.yaml.
+/// The body of a list response: `TaskPage` in cases/taskstore.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct TaskPage {
     pub items: Vec<Task>,
     pub total: u32,
 }
 
-/// A failed request: cases/api_error.yaml.
+/// A failed request: `ApiError` in cases/taskstore.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct ApiError {
     pub code: String,

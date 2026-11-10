@@ -167,7 +167,8 @@ this format on this data".
 audit/
   cases/
     _config.yaml   go leads; three formats
-    frame.yaml     one type, four cases, one layout
+    frame.serify   the one type
+    frame.yaml     four cases, one layout
   go/
     wire.go        the layout, shared by all three formats
     codec.go       the Frame model and the three codecs — the subject

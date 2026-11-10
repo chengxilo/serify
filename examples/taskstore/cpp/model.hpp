@@ -23,13 +23,13 @@
 
 namespace taskstore {
 
-/// Declaration order of the `enum<low, normal, high>` in cases/task.yaml.
+/// Declaration order of `Priority` in cases/taskstore.serify.
 inline const std::vector<std::string> PRIORITIES = {"low", "normal", "high"};
 
-/// Declaration order of the enum in cases/api_error.yaml.
+/// Declaration order of `ErrorCode` in cases/taskstore.serify.
 inline const std::vector<std::string> ERROR_CODES = {"not_found", "invalid", "conflict"};
 
-/// A stored task: cases/task.yaml.
+/// A stored task: `Task` in cases/taskstore.serify.
 struct Task {
     uint64_t                 id{};
     std::string              title;
@@ -39,7 +39,7 @@ struct Task {
     std::optional<int64_t>   due_at;
 };
 
-/// A task the server has not assigned an id to yet: cases/draft.yaml.
+/// A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
 struct Draft {
     std::string              title;
     std::string              priority = "normal";
@@ -47,13 +47,13 @@ struct Draft {
     std::optional<int64_t>   due_at;
 };
 
-/// The body of a list response: cases/task_page.yaml.
+/// The body of a list response: `TaskPage` in cases/taskstore.serify.
 struct TaskPage {
     std::vector<Task> items;
     uint32_t          total{};
 };
 
-/// A failed request: cases/api_error.yaml.
+/// A failed request: `ApiError` in cases/taskstore.serify.
 struct ApiError {
     std::string code = "not_found";
     std::string message;

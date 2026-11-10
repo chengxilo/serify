@@ -3,19 +3,6 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
-    "fieldsSection": {
-      "description": "Record type: one `name: type` pair per field.",
-      "items": {
-        "additionalProperties": {
-          "type": "string"
-        },
-        "maxProperties": 1,
-        "minProperties": 1,
-        "type": "object"
-      },
-      "minItems": 1,
-      "type": "array"
-    },
     "int64": {
       "maximum": 9223372036854775807,
       "minimum": -9223372036854775808,
@@ -38,46 +25,8 @@
         "integer",
         "string"
       ]
-    },
-    "variantsSection": {
-      "description": "Sum type: one `tag: payload-type` pair per entry. An entry with no type is a unit variant.",
-      "items": {
-        "additionalProperties": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "maxProperties": 1,
-        "minProperties": 1,
-        "type": "object"
-      },
-      "minItems": 1,
-      "type": "array"
     }
   },
-  "oneOf": [
-    {
-      "not": {
-        "required": [
-          "variants"
-        ]
-      },
-      "required": [
-        "fields"
-      ]
-    },
-    {
-      "not": {
-        "required": [
-          "fields"
-        ]
-      },
-      "required": [
-        "variants"
-      ]
-    }
-  ],
   "patternProperties": {
     "^_": {}
   },
@@ -262,9 +211,6 @@
       },
       "type": "array"
     },
-    "fields": {
-      "$ref": "#/definitions/fieldsSection"
-    },
     "formats": {
       "items": {
         "additionalProperties": false,
@@ -290,24 +236,15 @@
       "minItems": 1,
       "type": "array"
     },
-    "import": {
-      "items": {
-        "pattern": "\\.yaml$",
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "transparent": {
-      "type": "boolean"
-    },
-    "variants": {
-      "$ref": "#/definitions/variantsSection"
+    "type": {
+      "const": "Response"
     }
   },
   "required": [
+    "type",
     "formats",
     "cases"
   ],
-  "title": "serify case file",
+  "title": "serify case file for Response",
   "type": "object"
 }

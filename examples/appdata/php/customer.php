@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `CustomerRecord` mirrors examples/appdata/cases/customer.yaml — a store account.
+ * `CustomerRecord` mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
  *
- * `Address` and `Money` mirror the reusable address.yaml and money.yaml it
- * imports; order.php reuses both.
+ * `Address` and `Money` mirror their declarations in appdata.serify;
+ * order.php reuses both.
  *
  * PHP's int is 64-bit *signed*, so a uint64 does not fit and `$customerId`
  * travels as a decimal string through ext-gmp, as the other models here do.

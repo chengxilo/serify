@@ -44,7 +44,7 @@ Examples:
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&opts.casesFile, "cases", "cases", "Path to the directory of per-type test case files")
+	f.StringVar(&opts.casesFile, "cases", "cases", "Path to the suite directory: its .serify types and the case files that test them")
 	f.StringVar(&opts.refLang, "ref", "", "Reference language to compare against (overrides the suite's reference_language)")
 	f.BoolVar(&opts.fullMatrix, "full-matrix", false, "Run N×N cross-language deserialization matrix")
 	f.BoolVar(&opts.buildOnly, "build-only", false, "Build workers but do not run tests")

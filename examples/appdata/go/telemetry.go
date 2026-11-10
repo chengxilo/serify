@@ -9,7 +9,7 @@ import (
 	"math/big"
 )
 
-// TelemetryFrame mirrors examples/appdata/cases/telemetry.yaml — one reading from a
+// TelemetryFrame mirrors Telemetry in examples/appdata/cases/appdata.serify — one reading from a
 // field device.
 //
 // Only `binary` is declared: the float cases run through NaN and ±Inf, which

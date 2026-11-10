@@ -14,7 +14,7 @@ using System;
 using System.IO;
 using Serify;
 
-/// <summary>The operation a request asks for: the `sum` in cases/op.yaml.</summary>
+/// <summary>The operation a request asks for: the `Op` sum in cases/taskstore.serify.</summary>
 internal abstract record Op
 {
     internal sealed record ListAll : Op;                 // arity 0 — a unit variant
@@ -26,7 +26,7 @@ internal abstract record Op
     private Op() { }   // only the nested records above can derive
 }
 
-/// <summary>What the server answers with: the `sum` in cases/result.yaml.</summary>
+/// <summary>What the server answers with: the `Result` sum in cases/taskstore.serify.</summary>
 internal abstract record ApiResult
 {
     internal sealed record Accepted : ApiResult;
@@ -37,7 +37,7 @@ internal abstract record ApiResult
     private ApiResult() { }
 }
 
-/// <summary>One request frame: cases/request.yaml.</summary>
+/// <summary>One request frame: `Request` in cases/taskstore.serify.</summary>
 [SerifyModel]
 internal sealed class Request
 {
@@ -96,7 +96,7 @@ internal sealed class Request
 }
 
 /// <summary>
-/// One response frame: cases/response.yaml. RequestId echoes the request's, so a
+/// One response frame: `Response` in cases/taskstore.serify. RequestId echoes the request's, so a
 /// client with several in flight can tell them apart.
 /// </summary>
 [SerifyModel]

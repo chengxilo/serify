@@ -11,9 +11,10 @@ import (
 	"slices"
 )
 
-// SignalCapture mirrors examples/appdata/cases/signals.yaml, which uses every scalar the
-// schema allows as a list element. Go is the --ref language, so the bytes below
-// are the layout the other eight workers have to reproduce.
+// SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+// which uses every scalar the schema allows as a list element. Go is the --ref
+// language, so the bytes below are the layout the other eight workers have to
+// reproduce.
 //
 // Binary layout follows wire.go: each list is a u32 element count followed by
 // the elements back to back, each in its natural fixed-width little-endian form.

@@ -7,20 +7,15 @@
 # must produce byte-identically, or the Go server will not understand them.
 #
 #   request_id  u32   echoed back on the response, so a client can pipeline
-#   op          the sum from op.yaml: u8 tag ordinal + payload
+#   op          the Op sum (taskstore.serify): u8 tag ordinal + payload
 #
 # `oracle: bytes` — nothing here is a map, so there is no wire freedom to grant.
 # Every worker must land on the same bytes.
-import:
-  - op.yaml
+type: Request
 
 formats:
   - name: binary
     oracle: bytes
-
-fields:
-  - request_id: uint32
-  - op: op
 
 cases:
   # A unit variant: the tag alone, and the whole frame is five bytes.

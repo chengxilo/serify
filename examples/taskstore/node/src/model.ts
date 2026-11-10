@@ -16,13 +16,13 @@ import { Serify } from '@chengxilo/serify';
 
 import { Reader, putEnum, putOptionalI64, putStr, putTags, putU32, putU64 } from './wire';
 
-/** Declaration order of the `enum<low, normal, high>` in cases/task.yaml. */
+/** Declaration order of `Priority` in cases/taskstore.serify. */
 export const PRIORITIES = ['low', 'normal', 'high'] as const;
 
-/** Declaration order of the enum in cases/api_error.yaml. */
+/** Declaration order of `ErrorCode` in cases/taskstore.serify. */
 export const ERROR_CODES = ['not_found', 'invalid', 'conflict'] as const;
 
-/** A stored task: cases/task.yaml. */
+/** A stored task: `Task` in cases/taskstore.serify. */
 @Serify.Model()
 export class Task {
   @Serify.field() id = 0n;
@@ -55,7 +55,7 @@ export class Task {
   }
 }
 
-/** A task the server has not assigned an id to yet: cases/draft.yaml. */
+/** A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify. */
 @Serify.Model()
 export class Draft {
   @Serify.field() title = '';
@@ -82,7 +82,7 @@ export class Draft {
   }
 }
 
-/** The body of a list response: cases/task_page.yaml. */
+/** The body of a list response: `TaskPage` in cases/taskstore.serify. */
 @Serify.Model()
 export class TaskPage {
   @Serify.field({ model: Task }) items: Task[] = [];
@@ -105,7 +105,7 @@ export class TaskPage {
   }
 }
 
-/** A failed request: cases/api_error.yaml. */
+/** A failed request: `ApiError` in cases/taskstore.serify. */
 @Serify.Model()
 export class ApiError {
   @Serify.field() code = 'not_found';

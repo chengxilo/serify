@@ -11,8 +11,8 @@ import java.util.List;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors examples/appdata/cases/signals.yaml, which uses every scalar the schema allows
- * as a list element.
+ * Mirrors Signals in examples/appdata/cases/appdata.serify, which uses every
+ * scalar the schema allows as a list element.
  *
  * <p>Java has no unsigned primitives, so a uint8 rides in a {@code Byte} and a
  * uint64 in a {@code Long} — at their maxima both read as -1, and the library

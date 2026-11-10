@@ -45,9 +45,10 @@ The `wrong` worker registers four formats beyond `binary` and `json`:
 | `crash` | Serializer calls `os.Exit(3)` / `std::process::exit(3)` |
 
 Corresponding case directories (`cases_error/`, `cases_hang/`, `cases_crash/`)
-each contain a `wrong.yaml` that uses only those formats. They live outside the
-main `cases/` dir because `config.LoadSuite` loads every yaml in the `--cases`
-directory, and mixing fault formats into a normal run would cause spurious errors.
+each contain a `wrong.yaml` that uses only those formats, and their own copy of
+`wrong.serify` (a suite sees only the `.serify` files in its own directory).
+They live outside the main `cases/` dir because `conf.LoadSuite` loads every
+case file in the `--cases` directory, and mixing fault formats into a normal run would cause spurious errors.
 
 `known_failures/` holds the checked-in `--known-failures` fixture for the
 `cases_error` suite (one `<lang>.yaml` per worker). `TestCLI_KnownFailures`

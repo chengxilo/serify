@@ -1,8 +1,8 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// SignalCapture mirrors examples/appdata/cases/signals.yaml, which uses every scalar the
-// schema allows as a list element.
+// SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+// which uses every scalar the schema allows as a list element.
 //
 // C# has a distinct array type for each of them, so every field is the obvious
 // T[] and the binding needs nothing declared beyond [SerifyField]. .NET's native

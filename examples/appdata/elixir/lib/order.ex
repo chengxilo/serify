@@ -3,7 +3,7 @@
 
 defmodule LineItem do
   @moduledoc """
-  Mirrors the reusable examples/appdata/cases/line_item.yaml, imported by order.
+  Mirrors LineItem in examples/appdata/cases/appdata.serify, nested in order.
 
   Its own `unit_price` is a money, which makes any type using it the suite's
   only struct-inside-struct.
@@ -52,7 +52,7 @@ end
 
 defmodule OrderRecord do
   @moduledoc """
-  Mirrors examples/appdata/cases/order.yaml — a placed order.
+  Mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
 
   Between them the fields cover the four composite types nothing else in the
   suite exercises end to end: an `enum`, a `list<struct>`, a
@@ -70,7 +70,7 @@ defmodule OrderRecord do
 
   alias Customer.Wire
 
-  # Declaration order of the `status` enum in examples/appdata/cases/order.yaml.
+  # Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
   @statuses ["pending", "paid", "shipped", "delivered", "cancelled"]
 
   defstruct order_id: 0,

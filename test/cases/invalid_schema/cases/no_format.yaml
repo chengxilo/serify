@@ -1,9 +1,8 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-fields:
-  - id: string
-# no format specified, so this should be a schema yaml file for Serify
+type: NoFormat
+# no formats: list, which a type with cases must have
 cases:
   - name: one
     data:

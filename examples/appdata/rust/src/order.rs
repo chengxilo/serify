@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `OrderRecord` mirrors examples/appdata/cases/order.yaml — a placed order.
+//! `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
 //!
-//! `LineItem` mirrors the reusable line_item.yaml it imports, which itself nests
+//! `LineItem` mirrors its declaration in appdata.serify, and itself nests
 //! money — so any type using it exercises struct-inside-struct. `Address` and
 //! `Money` come from common.rs, as they do in the Go worker.
 //!
@@ -25,7 +25,7 @@ use serify::SerifyModel;
 use crate::common::{append_address, append_money, read_address, read_money, Address, Money};
 use crate::wire::{append_len_str, read_bytes, read_len_str};
 
-/// Declaration order of the `status` enum in examples/appdata/cases/order.yaml.
+/// Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
 const STATUSES: [&str; 5] = ["pending", "paid", "shipped", "delivered", "cancelled"];
 
 #[derive(SerifyModel)]

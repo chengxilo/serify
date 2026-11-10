@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `LedgerEntry` mirrors examples/appdata/cases/ledger.yaml.
+ * `LedgerEntry` mirrors Ledger in examples/appdata/cases/appdata.serify.
  *
  * `@Serify.Model()` plus one `@Serify.field()` per property is the entire schema
  * binding — nothing here calls a get/set accessor. Everything else is the byte layout.

@@ -13,4 +13,7 @@ produce define the layout every other worker has to reproduce.
 | `customer.go`     | `CustomerRecord`, `Address`, `Money` — plus their binary and JSON layouts.           |
 | `ledger.go`       | `LedgerEntry`, whose two int128 fields need `math/big`.                             |
 | `notification.go` | `NotificationRecord` and the `Channel` sum type, bridged by a `serify.Converter`.    |
+| `order.go`        | `OrderRecord` and `LineItem`: an enum, `list`/`map`/`optional` of structs.          |
+| `signals.go`      | `SignalCapture`: a `list<T>` of every scalar, and `array<T,N>`.                     |
+| `telemetry.go`    | `TelemetryFrame`: uint128, `optional<float32>`, NaN and ±Inf.                       |
 | `wire.go`         | The layout conventions every worker in every language reproduces, and the helpers for them. |

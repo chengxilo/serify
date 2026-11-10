@@ -4,12 +4,7 @@
 # `wrong` type with error-injection formats.
 # All directive flags are true (inert — they only satisfy the shared model).
 # Fault behaviour comes from the format names themselves (err_ser, err_deser).
-fields:
-  - binary_serialize: bool
-  - binary_deserialize: bool
-  - json_serialize: bool
-  - json_deserialize: bool
-  - langs: list<string>
+type: Wrong
 
 # yaml-language-server: $schema=.schemas/wrong.schema.json
 formats:

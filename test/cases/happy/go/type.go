@@ -48,7 +48,7 @@ type AllTypes struct {
 	Status    string            `json:"status"     serify:"status"`
 }
 
-// statusVariants is the declaration order of the enum in all_types.yaml. The
+// statusVariants is the declaration order of `Status` in happy.serify. The
 // binary layout stores the ordinal, not the name, which is the usual reason a
 // worker cares that a field is an enum at all.
 var statusVariants = []string{"pending", "paid", "shipped", "delivered", "cancelled"}

@@ -9,7 +9,7 @@ import (
 	"slices"
 )
 
-// LineItem mirrors examples/appdata/cases/line_item.yaml, imported by order.
+// LineItem mirrors its declaration in examples/appdata/cases/appdata.serify, nested in order.
 type LineItem struct {
 	SKU         string `serify:"sku"`
 	ProductName string `serify:"product_name"`
@@ -19,14 +19,14 @@ type LineItem struct {
 	GiftWrap    bool   `serify:"gift_wrap"`
 }
 
-// orderStatuses is the declaration order of the `status` enum in
-// examples/appdata/cases/order.yaml. An enum travels as its variant *name*; the ordinal
-// below is this worker's own byte-layout choice, so the list has to match the
-// case file's order — serify.EnumVariants(type) exposes it for a worker that
-// would rather derive it than restate it.
+// orderStatuses is the declaration order of `OrderStatus` in
+// examples/appdata/cases/appdata.serify. An enum travels as its variant *name*;
+// the ordinal below is this worker's own byte-layout choice, so the list has to
+// match the declaration's order — serify.EnumVariants(type) exposes it for a
+// worker that would rather derive it than restate it.
 var orderStatuses = []string{"pending", "paid", "shipped", "delivered", "cancelled"}
 
-// OrderRecord mirrors examples/appdata/cases/order.yaml. Between them its fields cover
+// OrderRecord mirrors Order in examples/appdata/cases/appdata.serify. Between them its fields cover
 // the composite types nothing else in the suite exercises end to end: an enum, a
 // list of structs, a map of structs, and an optional struct.
 type OrderRecord struct {

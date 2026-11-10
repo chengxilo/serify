@@ -5,85 +5,109 @@ package conf
 
 import (
 	"fmt"
-	"maps"
-	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
-// A type is written in compact YAML. A record lists its fields under `fields:`,
-// each a single `name: type` pair; a sum lists its arms under `variants:` (see
-// rawType). The type's name is its filename; `import:` reuses other type files.
-// Type expressions reuse the ParseType grammar (list<T>, array<T,N>,
-// optional<T>, map<K,V>, scalars + aliases).
-//
-//	# address.yaml          (a reusable type: no cases)
-//	fields:
-//	  - street: string
-//	  - zip:    uint32
-//
-//	# user.yaml
-//	import:
-//	  - address.yaml
-//	fields:
-//	  - user_id: uint64
-//	  - counts:  array<uint32,4>
-//	  - address: address          # type `address` (address.yaml) -> nested struct
+// A suite declares its types in .serify files (see internal/idl) and tests
+// them from YAML case files that name one with `type:`. lower turns an IDL type
+// into the FieldType the wire carries: named types are inlined, a sum whose
+// arms carry nothing becomes an enum, and list<T>[n] becomes array<T,n>.
+// Refinements ride along on the FieldType so the loader can check case data
+// against them; the wire never sees them.
 
-// rawTypeField is one entry of a compact type file before type resolution.
-type rawTypeField struct {
-	name string
-	typ  string
-}
+const extSerify = ".serify"
 
-// rawType is a named type as loaded, before resolution: its ordered entries plus
-// how to read them.
-//
-// A type declares either `fields:` (a record: each entry is a field, which needs
-// a type) or `variants:` (a sum: each entry is `tag: payload`, and an entry with
-// no type is a unit variant). The section name is the declaration — there is no
-// separate flag, and the two are mutually exclusive by construction.
-//
-// A sum referenced from another type's field is that field's type directly, so
-// `stream_id: identifier` is a variant at `stream_id`. As the type under test it
-// becomes the `{value: <variant>}` record a standalone sum needs (see sumSchema).
-//
-// `transparent: true` is the record-side equivalent for a newtype over a single
-// field: referenced as a field it inlines that field's type instead of nesting
-// as a one-field struct. `transparent:` on a `variants:` type is an error.
-type rawType struct {
-	fields      []rawTypeField
-	transparent bool
-	sum         bool
-}
-
-// compactFields converts a list of single-key YAML maps (`- name: type`) into
-// ordered raw fields.
-func compactFields(items []map[string]string) ([]rawTypeField, error) {
-	out := make([]rawTypeField, 0, len(items))
-	for _, m := range items {
-		if len(m) != 1 {
-			return nil, fmt.Errorf("each entry must be one `name: type` pair, got %v", m)
-		}
-		for name, typ := range m {
-			out = append(out, rawTypeField{name: name, typ: typ})
-		}
+// loadSchema reads every .serify file in dir. All of them share one scope.
+func loadSchema(dir string) (*idl.Schema, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*"+extSerify))
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("%s: no .serify files; a suite declares its types in .serify files beside its case files", dir)
+	}
+	return idl.ParseFiles(paths...)
 }
 
-// allowedKeys are the top-level sections a type file may declare. YAML decoding
-// drops unrecognised keys silently, so `feilds:` would read as a type with no
-// entries at all. Keys starting with "_" are scratch space (YAML anchors).
-var allowedKeys = []string{"cases", "fields", "formats", "import", "transparent", "variants"}
+func lower(s *idl.Schema, t *idl.Type) FieldType {
+	var ft FieldType
+	switch t.Kind {
+	case idl.Scalar:
+		ft = FieldType{Base: t.Scalar}
+	case idl.List, idl.Option:
+		elem := lower(s, t.Elem)
+		base := kind.List
+		if t.Kind == idl.Option {
+			base = kind.Optional
+		}
+		ft = FieldType{Base: base, Elem: &elem}
+	case idl.Map:
+		key, val := lower(s, t.Key), lower(s, t.Elem)
+		ft = FieldType{Base: kind.Map, Key: &key, Elem: &val}
+	case idl.Named:
+		ft = lowerDecl(s, s.Lookup(t.Name))
+	}
+	if t.Refine == nil {
+		return ft
+	}
+	if n, ok := t.Refine.ExactLen(); ok && ft.Base == kind.List {
+		ft.Base, ft.ArrayN = kind.Array, n
+		return ft
+	}
+	ft.Refine = append(slices.Clip(ft.Refine), t.Refine)
+	return ft
+}
 
-// checkKeys rejects top-level keys outside allowedKeys.
+func lowerDecl(s *idl.Schema, d *idl.Decl) FieldType {
+	switch {
+	case d.Fields != nil:
+		fields := make([]Field, len(d.Fields))
+		for i, f := range d.Fields {
+			fields[i] = Field{Name: f.Name, Type: lower(s, f.Type)}
+		}
+		return FieldType{Base: kind.Struct, Name: d.Name, Fields: fields}
+	case d.Unit():
+		values := make([]string, len(d.Arms))
+		for i, a := range d.Arms {
+			values[i] = a.Name
+		}
+		return FieldType{Base: kind.Enum, Name: d.Name, Values: values}
+	case d.Arms != nil:
+		variants := make([]Variant, len(d.Arms))
+		for i, a := range d.Arms {
+			variants[i] = Variant{Name: a.Name}
+			if a.Payload != nil {
+				pt := lower(s, a.Payload)
+				variants[i].Type = &pt
+			}
+		}
+		return FieldType{Base: kind.Sum, Name: d.Name, Variants: variants}
+	}
+	return lower(s, d.Alias)
+}
+
+// sumValueKey is the field a sum under test is carried under on the wire: the
+// top level of a bind schema is a field list, and a bare sum is not one. Case
+// data writes the sum directly; the worker libraries' model bindings hardcode
+// the same name.
+const sumValueKey = "value"
+
+// caseFileKeys are the top-level keys a case file may have. YAML decoding drops
+// unrecognised keys silently, so a misspelled `cases:` would read as a type
+// with nothing to test. Keys starting with "_" are scratch space (YAML anchors).
+var caseFileKeys = []string{"cases", "formats", "type"}
+
+// typeSections are the keys a case file used before types moved to .serify
+// files. Naming them gets an error that says where the type went.
+var typeSections = []string{"fields", "import", "transparent", "variants"}
+
 func checkKeys(path string, raw []byte) error {
 	var top map[string]yaml.Node
 	if err := yaml.Unmarshal(raw, &top); err != nil {
@@ -91,7 +115,11 @@ func checkKeys(path string, raw []byte) error {
 	}
 	var unknown []string
 	for k := range top {
-		if !strings.HasPrefix(k, "_") && !slices.Contains(allowedKeys, k) {
+		if slices.Contains(typeSections, k) {
+			return fmt.Errorf("%s: `%s:` is not a case-file key: declare the type in a .serify file "+
+				"in the suite directory and name it here with `type:`", path, k)
+		}
+		if !strings.HasPrefix(k, "_") && !slices.Contains(caseFileKeys, k) {
 			unknown = append(unknown, k)
 		}
 	}
@@ -100,269 +128,5 @@ func checkKeys(path string, raw []byte) error {
 	}
 	slices.Sort(unknown)
 	return fmt.Errorf("%s: unknown key %s (allowed: %s)",
-		path, strings.Join(unknown, ", "), strings.Join(allowedKeys, ", "))
+		path, strings.Join(unknown, ", "), strings.Join(caseFileKeys, ", "))
 }
-
-// checkSections validates the entry list against the section it came from. A
-// `fields:` entry is a field and needs a type; a `variants:` entry is a variant
-// and may omit one, which makes it a unit variant.
-func checkSections(path string, fields, variants []map[string]string, fs []rawTypeField, transparent bool) error {
-	switch {
-	case len(fields) > 0 && len(variants) > 0:
-		return fmt.Errorf("%s: a type is either a record (`fields:`) or a sum (`variants:`), not both", path)
-	case len(fields) == 0 && len(variants) == 0:
-		return fmt.Errorf("%s: file has no `fields:` or `variants:`", path)
-	}
-	if len(variants) > 0 {
-		if transparent {
-			return fmt.Errorf("%s: `transparent:` applies to a `fields:` record; "+
-				"a sum is already inlined at the referencing field", path)
-		}
-		return nil
-	}
-	if transparent && len(fs) != 1 {
-		return fmt.Errorf("%s: a transparent type must have exactly one field, got %d", path, len(fs))
-	}
-	for _, f := range fs {
-		if strings.TrimSpace(f.typ) == "" {
-			return fmt.Errorf("%s: field %q has no type "+
-				"(an entry with no type is a unit variant, which belongs under `variants:`)", path, f.name)
-		}
-	}
-	return nil
-}
-
-// loadImportable returns the named type a file contributes when `import`ed: the
-// filename -> its `fields:`/`variants:` (cases, if any, are ignored here). It follows
-// the file's own `import:` list transitively; `seen` breaks cycles and avoids
-// re-loading.
-func loadImportable(path string, seen map[string]bool) (map[string]rawType, error) {
-	abs, _ := filepath.Abs(path)
-	if seen[abs] {
-		return map[string]rawType{}, nil
-	}
-	seen[abs] = true
-
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("import %s: %w", path, err)
-	}
-	if err := checkKeys(path, raw); err != nil {
-		return nil, err
-	}
-	var hdr struct {
-		Fields      []map[string]string `yaml:"fields"`
-		Variants    []map[string]string `yaml:"variants"`
-		Import      []string            `yaml:"import"`
-		Transparent bool                `yaml:"transparent"`
-	}
-	if err := yaml.Unmarshal(raw, &hdr); err != nil {
-		return nil, fmt.Errorf(errParseFmt, path, err)
-	}
-
-	name := strings.TrimSuffix(filepath.Base(path), extYAML)
-	entries := hdr.Fields
-	if len(hdr.Variants) > 0 {
-		entries = hdr.Variants
-	}
-	fs, err := compactFields(entries)
-	if err != nil {
-		return nil, fmt.Errorf(errWrapFmt, path, err)
-	}
-	if err := checkSections(path, hdr.Fields, hdr.Variants, fs, hdr.Transparent); err != nil {
-		return nil, err
-	}
-	out := map[string]rawType{name: {fields: fs, transparent: hdr.Transparent, sum: len(hdr.Variants) > 0}}
-
-	for _, imp := range hdr.Import {
-		sub, err := loadImportable(filepath.Join(filepath.Dir(path), imp), seen)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(out, sub)
-	}
-	return out, nil
-}
-
-// schemaResolver resolves compact type expressions into FieldTypes, inlining
-// references to named struct types recursively (memoized, cycle-checked).
-type schemaResolver struct {
-	named     map[string]rawType
-	resolved  map[string][]Field
-	resolving map[string]bool
-}
-
-func newSchemaResolver(named map[string]rawType) *schemaResolver {
-	return &schemaResolver{
-		named:     named,
-		resolved:  map[string][]Field{},
-		resolving: map[string]bool{},
-	}
-}
-
-func (r *schemaResolver) fields(raw []rawTypeField) ([]Field, error) {
-	out := make([]Field, 0, len(raw))
-	for _, rf := range raw {
-		ft, err := r.typeOf(rf.typ)
-		if err != nil {
-			return nil, fmt.Errorf("field %q: %w", rf.name, err)
-		}
-		out = append(out, Field{Name: rf.name, Type: ft})
-	}
-	return out, nil
-}
-
-func (r *schemaResolver) namedType(name string) ([]Field, error) {
-	if f, ok := r.resolved[name]; ok {
-		return f, nil
-	}
-	if r.resolving[name] {
-		return nil, fmt.Errorf("recursive type %q", name)
-	}
-	r.resolving[name] = true
-	defer delete(r.resolving, name)
-
-	f, err := r.fields(r.named[name].fields)
-	if err != nil {
-		return nil, fmt.Errorf("type %q: %w", name, err)
-	}
-	r.resolved[name] = f
-	return f, nil
-}
-
-// typeOf resolves a type expression: scalars (with aliases), named struct types,
-// and the parameterized forms list<T>/array<T,N>/optional<T>/map<K,V>/enum<...>.
-//
-//nolint:gocognit,funlen // type-expression parser: one branch per type constructor
-func (r *schemaResolver) typeOf(expr string) (FieldType, error) {
-	expr = strings.TrimSpace(expr)
-	if canon, ok := scalarAliases[expr]; ok {
-		expr = canon
-	}
-	if slices.Contains(kind.Scalars, expr) {
-		return FieldType{Base: expr}, nil
-	}
-	if expr == kind.Struct {
-		return FieldType{Base: kind.Struct}, nil
-	}
-	if nt, ok := r.named[expr]; ok {
-		// As a field a sum *is* the sum: `stream_id: identifier` is a variant at
-		// `stream_id`, not a struct wrapping one. It becomes a
-		// `{value: <variant>}` record only as the type under test (see sumSchema).
-		if nt.sum {
-			if r.resolving[expr] {
-				return FieldType{}, fmt.Errorf("recursive type %q", expr)
-			}
-			r.resolving[expr] = true
-			defer delete(r.resolving, expr)
-			return r.sumType(nt.fields)
-		}
-		// A newtype: as a field it contributes its single inner field's type
-		// directly, and resolves as an ordinary struct only as the type under test.
-		if nt.transparent {
-			return r.typeOf(nt.fields[0].typ)
-		}
-		f, err := r.namedType(expr)
-		if err != nil {
-			return FieldType{}, err
-		}
-		return FieldType{Base: kind.Struct, Fields: f}, nil
-	}
-
-	m := typeParamRe.FindStringSubmatch(expr)
-	if m == nil {
-		return FieldType{}, fmt.Errorf("unknown type %q", expr)
-	}
-	outer, inner := m[1], m[2]
-	switch outer {
-	case kind.Enum:
-		var vals []string
-		for v := range strings.SplitSeq(inner, ",") {
-			if v = strings.TrimSpace(v); v != "" {
-				vals = append(vals, v)
-			}
-		}
-		if len(vals) == 0 {
-			return FieldType{}, fmt.Errorf("enum requires at least one value: %q", expr)
-		}
-		return FieldType{Base: kind.Enum, Values: vals}, nil
-	case kind.Optional, kind.List:
-		elem, err := r.typeOf(inner)
-		if err != nil {
-			return FieldType{}, err
-		}
-		return FieldType{Base: outer, Elem: &elem}, nil
-	case kind.Array:
-		comma := strings.LastIndex(inner, ",")
-		if comma < 0 {
-			return FieldType{}, fmt.Errorf("array type requires size: array<T,N>, got %q", expr)
-		}
-		elem, err := r.typeOf(inner[:comma])
-		if err != nil {
-			return FieldType{}, err
-		}
-		n, err := strconv.Atoi(strings.TrimSpace(inner[comma+1:]))
-		if err != nil {
-			return FieldType{}, fmt.Errorf("array size must be an integer in %q", expr)
-		}
-		return FieldType{Base: kind.Array, Elem: &elem, ArrayN: n}, nil
-	case kind.Map:
-		kv := kind.SplitTopLevel(inner)
-		if len(kv) != 2 {
-			return FieldType{}, fmt.Errorf("map type requires key and value: map<K,V>, got %q", expr)
-		}
-		key, err := r.typeOf(kv[0])
-		if err != nil {
-			return FieldType{}, err
-		}
-		val, err := r.typeOf(strings.TrimSpace(kv[1]))
-		if err != nil {
-			return FieldType{}, err
-		}
-		return FieldType{Base: kind.Map, Key: &key, Elem: &val}, nil
-	case kind.Sum:
-		return FieldType{}, fmt.Errorf(
-			"%q: a sum is declared with a `variants:` section on its own type file, not "+
-				"as a type expression — put the arms there (an entry with no type is a unit "+
-				"variant) and reference the type by name", expr)
-	default:
-		return FieldType{}, fmt.Errorf("unknown parameterized type %q", outer)
-	}
-}
-
-// sumType builds the sum for a `sum: true` type from its entries: each entry is
-// one variant, `tag: payload-type`, and an entry with no type is a unit variant.
-func (r *schemaResolver) sumType(raw []rawTypeField) (FieldType, error) {
-	if len(raw) == 0 {
-		return FieldType{}, fmt.Errorf("a sum requires at least one variant")
-	}
-	variants := make([]Variant, 0, len(raw))
-	for _, rf := range raw {
-		v := Variant{Name: rf.name}
-		if typeExpr := strings.TrimSpace(rf.typ); typeExpr != "" {
-			pt, err := r.typeOf(typeExpr)
-			if err != nil {
-				return FieldType{}, fmt.Errorf("variant %q: %w", rf.name, err)
-			}
-			v.Type = &pt
-		}
-		variants = append(variants, v)
-	}
-	return FieldType{Base: kind.Sum, Variants: variants}, nil
-}
-
-// sumSchema is the schema of a sum type when it is the type under test. The top
-// level of a schema is a list of named fields, so a bare sum cannot sit there;
-// it is carried as the single field `value`, which is also where a referencing
-// field's key would put it.
-func (r *schemaResolver) sumSchema(raw []rawTypeField) ([]Field, error) {
-	ft, err := r.sumType(raw)
-	if err != nil {
-		return nil, err
-	}
-	return []Field{{Name: sumValueKey, Type: ft}}, nil
-}
-
-// sumValueKey is the field a standalone sum is carried under. The worker
-// libraries' model bindings hardcode the same name.
-const sumValueKey = "value"

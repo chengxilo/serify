@@ -2,10 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # yaml-language-server: $schema=.schemas/frame.schema.json
-# A log frame: a small header and a blob. Chosen so that every field except the
-# id is aliasing-capable, which is what the zero-copy detector walks — it
-# snapshots `string`, `list<string>` and `bytes` values and recurses into nested
-# structs (see collectFieldSnaps in lib/go/serify/auditcheck.go).
+# A log frame (frame.serify): a small header and a blob.
 #
 # Binary layout — little-endian, identical under all three formats:
 #
@@ -13,11 +10,7 @@
 #   title      u32 byte length + UTF-8 bytes
 #   tags       u32 count, then each tag as a length-prefixed string
 #   payload    u32 byte length + the raw bytes
-fields:
-  - stream_id: uint32
-  - title: string
-  - tags: list<string>
-  - payload: bytes
+type: Frame
 
 # Three formats, one layout. `oracle: bytes` for all of them: nothing here is a
 # map, so every worker must land on the same bytes under every format — and

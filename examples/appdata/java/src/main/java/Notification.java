@@ -9,7 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Mirrors examples/appdata/cases/notification.yaml, whose {@code channel} field is a
+ * Mirrors Notification in examples/appdata/cases/appdata.serify, whose {@code channel} field is a
  * {@code sum}.
  *
  * <p>Java's sum type is a sealed interface, and that is all the binding needs:

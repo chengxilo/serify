@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `CustomerRecord` mirrors examples/appdata/cases/customer.yaml — a store account.
+ * `CustomerRecord` mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
  *
- * `Address` and `Money` mirror the reusable address.yaml and money.yaml it
- * imports; order.ts reuses both, as the Go worker does.
+ * `Address` and `Money` mirror their declarations in appdata.serify;
+ * order.ts reuses both, as the Go worker does.
  *
  * The suite's only type with two formats: `binary` is a layout written by hand
  * below, `json` goes through `JSON.stringify`. Both declare `oracle: semantic`,

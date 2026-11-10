@@ -1,31 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-import:
-  - point.yaml
-  - tag.yaml
-
-fields:
-  - uint8: uint8
-  - uint16: uint16
-  - uint32: uint32
-  - uint64: uint64
-  - int8: int8
-  - int16: int16
-  - int32: int32
-  - int64: int64
-  - float32: float32
-  - float64: float64
-  - bool: bool
-  - string: string
-  - bytes: bytes
-  - list: list<string>
-  - optional: optional<string>
-  - array: array<uint32,4>
-  - struct: point
-  - map: map<string,uint32>
-  - map_struct: map<string,tag>
-  - status: "enum<pending, paid, shipped, delivered, cancelled>"
+type: AllTypes
 
 # yaml-language-server: $schema=.schemas/all_types.schema.json
 # Two oracles over the same data. `binary` and `json` are canonical layouts —

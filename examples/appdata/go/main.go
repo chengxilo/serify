@@ -4,7 +4,6 @@
 package main
 
 import (
-	"fmt"
 	"reflect"
 
 	"github.com/chengxilo/serify/lib/go/serify"
@@ -85,57 +84,3 @@ func main() {
 		},
 	})
 }
-
-var channelConverter = serify.NewConverter(
-	func(v *serify.Variant) (Channel, error) {
-		switch v.Tag {
-		case "silent":
-			return Silent{}, nil
-		case "sms":
-			s, ok := v.Value.(string)
-			if !ok {
-				return nil, fmt.Errorf("sms: expected string, got %T", v.Value)
-			}
-			return SMS(s), nil
-		case "push":
-			n, ok := v.Value.(uint64)
-			if !ok {
-				return nil, fmt.Errorf("push: expected uint64, got %T", v.Value)
-			}
-			return Push(n), nil
-		case "invoice":
-			fm, ok := v.Value.(*serify.FieldMap)
-			if !ok {
-				return nil, fmt.Errorf("invoice: expected a struct payload, got %T", v.Value)
-			}
-			currency, err := fm.GetString("currency")
-			if err != nil {
-				return nil, err
-			}
-			amount, err := fm.GetI64("amount_minor")
-			if err != nil {
-				return nil, err
-			}
-			return Invoice{Currency: currency, AmountMinor: amount}, nil
-		default:
-			return nil, fmt.Errorf("unknown channel variant %q", v.Tag)
-		}
-	},
-	func(c Channel) *serify.Variant {
-		switch ch := c.(type) {
-		case Silent:
-			return &serify.Variant{Tag: "silent"}
-		case SMS:
-			return &serify.Variant{Tag: "sms", Value: string(ch)}
-		case Push:
-			return &serify.Variant{Tag: "push", Value: uint64(ch)}
-		case Invoice:
-			fm := serify.NewFieldMap()
-			fm.SetString("currency", ch.Currency)
-			fm.SetI64("amount_minor", ch.AmountMinor)
-			return &serify.Variant{Tag: "invoice", Value: fm}
-		default:
-			panic(fmt.Sprintf("notification: unhandled channel %T", c))
-		}
-	},
-)

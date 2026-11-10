@@ -1,0 +1,12 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// The four bools are fault-injection directives the worker reads, and they
+// ride in the bytes so the deserializer can read them back (see wrong.yaml).
+type Wrong = {
+  binary_serialize:   bool,
+  binary_deserialize: bool,
+  json_serialize:     bool,
+  json_deserialize:   bool,
+  langs:              list<string>,
+}

@@ -60,7 +60,7 @@ class Failed
     public function __construct(public ApiError $value = new ApiError()) {}
 }
 
-/** One request frame: cases/request.yaml. */
+/** One request frame: `Request` in cases/taskstore.serify. */
 #[SerifyModel]
 class Request
 {
@@ -103,7 +103,7 @@ class Request
 }
 
 /**
- * One response frame: cases/response.yaml. `$requestId` echoes the request's, so
+ * One response frame: `Response` in cases/taskstore.serify. `$requestId` echoes the request's, so
  * a client with several in flight can tell them apart.
  */
 #[SerifyModel]

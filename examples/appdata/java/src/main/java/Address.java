@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors the reusable examples/appdata/cases/address.yaml, imported by customer and
+ * Mirrors Address in examples/appdata/cases/appdata.serify, nested in customer and
  * order. A struct is its fields back to back in schema order — nothing frames
  * it, so pack/unpack take the surrounding stream rather than owning one.
  */

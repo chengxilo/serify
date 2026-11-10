@@ -6,28 +6,8 @@
 # commerce types don't: int8/int16/int32, uint16, uint128 (IPv6 as one
 # integer), plus float32/float64 special values (NaN, ±Inf, -0.0, subnormals),
 # array<int16,N>, list<uint32>, map<string,uint64>, optional<float32>.
-#
-# NOTE: 128-bit values MUST be quoted — an unquoted YAML integer that
-# overflows uint64 silently degrades to float64 and loses precision.
 
-fields:
-  - device_id: uint64
-  - ipv6: uint128                     # device address as one 128-bit integer
-  - local_ip: array<uint8,4>          # IPv4 octets
-  - firmware: string
-  - boot_count: uint16
-  - rssi_dbm: int8                    # signal strength, always negative
-  - temperature_dc: int16             # deci-celsius: -400 = -40.0°C
-  - clock_drift_ms: int32
-  - battery_volts: float32
-  - latitude: float64
-  - longitude: float64
-  - humidity_pct: optional<float32>   # null = no humidity sensor
-  - accel_mg: array<int16,3>          # x/y/z in milli-g
-  - visible_cells: list<uint32>       # cell tower ids
-  - packet_counts: map<string,uint64> # per-interface counters
-  - gps_fix: bool
-  - signature: bytes                  # HMAC of the payload
+type: Telemetry
 
 # Binary only: NaN/Inf have no JSON representation.
 formats:

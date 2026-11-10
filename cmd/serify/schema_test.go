@@ -17,10 +17,9 @@ import (
 func TestSchemaGen_FileLevelStructure(t *testing.T) {
 	dir := t.TempDir()
 
+	mustWrite(t, filepath.Join(dir, "people.serify"), "type Person = { id: uint64, name: string }\n")
 	mustWrite(t, filepath.Join(dir, "person.yaml"), `
-fields:
-  - id: uint64
-  - name: string
+type: Person
 formats:
   - name: binary
     oracle: bytes
@@ -33,12 +32,11 @@ cases:
 
 	require.NoError(t, runSchemaGen(dir), "runSchemaGen")
 
-	// Verify .schemas/ was created.
 	sd := filepath.Join(dir, ".schemas")
 	require.DirExists(t, sd, ".schemas/ not created")
 
 	// One file per case file and nothing else: the definitions live inside each
-	// schema, so there is no shared defs/reusable file to resolve.
+	// schema, so there is no shared defs file to resolve.
 	entries, err := os.ReadDir(sd)
 	require.NoError(t, err, "read .schemas")
 	var names []string
@@ -47,71 +45,37 @@ cases:
 	}
 	assert.Equal(t, []string{"person.schema.json"}, names, ".schemas must hold exactly one schema per case file")
 
-	// Verify person.schema.json is a file-level schema.
-	personB, err := os.ReadFile(filepath.Join(sd, "person.schema.json"))
-	require.NoError(t, err, "person.schema.json")
-	var person map[string]any
-	require.NoError(t, json.Unmarshal(personB, &person), "unmarshal person.schema.json")
+	person := readSchema(t, dir, "person")
 
 	// The schema carries the definitions it refs — and only those, so editing
 	// one scalar's bounds does not rewrite every type's schema.
 	d := person["definitions"].(map[string]any)
-	for _, name := range []string{"uint64", "fieldsSection", "variantsSection"} {
-		assert.Contains(t, d, name, "missing definition %q", name)
-	}
+	assert.Contains(t, d, "uint64")
 	for _, name := range []string{"int128", "bytes", "uint8"} {
 		assert.NotContains(t, d, name, "definition %q is not used by this type and must not be inlined", name)
 	}
-	assert.Equal(t, "#/definitions/uint64",
-		person["properties"].(map[string]any)["cases"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["data"].(map[string]any)["properties"].(map[string]any)["id"].(map[string]any)["$ref"],
+	assert.Equal(t, "#/definitions/uint64", dataProps(person)["id"].(map[string]any)["$ref"],
 		"a scalar must ref this file's own definitions, not another document")
 
 	assert.Equal(t, "object", person["type"], "top-level schema must be object")
 	props := person["properties"].(map[string]any)
-	for _, k := range []string{"import", "fields", "formats", "cases"} {
-		assert.Contains(t, props, k, "top-level properties missing %q", k)
-	}
+	assert.ElementsMatch(t, []string{"type", "formats", "cases"}, keys(props))
+	assert.Equal(t, "Person", props["type"].(map[string]any)["const"], "type: must name the type the schema was generated from")
+	assert.ElementsMatch(t, []any{"type", "formats", "cases"}, person["required"])
 
 	// A formats entry is a {name, oracle} mapping, both required — the shape the
 	// loader demands. The name enum is generated from the file's own formats:.
 	fitems := props["formats"].(map[string]any)["items"].(map[string]any)
 	assert.Equal(t, "object", fitems["type"], "a formats entry must be a mapping, got %v", fitems)
-	assert.ElementsMatch(t, []any{"name", "oracle"}, fitems["required"],
-		"both name and oracle must be required, got %v", fitems["required"])
+	assert.ElementsMatch(t, []any{"name", "oracle"}, fitems["required"])
 	fprops := fitems["properties"].(map[string]any)
-	assert.Equal(t, []any{"binary"}, fprops["name"].(map[string]any)["enum"],
-		"formats name enum = %v, want [binary] from the declared formats", fprops["name"])
-	assert.Equal(t, []any{"bytes", "semantic"}, fprops["oracle"].(map[string]any)["enum"],
-		"oracle enum = %v, want the two comparison oracles", fprops["oracle"])
-	req := person["required"].([]any)
-	foundFormats, foundCases := false, false
-	for _, r := range req {
-		switch r.(string) {
-		case "formats":
-			foundFormats = true
-		case "cases":
-			foundCases = true
-		}
-	}
-	assert.True(t, foundFormats, "top-level required missing formats")
-	assert.True(t, foundCases, "top-level required missing cases")
-	// schema/variants are required as a pair of alternatives, not outright: a
-	// type file declares exactly one of the two.
-	assert.Len(t, person["oneOf"], 2, "expected a two-branch oneOf for schema/variants, got %v", person["oneOf"])
+	assert.Equal(t, []any{"binary"}, fprops["name"].(map[string]any)["enum"])
+	assert.Equal(t, []any{"bytes", "semantic"}, fprops["oracle"].(map[string]any)["enum"])
 
-	// Verify the data schema inside cases has the correct fields.
-	casesProp := props["cases"].(map[string]any)
-	casesItems := casesProp["items"].(map[string]any)
-	casesProps := casesItems["properties"].(map[string]any)
-	for _, k := range []string{"name", "description", "data"} {
-		assert.Contains(t, casesProps, k, "case item missing %q", k)
-	}
-	dataSchema := casesProps["data"].(map[string]any)
-	dataProps := dataSchema["properties"].(map[string]any)
-	assert.Contains(t, dataProps, "id", "data missing 'id' field")
-	assert.Contains(t, dataProps, "name", "data missing 'name' field")
+	casesProps := props["cases"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	assert.ElementsMatch(t, []string{"name", "description", "data"}, keys(casesProps))
+	assert.ElementsMatch(t, []string{"id", "name"}, keys(dataProps(person)))
 
-	// Verify modeline in YAML.
 	yamlB, err := os.ReadFile(filepath.Join(dir, "person.yaml"))
 	require.NoError(t, err, "read person.yaml")
 	assert.Contains(t, string(yamlB), "# yaml-language-server: $schema=.schemas/person.schema.json", "missing modeline for person.yaml")
@@ -119,15 +83,10 @@ cases:
 
 func TestSchemaGen_FormatsRegistry(t *testing.T) {
 	dir := t.TempDir()
-
-	mustWrite(t, filepath.Join(dir, "_config.yaml"), `
-formats:
-  - binary
-  - json
-`)
+	mustWrite(t, filepath.Join(dir, "_config.yaml"), "formats:\n  - binary\n  - json\n")
+	mustWrite(t, filepath.Join(dir, "people.serify"), "type Person = { id: uint64 }\n")
 	mustWrite(t, filepath.Join(dir, "person.yaml"), `
-fields:
-  - id: uint64
+type: Person
 formats:
   - name: binary
     oracle: bytes
@@ -141,10 +100,7 @@ cases:
 
 	// The registry, not the file's own formats:, becomes the enum — person.yaml
 	// declares only binary but the suite allows json too.
-	personB, err := os.ReadFile(filepath.Join(dir, ".schemas", "person.schema.json"))
-	require.NoError(t, err, "person.schema.json")
-	var person map[string]any
-	require.NoError(t, json.Unmarshal(personB, &person), "unmarshal person.schema.json")
+	person := readSchema(t, dir, "person")
 	f := person["properties"].(map[string]any)["formats"].(map[string]any)
 	enum := f["items"].(map[string]any)["properties"].(map[string]any)["name"].(map[string]any)["enum"].([]any)
 	assert.Equal(t, []any{"binary", "json"}, enum, "registry enum = %v, want [binary json]", enum)
@@ -152,14 +108,10 @@ cases:
 
 func TestSchemaGen_FormatsRegistryViolation(t *testing.T) {
 	dir := t.TempDir()
-
-	mustWrite(t, filepath.Join(dir, "_config.yaml"), `
-formats:
-  - binary
-`)
+	mustWrite(t, filepath.Join(dir, "_config.yaml"), "formats:\n  - binary\n")
+	mustWrite(t, filepath.Join(dir, "people.serify"), "type Person = { id: uint64 }\n")
 	mustWrite(t, filepath.Join(dir, "person.yaml"), `
-fields:
-  - id: uint64
+type: Person
 formats:
   - name: xml
     oracle: bytes
@@ -175,43 +127,38 @@ cases:
 	assert.Contains(t, err.Error(), "_config.yaml", "error should name the format and the registry, got: %v", err)
 }
 
-func TestSchemaGen_ReusableType(t *testing.T) {
+// A schema is named after its case file, not its type: the editor finds it
+// through the case file's modeline. One whose case file is gone is removed.
+func TestSchemaGen_NamesAndPrunes(t *testing.T) {
 	dir := t.TempDir()
-
-	mustWrite(t, filepath.Join(dir, "addr.yaml"), `
-fields:
-  - street: string
-  - zip: uint32
-`)
+	mustWrite(t, filepath.Join(dir, "shop.serify"), "type LineItem = { sku: string }\ntype Pet = { name: string }\n")
+	mustWrite(t, filepath.Join(dir, "items.yaml"), "type: LineItem\nformats:\n  - name: binary\n    oracle: bytes\n"+
+		"cases:\n  - name: one\n    data:\n      sku: a\n")
+	// No cases yet: the author is about to write some, which is when the
+	// editor's help is wanted most.
+	mustWrite(t, filepath.Join(dir, "pet.yaml"), "type: Pet\nformats:\n  - name: binary\n    oracle: bytes\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".schemas"), 0o750))
+	mustWrite(t, filepath.Join(dir, ".schemas", "address.schema.json"), "{}\n")
 
 	require.NoError(t, runSchemaGen(dir), "runSchemaGen")
 
-	// A reusable type gets its own schema, like every other case file.
-	yamlB, err := os.ReadFile(filepath.Join(dir, "addr.yaml"))
-	require.NoError(t, err, "read addr.yaml")
-	assert.Contains(t, string(yamlB), "# yaml-language-server: $schema=.schemas/addr.schema.json", "reusable type must point at its own schema")
-
-	// It must NOT require formats/cases — having neither is what makes it reusable.
-	rb, err := os.ReadFile(filepath.Join(dir, ".schemas", "addr.schema.json"))
-	require.NoError(t, err, "addr.schema.json")
-	var reusable map[string]any
-	require.NoError(t, json.Unmarshal(rb, &reusable), "unmarshal addr.schema.json")
-	if req, ok := reusable["required"].([]any); ok {
-		assert.NotContains(t, req, "formats", "reusable schema must not require formats")
-		assert.NotContains(t, req, "cases", "reusable schema must not require cases")
+	entries, err := os.ReadDir(filepath.Join(dir, ".schemas"))
+	require.NoError(t, err)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
 	}
-	assert.Len(t, reusable["oneOf"], 2, "expected a two-branch oneOf for schema/variants, got %v", reusable["oneOf"])
-	assert.Contains(t, reusable["definitions"], "fieldsSection", "the skeleton's own refs must be inlined, got %v", reusable["definitions"])
+	assert.Equal(t, []string{"items.schema.json", "pet.schema.json"}, names)
+	assert.Equal(t, "LineItem", readSchema(t, dir, "items")["properties"].(map[string]any)["type"].(map[string]any)["const"])
 }
 
 func TestSchemaGen_ModelineUpdate(t *testing.T) {
 	dir := t.TempDir()
 
-	// First run: write modeline pointing to old schema.
+	mustWrite(t, filepath.Join(dir, "rec.serify"), "type Rec = { id: uint64 }\n")
 	mustWrite(t, filepath.Join(dir, "rec.yaml"), `
 # yaml-language-server: $schema=.schemas/old.schema.json
-fields:
-  - id: uint64
+type: Rec
 formats:
   - name: binary
     oracle: bytes
@@ -235,31 +182,20 @@ cases:
 func TestSchemaGen_AllTypeForms(t *testing.T) {
 	dir := t.TempDir()
 
-	// One tested type exercising every serify type form.
+	mustWrite(t, filepath.Join(dir, "all.serify"), `
+type All = {
+  u8: uint8, u16: uint16, u32: uint32, u64: uint64,
+  i8: int8, i16: int16, i32: int32, i64: int64,
+  u128: uint128, i128: int128, f32: float32, f64: float64,
+  b: bool, s: string, raw: bytes,
+  opt: option<string>, lst: list<uint32>, arr: list<uint8>[4], mp: map<string, uint32>,
+}
+`)
 	mustWrite(t, filepath.Join(dir, "all.yaml"), `
+type: All
 formats:
   - name: binary
     oracle: bytes
-fields:
-  - u8: uint8
-  - u16: uint16
-  - u32: uint32
-  - u64: uint64
-  - i8: int8
-  - i16: int16
-  - i32: int32
-  - i64: int64
-  - u128: uint128
-  - i128: int128
-  - f32: float32
-  - f64: float64
-  - b: bool
-  - s: string
-  - raw: bytes
-  - opt: optional<string>
-  - lst: list<uint32>
-  - arr: array<uint8,4>
-  - mp: map<string,uint32>
 cases:
   - name: basic
     data:
@@ -284,16 +220,7 @@ cases:
       mp: {}
 `)
 	require.NoError(t, runSchemaGen(dir), "runSchemaGen")
-
-	schemaB, err := os.ReadFile(filepath.Join(dir, ".schemas", "all.schema.json"))
-	require.NoError(t, err, "all.schema.json")
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal(schemaB, &schema), "unmarshal all.schema.json")
-
-	// Drill into the data schema props.
-	c := schema["properties"].(map[string]any)["cases"].(map[string]any)
-	i := c["items"].(map[string]any)["properties"].(map[string]any)["data"].(map[string]any)
-	props := i["properties"].(map[string]any)
+	props := dataProps(readSchema(t, dir, "all"))
 
 	checks := map[string]struct{ hasRef, hasAnyOf bool }{
 		"u8":   {hasRef: true},
@@ -313,8 +240,7 @@ cases:
 		if !assert.Contains(t, props, field, "field %q missing from data schema", field) {
 			continue
 		}
-		f := props[field]
-		fm := f.(map[string]any)
+		fm := props[field].(map[string]any)
 		if expect.hasRef {
 			assert.NotNil(t, fm["$ref"], "field %q: expected $ref, got %v", field, fm)
 		}
@@ -323,32 +249,21 @@ cases:
 		}
 	}
 
-	// arr must have minItems/maxItems.
 	arrF := props["arr"].(map[string]any)
-	assert.Equal(t, float64(4), arrF["minItems"], "array: expected minItems=4, maxItems=4, got %v", arrF)
-	assert.Equal(t, float64(4), arrF["maxItems"], "array: expected minItems=4, maxItems=4, got %v", arrF)
+	assert.Equal(t, float64(4), arrF["minItems"], "list<uint8>[4]: expected minItems=maxItems=4, got %v", arrF)
+	assert.Equal(t, float64(4), arrF["maxItems"], "list<uint8>[4]: expected minItems=maxItems=4, got %v", arrF)
 }
 
 // A sum field has two spellings in case data and the loader distinguishes them:
-// a unit variant is written bare, a payload variant as a single-key mapping.
-// Neither was expressible before — a sum fell through to the scalar map, which
-// does not know the base and answers String, so every {tag: payload} in a case
-// file failed against its own generated schema while loading fine. The point of
-// generating these is save-time validation, and it was inverted for sums.
+// a unit arm is written bare, a payload arm as a single-key mapping.
 func TestSchemaGen_SumField(t *testing.T) {
 	dir := t.TempDir()
-
-	mustWrite(t, filepath.Join(dir, "channel.yaml"), `
-variants:
-  - silent:
-  - sms: string
-  - push: uint64
+	mustWrite(t, filepath.Join(dir, "note.serify"), `
+type Channel = silent | sms(string) | push(uint64)
+type Note    = { channel: Channel }
 `)
 	mustWrite(t, filepath.Join(dir, "note.yaml"), `
-import:
-  - channel.yaml
-fields:
-  - channel: channel
+type: Note
 formats:
   - name: binary
     oracle: bytes
@@ -357,47 +272,107 @@ cases:
     data:
       channel: silent
 `)
+	mustWrite(t, filepath.Join(dir, "channel.yaml"), `
+type: Channel
+formats:
+  - name: binary
+    oracle: bytes
+cases:
+  - name: text
+    data: { sms: hi }
+`)
 
 	require.NoError(t, runSchemaGen(dir), "runSchemaGen")
 
-	noteB, err := os.ReadFile(filepath.Join(dir, ".schemas", "note.schema.json"))
-	require.NoError(t, err, "note.schema.json")
-	var note map[string]any
-	require.NoError(t, json.Unmarshal(noteB, &note), "unmarshal note.schema.json")
-
-	data := note["properties"].(map[string]any)["cases"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["data"].(map[string]any)
-	ch := data["properties"].(map[string]any)["channel"].(map[string]any)
-
+	ch := dataProps(readSchema(t, dir, "note"))["channel"].(map[string]any)
 	branches, ok := ch["oneOf"].([]any)
-	require.True(t, ok, "a sum with unit variants needs both spellings, got %v", ch)
+	require.True(t, ok, "a sum with unit arms needs both spellings, got %v", ch)
 	require.Len(t, branches, 2, "expected the bare-tag and single-key-mapping branches, got %v", branches)
 
-	// Only the unit variant may be written bare: `channel: sms` is a load error
-	// ("variant %q needs a payload"), so it must not validate either.
+	// Only the unit arm may be written bare: `channel: sms` is a load error
+	// ("arm %q needs a payload"), so it must not validate either.
 	bare := branches[0].(map[string]any)
-	assert.Equal(t, []any{"silent"}, bare["enum"],
-		"the bare form must list unit variants only, got %v", bare["enum"])
+	assert.Equal(t, []any{"silent"}, bare["enum"], "the bare form must list unit arms only, got %v", bare["enum"])
 
 	mapping := branches[1].(map[string]any)
-	assert.Equal(t, float64(1), mapping["maxProperties"],
-		"a sum value names exactly one variant, got %v", mapping)
-	assert.Equal(t, false, mapping["additionalProperties"],
-		"an unknown tag is a load error and must not validate, got %v", mapping)
+	assert.Equal(t, float64(1), mapping["maxProperties"], "a sum value names exactly one arm, got %v", mapping)
+	assert.Equal(t, false, mapping["additionalProperties"], "an unknown tag is a load error and must not validate, got %v", mapping)
 
 	tags := mapping["properties"].(map[string]any)
-	for _, tag := range []string{"silent", "sms", "push"} {
-		assert.Contains(t, tags, tag, "mapping form missing variant %q", tag)
+	assert.ElementsMatch(t, []string{"silent", "sms", "push"}, keys(tags))
+	assert.Equal(t, "null", tags["silent"].(map[string]any)["type"], "a unit arm's payload in the mapping form is null")
+	assert.Equal(t, "string", tags["sms"].(map[string]any)["type"], "sms carries a string payload")
+
+	// A sum under test is written directly, with no `value:` wrapper: the
+	// wrapper is the wire's, not the case file's.
+	data := caseData(readSchema(t, dir, "channel"))
+	assert.Contains(t, data, "oneOf", "the data of a tested sum is the sum itself, got %v", data)
+}
+
+func TestSchemaGen_Refinements(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "r.serify"), `
+type R = {
+  pct:  uint8[0..100],
+  char: uint32[0..0xD7FF, 0xE000..0x10FFFF],
+  code: string[3] ~ /[A-Z]+/,
+  tags: list<string>[..8],
+  id:   bytes[16],
+  pin:  option<uint16[1..9999]>,
+}
+`)
+	mustWrite(t, filepath.Join(dir, "r.yaml"), "type: R\nformats:\n  - name: binary\n    oracle: bytes\n")
+	require.NoError(t, runSchemaGen(dir), "runSchemaGen")
+	props := dataProps(readSchema(t, dir, "r"))
+
+	refined := func(field string) map[string]any {
+		all, ok := props[field].(map[string]any)["allOf"].([]any)
+		require.True(t, ok, "%s: a refined type is its shape allOf its refinement, got %v", field, props[field])
+		require.Len(t, all, 2, field)
+		return all[1].(map[string]any)
 	}
-	assert.Equal(t, "null", tags["silent"].(map[string]any)["type"],
-		"a unit variant's payload in the mapping form is null, got %v", tags["silent"])
-	assert.Equal(t, "string", tags["sms"].(map[string]any)["type"],
-		"sms carries a string payload, got %v", tags["sms"])
+	assert.Equal(t, map[string]any{"minimum": float64(0), "maximum": float64(100)}, refined("pct"))
+	assert.Len(t, refined("char")["anyOf"], 2, "a union of ranges is an anyOf")
+	assert.Equal(t, map[string]any{"minLength": float64(3), "maxLength": float64(3), "pattern": "^(?:[A-Z]+)$"}, refined("code"))
+	assert.Equal(t, map[string]any{"maxItems": float64(8)}, refined("tags"))
+	idAlts := refined("id")["anyOf"].([]any)
+	assert.Equal(t, "^([0-9a-fA-F]{2}){16,16}$", idAlts[0].(map[string]any)["pattern"], "the hex form counts two digits per byte")
+	assert.Equal(t, float64(16), idAlts[1].(map[string]any)["minItems"])
+
+	pin := props["pin"].(map[string]any)["anyOf"].([]any)[0].(map[string]any)
+	assert.Contains(t, pin, "allOf", "an option's element keeps its refinement")
 }
 
 func TestSchemaGen_RejectsEmptyDir(t *testing.T) {
 	dir := t.TempDir()
 	err := runSchemaGen(dir)
 	assert.Error(t, err, "expected error for empty directory")
+}
+
+func readSchema(t *testing.T, dir, name string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, ".schemas", name+".schema.json"))
+	require.NoError(t, err, name+".schema.json")
+	var s map[string]any
+	require.NoError(t, json.Unmarshal(b, &s), "unmarshal "+name+".schema.json")
+	return s
+}
+
+func caseData(schema map[string]any) map[string]any {
+	c := schema["properties"].(map[string]any)["cases"].(map[string]any)
+	return c["items"].(map[string]any)["properties"].(map[string]any)["data"].(map[string]any)
+}
+
+func dataProps(schema map[string]any) map[string]any {
+	return caseData(schema)["properties"].(map[string]any)
+}
+
+func keys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 func mustWrite(t *testing.T, path, content string) {

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * NotificationRecord mirrors examples/appdata/cases/notification.yaml, whose `channel`
+ * NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel`
  * field is a `sum`.
  *
  * PHP has no enum with payloads, but a property union type is its sum type, and

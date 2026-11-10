@@ -18,12 +18,7 @@
 #   deserialize(F) = !F_serialize || !F_deserialize ? FAIL : PASS
 # (Both directions must be enabled for clean round-trip; otherwise DataDiff
 # catches the corrupted round-tripped data against the original.)
-fields:
-  - binary_serialize: bool
-  - binary_deserialize: bool
-  - json_serialize: bool
-  - json_deserialize: bool
-  - langs: list<string>
+type: Wrong
 
 formats:
   - name: binary

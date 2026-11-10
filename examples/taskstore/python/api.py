@@ -100,7 +100,7 @@ def _pack_optional_i64(v: int | None) -> bytes:
 
 @dataclass
 class Task:
-    """A stored task: cases/task.yaml."""
+    """A stored task: `Task` in cases/taskstore.serify."""
 
     id: int
     title: str
@@ -133,7 +133,7 @@ class Task:
 
 @dataclass
 class Draft:
-    """A task the server has not assigned an id to yet: cases/draft.yaml."""
+    """A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify."""
 
     title: str
     priority: str = "normal"
@@ -160,7 +160,7 @@ class Draft:
 
 @dataclass
 class TaskPage:
-    """The body of a list response: cases/task_page.yaml."""
+    """The body of a list response: `TaskPage` in cases/taskstore.serify."""
 
     items: list[Task] = field(default_factory=list)
     total: int = 0
@@ -180,7 +180,7 @@ class TaskPage:
 
 @dataclass
 class ApiError:
-    """A failed request: cases/api_error.yaml."""
+    """A failed request: `ApiError` in cases/taskstore.serify."""
 
     code: str
     message: str
@@ -229,7 +229,7 @@ class Delete:
 
 Op = ListAll | Create | Read | Update | Delete
 
-# Tag ordinals, in the declaration order of cases/op.yaml.
+# Tag ordinals, in the declaration order of `Op` in cases/taskstore.serify.
 _OP_ARMS = (ListAll, Create, Read, Update, Delete)
 
 
@@ -255,7 +255,7 @@ class Failed:
 
 Result = Accepted | Found | Listing | Failed
 
-# Tag ordinals, in the declaration order of cases/result.yaml.
+# Tag ordinals, in the declaration order of `Result` in cases/taskstore.serify.
 _RESULT_ARMS = (Accepted, Found, Listing, Failed)
 
 
@@ -279,7 +279,7 @@ def _read_op(r: _Reader) -> Op:
     Neither direction spells an ordinal out: writing takes it from the arm's
     position in _OP_ARMS, reading indexes back into the same tuple. Reordering
     that tuple breaks the wire, which is true and is meant to be — it is the
-    declaration order of cases/op.yaml.
+    declaration order of `Op` in cases/taskstore.serify.
     """
     tag = r.u8()
     if tag >= len(_OP_ARMS):
@@ -329,7 +329,7 @@ def _pack_result(res: Result) -> bytes:
 
 @dataclass
 class Request:
-    """One request frame: cases/request.yaml."""
+    """One request frame: `Request` in cases/taskstore.serify."""
 
     request_id: int
     op: Op
@@ -345,7 +345,7 @@ class Request:
 
 @dataclass
 class Response:
-    """One response frame: cases/response.yaml."""
+    """One response frame: `Response` in cases/taskstore.serify."""
 
     request_id: int
     result: Result

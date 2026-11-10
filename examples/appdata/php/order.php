@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `OrderRecord` mirrors examples/appdata/cases/order.yaml — a placed order.
+ * `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
  *
- * `LineItem` mirrors the reusable line_item.yaml it imports, which itself nests
+ * `LineItem` mirrors its declaration in appdata.serify, and itself nests
  * money. `Address` and `Money` come from customer.php.
  *
  * An enum travels as its variant *name*, so the property is a plain string. The
@@ -23,7 +23,7 @@ declare(strict_types=1);
 use Serify\Attributes\SerifyField;
 use Serify\Attributes\SerifyModel;
 
-/** Declaration order of the `status` enum in examples/appdata/cases/order.yaml. */
+/** Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify. */
 const ORDER_STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
 
 #[SerifyModel]

@@ -9,7 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.List;
 
 /**
- * A stored task: cases/task.yaml.
+ * A stored task: {@code Task} in cases/taskstore.serify.
  *
  * <p>{@code @SerifyModel} plus one {@code @SerifyField} per field is the entire
  * schema binding. An enum needs nothing from it — it travels as its variant

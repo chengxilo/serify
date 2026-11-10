@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`NotificationRecord` mirrors examples/appdata/cases/notification.yaml, whose
+"""`NotificationRecord` mirrors Notification in examples/appdata/cases/appdata.serify, whose
 `channel` field is a `sum`.
 
 Python has no `enum` with payloads, but a union of dataclasses is its sum type,

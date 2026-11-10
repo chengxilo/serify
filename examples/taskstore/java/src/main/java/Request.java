@@ -7,7 +7,7 @@ import io.serify.WorkerLib.SerifyField;
 
 import java.io.ByteArrayOutputStream;
 
-/** One request frame: cases/request.yaml. */
+/** One request frame: {@code Request} in cases/taskstore.serify. */
 @WorkerLib.SerifyModel
 public final class Request {
     @SerifyField("request_id") public int requestId;
