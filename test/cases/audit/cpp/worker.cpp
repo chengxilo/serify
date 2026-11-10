@@ -42,6 +42,9 @@ static std::vector<uint8_t> mut_ser(const FieldMap& fm){auto b=marshal(fm);const
 static std::vector<uint8_t> unstable_ser(const FieldMap& fm){auto b=marshal(fm);b.push_back((uint8_t)unstable_ctr++);return b;}
 static FieldMap du_deser(const std::vector<uint8_t>& d){auto fm=unmarshal(d,true);if(deser_unstable_ctr++>0)fm.set_u32("value",fm.get_u32("value")+1);return fm;}
 static FieldMap im_deser(const std::vector<uint8_t>& d){auto fm=unmarshal(d,true);if(!d.empty())const_cast<uint8_t&>(d[0])^=0xFF;return fm;}
+// value-mutating: scrubs the payload in the FieldMap's own storage. The object
+// behind the const& is not itself const, so the const_cast is well-defined.
+static std::vector<uint8_t> vm_ser(const FieldMap& fm){auto b=marshal(fm);auto& p=const_cast<Bytes&>(std::get<Bytes>(fm.raw().at("payload")));if(!p.empty())p[0]^=0xFF;return b;}
 
 // --- audit_model: the same faults through the model path --------------------
 struct AuditModel {
@@ -96,6 +99,7 @@ int main(){
     s["audit"]["unstable"]={unstable_ser,clean_deser};
     s["audit"]["deser-unstable"]={clean_ser,du_deser};
     s["audit"]["input-mutating"]={clean_ser,im_deser};
+    s["audit"]["value-mutating"]={vm_ser,clean_deser};
     s["audit_model"]["clean"]=model_format<AuditModel>(marshal_model,unmarshal_model);
     s["audit_model"]["mutating"]=model_format<AuditModel>(model_mut_ser,unmarshal_model);
     s["audit_model"]["unstable"]=model_format<AuditModel>(model_unstable_ser,unmarshal_model);

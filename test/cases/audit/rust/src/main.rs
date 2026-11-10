@@ -1,11 +1,11 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! The Rust half of the `audit` meta-test. Provides eight formats (value-mutating
-//! is intentionally omitted to exercise the bind-SKIPPED path):
+//! The Rust half of the `audit` meta-test. Provides all nine formats:
 //!
 //!   clean            – correct round-trip (control group, no warnings)
 //!   mutating         – serializer zeroes Value via unsafe mutation
+//!   value-mutating   – serializer scrubs Payload in place, through a RefCell
 //!   zero-copy        – deserializer aliases Payload from the input buffer
 //!   list-zero-copy   – deserializer aliases Tags via String::from_raw_parts
 //!   unstable         – serializer appends counter → non-deterministic output
@@ -17,7 +17,7 @@
 //! unstable and zero-copy on the model path.
 
 use serify::{FieldMap, Format, SerifyModel, Suite, Type, run_suite};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 // --- common binary helpers -------------------------------------------------
@@ -127,8 +127,46 @@ fn marshal_mutating(fm: &FieldMap) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-// NOTE: value-mutating is intentionally NOT registered — the Rust worker
-// returns SKIP for it, exercising the runner's bind-SKIPPED handling.
+// --- format: value-mutating -------------------------------------------------
+
+/// `audit` with its payload in a `RefCell`, the opt-in that lets a serializer
+/// holding `&M` edit the bytes in place. Registered as a model format: a
+/// worker cannot give a FieldMap interior mutability.
+#[derive(SerifyModel)]
+pub struct AuditBufModel {
+    #[serify(with = "refcell_bytes")]
+    payload: RefCell<Vec<u8>>,
+    tag: String,
+    value: u32,
+    tags: Vec<String>,
+}
+
+/// The `#[serify(with)]` bridge between a FieldMap's bytes and a `RefCell`.
+mod refcell_bytes {
+    use super::{FieldMap, RefCell};
+
+    pub fn from(fm: &FieldMap, key: &str) -> Result<RefCell<Vec<u8>>, String> {
+        let b = fm.get_bytes(key).ok_or_else(|| format!("missing {key}"))?;
+        Ok(RefCell::new(b.to_vec()))
+    }
+
+    pub fn to(fm: &mut FieldMap, key: &str, v: &RefCell<Vec<u8>>) {
+        fm.set_bytes(key, v.borrow().clone());
+    }
+}
+
+fn marshal_value_mutating(m: &AuditBufModel) -> Result<Vec<u8>, String> {
+    let data = encode_model(m.value, &m.tag, &m.payload.borrow(), &m.tags);
+    if let Some(b) = m.payload.borrow_mut().first_mut() {
+        *b ^= 0xFF;
+    }
+    Ok(data)
+}
+
+fn unmarshal_buf_model(data: &[u8]) -> Result<AuditBufModel, String> {
+    let m = unmarshal_model(data)?;
+    Ok(AuditBufModel { payload: RefCell::new(m.payload), tag: m.tag, value: m.value, tags: m.tags })
+}
 
 // --- format: zero-copy ------------------------------------------------------
 
@@ -398,7 +436,10 @@ fn main() {
                 .serializer(marshal_mutating)
                 .deserializer(unmarshal_clean),
             )
-            // value-mutating intentionally omitted → SKIP
+            .with_format("value-mutating", Format::model::<AuditBufModel>()
+                .serializer(marshal_value_mutating)
+                .deserializer(unmarshal_buf_model),
+            )
             .with_format("zero-copy", Format::new()
                 .serializer(marshal_clean)
                 .deserializer(unmarshal_zero_copy),

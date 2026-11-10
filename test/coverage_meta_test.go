@@ -24,28 +24,27 @@ import (
 //
 // The fixture is the audit suite driven by go and python. python's worker does
 // not register the formats whose faults need a mutable alias into a
-// runtime-owned buffer — four under `audit` and one under `audit_model` — so it
-// reports ten genuine SKIPs (five formats x two directions) while go reports
-// none. They are coverage skips, not the cascade kind CheckExpectedSkips
-// exempts.
+// runtime-owned buffer — three under `audit` and one under `audit_model` — so
+// it reports eight genuine SKIPs (four formats x two directions) while go
+// reports none. They are coverage skips, not the cascade kind
+// CheckExpectedSkips exempts.
 
 // auditCoverage is the (type, language) pair the assertions below hang on.
 const (
 	coverageType = "audit"
 	// The audit suite carries a second type, exercising the same faults through
 	// each binding's model path. python declines `zero-copy` there for the same
-	// reason it declines the four below. A declaration has to name both types or
+	// reason it declines the three below. A declaration has to name both types or
 	// the run is not actually green.
 	coverageModelType = "audit_model"
 	coverageSkipper   = lang.Python
 )
 
-// coverageSkipIDs are the ten rows python skips, as test ids.
+// coverageSkipIDs are the eight rows python skips, as test ids.
 var coverageSkipIDs = []string{
 	"audit/value-mutating/basic",
 	"audit/zero-copy/basic",
 	"audit/list-zero-copy/basic",
-	"audit/output-zero-copy/basic",
 	"audit_model/zero-copy/basic",
 }
 

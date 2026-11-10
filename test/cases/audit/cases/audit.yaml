@@ -5,7 +5,7 @@
 # `audit` is a meta-test type: it drives deliberately-broken workers to verify
 # that serify's --audit mode correctly detects 7 unsafe behaviours:
 #   1. Serialize mutation       (mutating format)
-#   2. Value-receiver mutation  (value-mutating format, Go only)
+#   2. In-place payload edit    (value-mutating format; Go via a value receiver)
 #   3. Deserialize zero-copy    (zero-copy format)
 #   4. List-string zero-copy    (list-zero-copy format)
 #   5. Serialize instability    (unstable format)

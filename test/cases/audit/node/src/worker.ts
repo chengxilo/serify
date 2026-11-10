@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /*
- * Node audit worker: 5 FieldMap-level audit formats, plus 3 model-level ones.
+ * Node audit worker: 8 FieldMap-level audit formats, plus 4 model-level ones.
  * The `audit_model` type at the bottom injects the same faults over the same
  * layout through the *model* path — what real workers use.
+ *
+ * A Buffer can view part of another (`subarray`), so Node commits every
+ * aliasing fault on bytes. It declines `list-zero-copy` only: a JS string is a
+ * copy, so a decoded tag can never view the input buffer.
  */
 
 import { FieldMap, Serify, runSuite, type } from '@chengxilo/serify';
@@ -85,6 +89,25 @@ function inputMutatingDeser(data: Buffer): FieldMap {
   return fm;
 }
 
+/** Scrubs the payload in place: `getBytes` hands back the FieldMap's own
+ *  Buffer, so this edits the caller's data without reassigning a field. */
+function valueMutatingSer(fm: FieldMap): Buffer {
+  const buf = marshalAudit(fm);
+  const payload = fm.getBytes('payload');
+  if (payload.length > 0) payload[0] ^= 0xFF;
+  return buf;
+}
+
+function zeroCopyDeser(data: Buffer): FieldMap { return unmarshalAudit(data, false); }
+
+/** Points the payload at its own bytes inside the returned buffer. */
+function outputZeroCopySer(fm: FieldMap): Buffer {
+  const buf = marshalAudit(fm);
+  const off = 4 + 1 + Buffer.byteLength(fm.getString('tag')) + 4;
+  fm.setBytes('payload', buf.subarray(off, off + fm.getBytes('payload').length));
+  return buf;
+}
+
 // --- audit_model: the same faults through the model path --------------------
 
 @Serify.Model()
@@ -113,14 +136,15 @@ function marshalModel(m: AuditModel): Buffer {
   return buf;
 }
 
-function unmarshalModel(data: Buffer): AuditModel {
+function unmarshalModel(data: Buffer, copyPayload = true): AuditModel {
   const m = new AuditModel();
   let off = 0;
   m.value = data.readUInt32LE(off); off += 4;
   const tlen = data.readUInt8(off++);
   m.tag = data.toString('utf8', off, off + tlen); off += tlen;
   const plen = data.readUInt32LE(off); off += 4;
-  m.payload = Buffer.from(data.subarray(off, off + plen)); off += plen;
+  const payload = data.subarray(off, off + plen); off += plen;
+  m.payload = copyPayload ? Buffer.from(payload) : payload;
   const tcount = data.readUInt8(off++);
   m.tags = [];
   for (let i = 0; i < tcount; i++) {
@@ -129,6 +153,9 @@ function unmarshalModel(data: Buffer): AuditModel {
   }
   return m;
 }
+
+/** The model holds a view into the input buffer rather than a copy. */
+function unmarshalModelZeroCopy(data: Buffer): AuditModel { return unmarshalModel(data, false); }
 
 function modelMutatingSer(m: AuditModel): Buffer {
   const buf = marshalModel(m);
@@ -151,6 +178,7 @@ runSuite({
     clean: { serialize: marshalModel, deserialize: unmarshalModel },
     mutating: { serialize: modelMutatingSer, deserialize: unmarshalModel },
     unstable: { serialize: modelUnstableSer, deserialize: unmarshalModel },
+    'zero-copy': { serialize: marshalModel, deserialize: unmarshalModelZeroCopy },
   }),
   audit: {
     clean: { serialize: cleanSer, deserialize: cleanDeser },
@@ -158,5 +186,8 @@ runSuite({
     unstable: { serialize: unstableSer, deserialize: cleanDeser },
     'deser-unstable': { serialize: cleanSer, deserialize: deserUnstableDeser },
     'input-mutating': { serialize: cleanSer, deserialize: inputMutatingDeser },
+    'value-mutating': { serialize: valueMutatingSer, deserialize: cleanDeser },
+    'zero-copy': { serialize: cleanSer, deserialize: zeroCopyDeser },
+    'output-zero-copy': { serialize: outputZeroCopySer, deserialize: cleanDeser },
   },
 });

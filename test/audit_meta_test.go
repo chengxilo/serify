@@ -41,14 +41,22 @@ import (
 )
 
 // auditSkipped lists, per format, the languages whose worker does not register
-// it: the faults that need a mutable alias into a buffer the runtime handed
-// out, or a value receiver. A managed language has nothing to inject, so the
-// format is reported SKIPPED.
+// it, because a worker in that language cannot commit the fault through what
+// serify hands it:
+//
+//   - elixir: every term is immutable, so nothing can be mutated or aliased.
+//   - php: strings are values, so nothing can view or share a buffer.
+//   - python: a FieldMap holds immutable `bytes`, and the deserializer is given
+//     a `bytes` copy of the input, so neither can be written through or viewed.
+//   - java, c#: a `byte[]` views another array only by being the same array,
+//     so no field can alias part of the input or the output.
+//   - c++: a FieldMap holds owning `std::vector`s and `std::string`s.
+//   - node: a string is a copy, so a tag can never view the input.
 var auditSkipped = map[string][]string{
-	"value-mutating":   {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python, lang.Rust},
-	"zero-copy":        {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
+	"value-mutating":   {lang.Elixir, lang.PHP, lang.Python},
+	"zero-copy":        {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
 	"list-zero-copy":   {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
-	"output-zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
+	"output-zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.PHP},
 }
 
 // auditWarnings is the expected warning grid: per (format, audit op), the
@@ -81,22 +89,27 @@ var auditWarnings = []struct {
 		why:    "go: marshals before mutating; elixir: cannot mutate at all",
 	},
 	{
+		// The payload's bytes edited in place rather than a field reassigned:
+		// caught only if the snapshot taken before the call copies them. Go
+		// does it through a value receiver, Rust through a RefCell model, the
+		// rest by writing into the array the FieldMap hands back.
 		format: "value-mutating",
 		op:     report.OpAuditMutation,
 		detail: "mutated fields: payload",
-		warn:   []string{lang.Go},
+		warn:   []string{lang.Go, lang.Rust, lang.Node, lang.Cpp, lang.CSharp, lang.Java},
 	},
 	{
 		format: "value-mutating",
 		op:     report.OpAuditStability,
 		detail: "serializer produced different output on repeat call",
-		warn:   []string{lang.Go},
+		warn:   []string{lang.Go, lang.Node, lang.Cpp, lang.CSharp, lang.Java},
+		why:    "rust: the model owns a copy of the payload, rebuilt from the untouched FieldMap for the repeat call",
 	},
 	{
 		format: "zero-copy",
 		op:     report.OpAuditZeroCopy,
 		detail: "zero-copy fields: payload",
-		warn:   []string{lang.Go, lang.Rust},
+		warn:   []string{lang.Go, lang.Rust, lang.Node},
 	},
 	{
 		format: "list-zero-copy",
@@ -122,7 +135,7 @@ var auditWarnings = []struct {
 		format: "output-zero-copy",
 		op:     report.OpAuditOutputZeroCopy,
 		detail: "output aliases model fields: payload",
-		warn:   []string{lang.Go, lang.Rust},
+		warn:   []string{lang.Go, lang.Rust, lang.Python, lang.Node},
 	},
 	{
 		format: "deser-unstable",
@@ -132,11 +145,11 @@ var auditWarnings = []struct {
 	},
 }
 
-// auditModelSkipped is auditSkipped's twin for the `audit_model` type: only Go
-// and Rust can hand back a model that views the input buffer instead of copying
-// it, so everyone else declines `zero-copy`.
+// auditModelSkipped is auditSkipped's twin for the `audit_model` type: only
+// Go, Rust and Node can hand back a model that views the input buffer instead
+// of copying it, for the reasons auditSkipped gives.
 var auditModelSkipped = map[string][]string{
-	"zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
+	"zero-copy": {lang.Cpp, lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
 }
 
 // auditModelWarnings is the expected grid for the model path. Every binding
@@ -175,12 +188,12 @@ var auditModelWarnings = []struct {
 	},
 	{
 		// The deserialize half: a model that views the input buffer rather than
-		// copying it. Only Go and Rust can express it at all — a managed
-		// runtime's string is a copy by construction.
+		// copying it. Node's model holds a `subarray`; it went unreported until
+		// the probe was encoded before the buffer was restored.
 		format: "zero-copy",
 		op:     report.OpAuditZeroCopy,
 		detail: "zero-copy fields: payload",
-		warn:   []string{lang.Go, lang.Rust},
+		warn:   []string{lang.Go, lang.Rust, lang.Node},
 	},
 }
 

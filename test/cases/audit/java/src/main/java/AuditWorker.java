@@ -30,6 +30,9 @@ public final class AuditWorker {
     static byte[] unstableSer(FieldMap fm){var b=marshal(fm);var out=Arrays.copyOf(b,b.length+1);out[b.length]=(byte)unstableCtr++;return out;}
     static FieldMap duDeser(byte[] d){var fm=unmarshal(d,true);if(deserUnstableCtr++>0)fm.setU32("value",fm.getU32("value")+1);return fm;}
     static FieldMap imDeser(byte[] d){var fm=unmarshal(d,true);if(d.length>0)d[0]^=0xFF;return fm;}
+    // value-mutating: getBytes hands back the FieldMap's own array, so scrubbing
+    // it in place edits the caller's data without reassigning a field.
+    static byte[] vmSer(FieldMap fm){var b=marshal(fm);var p=fm.getBytes("payload");if(p.length>0)p[0]^=(byte)0xFF;return b;}
 
     // -- audit_model: the same faults through the model path -----------------
     @WorkerLib.SerifyModel
@@ -63,7 +66,7 @@ public final class AuditWorker {
     static byte[] modelUnstableSer(AuditModel m){var b=marshalModel(m);var out=Arrays.copyOf(b,b.length+1);out[b.length]=(byte)modelUnstableCtr++;return out;}
 
     public static void main(String[]a){WorkerLib.runSuite(Map.of(
-        "audit",TypeEntry.formats(Map.of("clean",new FormatPair(AuditWorker::cleanSer,AuditWorker::cleanDeser),"mutating",new FormatPair(AuditWorker::mutSer,AuditWorker::cleanDeser),"unstable",new FormatPair(AuditWorker::unstableSer,AuditWorker::cleanDeser),"deser-unstable",new FormatPair(AuditWorker::cleanSer,AuditWorker::duDeser),"input-mutating",new FormatPair(AuditWorker::cleanSer,AuditWorker::imDeser))),
+        "audit",TypeEntry.formats(Map.of("clean",new FormatPair(AuditWorker::cleanSer,AuditWorker::cleanDeser),"mutating",new FormatPair(AuditWorker::mutSer,AuditWorker::cleanDeser),"unstable",new FormatPair(AuditWorker::unstableSer,AuditWorker::cleanDeser),"deser-unstable",new FormatPair(AuditWorker::cleanSer,AuditWorker::duDeser),"input-mutating",new FormatPair(AuditWorker::cleanSer,AuditWorker::imDeser),"value-mutating",new FormatPair(AuditWorker::vmSer,AuditWorker::cleanDeser))),
         "audit_model",TypeEntry.model(AuditModel.class,Map.of(
             "clean",new ModelFormatPair<>(AuditWorker::marshalModel,AuditWorker::unmarshalModel),
             "mutating",new ModelFormatPair<>(AuditWorker::modelMutSer,AuditWorker::unmarshalModel),

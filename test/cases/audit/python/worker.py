@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""Python audit worker: 5 FieldMap-level audit formats, plus 3 model-level ones.
+"""Python audit worker: 6 FieldMap-level audit formats, plus 3 model-level ones.
 
 The `audit_model` type at the bottom injects the same faults over the same
 layout through the *model* path — what real workers use.
@@ -82,6 +82,16 @@ def deser_unstable_deser(data):
     return fm
 
 
+def output_zero_copy_ser(fm):
+    """Returns a bytearray and points the payload at its own bytes inside it,
+    through a memoryview."""
+    out = bytearray(_marshal(fm))
+    off = 4 + 1 + len(fm.get_string("tag").encode()) + 4
+    n = len(fm.get_bytes("payload"))
+    fm.set_bytes("payload", memoryview(out)[off:off + n])
+    return out
+
+
 def input_mutating_deser(data):
     fm = _unmarshal(data, True)
     ba = bytearray(data)
@@ -158,4 +168,5 @@ if __name__ == '__main__':
         "unstable": (unstable_ser, clean_deser),
         "deser-unstable": (clean_ser, deser_unstable_deser),
         "input-mutating": (clean_ser, input_mutating_deser),
+        "output-zero-copy": (output_zero_copy_ser, clean_deser),
     }})

@@ -47,10 +47,11 @@ type: AuditModel
 #             warns and `mutating` does not is a run where the model worker was
 #             built, bound and driven, and audit still could not see the model.
 #   zero-copy the other half of the defect, on the deserialize side: the model
-#             holds a view into the input buffer rather than a copy. Only Go and
-#             Rust can express it — a managed runtime's string is a copy by
-#             construction — so everyone else declines the format and is
-#             reported SKIPPED, exactly as they are for `audit`'s `zero-copy`.
+#             holds a view into the input buffer rather than a copy. Only Go,
+#             Rust and Node can express it (Node through `subarray`); every
+#             other binding's model holds a copy by construction, so it
+#             declines the format and is reported SKIPPED, exactly as for
+#             `audit`'s `zero-copy`.
 formats:
   - name: clean
     oracle: bytes
