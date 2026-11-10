@@ -852,14 +852,19 @@ class Format:
     mutate a FieldMap on purpose).
     """
 
-    def __init__(self, serializer: Any, deserializer: Any = None) -> None:
+    def __init__(self, serializer: Any, deserializer: Any = None, *, model: type | None = None) -> None:
         self.serializer = serializer
         self.deserializer = deserializer
+        # A format may speak its own class, overriding its Type's: one type's
+        # formats need not share a model.
+        self.model = model
 
     def _bind(self, model: type | None) -> tuple[SerializeFn | None, DeserializeFn | None]:
         """Wrap the worker's functions into the FieldMap-typed pair the run loop
         calls. With no model the functions already are that pair."""
         ser, deser = self.serializer, self.deserializer
+        if self.model is not None:
+            model = self.model
 
         if model is None:
             return cast("SerializeFn | None", ser), cast("DeserializeFn | None", deser)
@@ -920,7 +925,7 @@ class Type:
 
 # A registered type is either a Type, or the plain nested dict of
 # (serialize, deserialize) tuples that workers used before Type existed.
-_Registered = Union["Type", dict[str, tuple[SerializeFn, DeserializeFn]]]
+_Registered = Union["Type", dict[str, Union[tuple[SerializeFn, DeserializeFn], "Format"]]]
 
 
 def _resolve_registered(
@@ -939,7 +944,10 @@ def _resolve_registered(
         return None
     if isinstance(entry, Type):
         return entry._resolve(format_name)
-    return entry.get(format_name)
+    got = entry.get(format_name)
+    if isinstance(got, Format):
+        return got._bind(None)
+    return got
 
 
 def run_suite(types: dict[str, _Registered]) -> None:
