@@ -90,21 +90,27 @@ own outside the repository takes the published package instead — see
 git clone https://github.com/chengxilo/serify && cd serify
 go install ./cmd/serify
 
-# Run the bundled suite across two workers. --cases is a directory of per-type
-# case files; --ref names the worker the others are compared against, and it
-# must be one of the workers you pass.
-serify run --ref go --cases examples/appdata/cases examples/appdata/go examples/appdata/rust
+# The smallest example: one type, three workers. --cases is the suite directory
+# (.serify types and their case files); the rest are worker directories.
+serify run --cases examples/hello/cases examples/hello/go examples/hello/python examples/hello/rust
 ```
 
-To start your own worker, copy the example for your language *beside* it, inside
-`examples/appdata/`, so its relative path to `lib/<lang>` still resolves — the
-workers reach the library with `../../../lib/<lang>`, so a copy one directory
-higher would look outside the repository. Then run it against a reference worker
-in a **different** language:
+[`examples/hello/`](examples/hello/) is one file per language, about 50 lines
+each — read it first. To start your own worker, copy one *beside* the others, so
+its `../../../lib/<lang>` path to the library still resolves, and run it against
+a reference worker in a **different** language:
 
 ```bash
-cp -r examples/appdata/python examples/appdata/my-worker
-serify run --ref go --cases examples/appdata/cases examples/appdata/go examples/appdata/my-worker
+cp -r examples/hello/python examples/hello/my-worker
+serify run --cases examples/hello/cases examples/hello/go examples/hello/my-worker
+```
+
+For every schema feature (`list`, `map`, `sum`, `int128`, …) in all nine
+languages, see [`examples/appdata/`](examples/appdata/):
+
+```bash
+# --ref names the worker the others are compared against.
+serify run --ref go --cases examples/appdata/cases examples/appdata/go examples/appdata/rust
 ```
 
 > Results are reported per language, so only one worker per language can run at a

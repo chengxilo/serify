@@ -217,6 +217,24 @@ jobs:
           SERIFY_REQUIRE: go,${{ matrix.language }}
         run: go test -count=1 -v ./examples/appdata/test/
 
+  # The quick-start example: one type, Go + Python + Rust. It is the first code
+  # a new user reads, so it must keep passing as the libraries change.
+  hello-example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: hello example
+        env:
+          SERIFY_REQUIRE: go,python,rust
+        run: go test -count=1 -v ./examples/hello/test/
+
   # The audit example: three codecs over one byte layout, two of them unsafe in
   # ways the bytes cannot show. The test runs the suite twice — without --audit
   # to prove conformance is blind to both, and with it to pin each finding to
