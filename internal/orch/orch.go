@@ -29,7 +29,10 @@ type Options struct {
 	FullMatrix bool
 	TimeoutSec int
 	KnownFails map[string]map[string]string // lang → testID → reason
-	Audit      bool
+	// Gaps is each language's declared coverage gaps. Run consults only the
+	// case gaps, which it does not send; CheckGaps settles the rest afterwards.
+	Gaps  map[string]conf.Gaps
+	Audit bool
 	// Oracle is the comparison strategy for the format currently under test
 	// (conf.OracleBytes or conf.OracleSemantic). RunSuite sets it per format
 	// before calling Run; empty is treated as OracleBytes.
@@ -157,7 +160,7 @@ func Run(
 	opts Options,
 ) error {
 	refLang := cases.ReferenceLanguage
-	langs := OrderedLangs(workers, refLang)
+	allLangs := OrderedLangs(workers, refLang)
 
 	fieldNames := make([]string, len(cases.Schema))
 	// floatFields carry their value as IEEE-754 hex on the wire; DataDiff treats
@@ -173,6 +176,7 @@ func Run(
 	var firstErr error
 
 	for _, tc := range cases.Cases {
+		langs := withoutCaseGaps(rep, tc.Name, allLangs, opts.Gaps)
 		encoded, err := encodeCase(tc, cases.Schema)
 		if err != nil {
 			if firstErr == nil {
@@ -376,6 +380,25 @@ func Run(
 		}
 	}
 	return firstErr
+}
+
+// withoutCaseGaps records GAP for every language that declared this case a gap
+// and returns the languages that run it. The reference can declare no gaps
+// (conf.LoadGaps), so it is always among them.
+func withoutCaseGaps(rep *report.Report, testID string, langs []string, gaps map[string]conf.Gaps) []string {
+	typeName, _, caseName := conf.ParseTestID(testID)
+	active := make([]string, 0, len(langs))
+	for _, lang := range langs {
+		reason, ok := gaps[lang].CaseReason(typeName, caseName)
+		if !ok {
+			active = append(active, lang)
+			continue
+		}
+		for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
+			rep.Add(report.Result{TestID: testID, Language: lang, Operation: op, Status: report.StatusGap, Detail: reason})
+		}
+	}
+	return active
 }
 
 func runMatrix(

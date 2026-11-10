@@ -5,7 +5,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -61,6 +63,10 @@ func runValidate(casesDir string, workerDirs []string) error {
 	if err != nil {
 		return fmt.Errorf("load cases: %w", err)
 	}
+	gaps, err := conf.LoadGaps(casesDir, set)
+	if err != nil {
+		return fmt.Errorf("load gaps: %w", err)
+	}
 
 	fmt.Printf("Suite: %s\n", casesDir)
 	for _, ty := range set.Types {
@@ -68,6 +74,14 @@ func runValidate(casesDir string, workerDirs []string) error {
 			ty.Name, strings.Join(ty.Formats, ", "), len(ty.Cases))
 	}
 	fmt.Printf("\n  Total: %d types, %d test ids\n\n", len(set.Types), len(set.TestIDs()))
+	for _, l := range slices.Sorted(maps.Keys(gaps)) {
+		g := gaps[l]
+		fmt.Printf("Gaps %-12s types: %d  formats: %d  operations: %d  cases: %d\n",
+			l, len(g.Types), len(g.Formats), len(g.Operations), len(g.Cases))
+	}
+	if len(gaps) > 0 {
+		fmt.Println()
+	}
 
 	for _, info := range infos {
 		fmt.Printf("Worker %-12s at %s\n", info.Language, info.Dir)

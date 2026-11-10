@@ -60,13 +60,9 @@ func allWorkersGrid(t *testing.T) testutil.ResultGrid {
 		casesDir := filepath.Join(repoRoot, "examples", "appdata", "cases")
 		csv := filepath.Join(os.TempDir(), "serify-examples-shared.csv")
 
-		// --expect-skips makes this a coverage assertion too: a SKIP is
-		// exit-code-neutral, so any skip not declared in expected_skips/ fails
-		// the run. Only languages actually in the run have their file read.
-		args := []string{
-			"run", "--ref", lang.Go, "--cases", casesDir, "--csv", csv,
-			"--expect-skips", filepath.Join(casesDir, "expected_skips"),
-		}
+		// A clean exit is a coverage assertion too: any skip not declared in
+		// cases/gaps/ fails the run.
+		args := []string{"run", "--ref", lang.Go, "--cases", casesDir, "--csv", csv}
 		for _, lang := range availableLangs {
 			args = append(args, filepath.Join(repoRoot, "examples", "appdata", lang))
 		}
@@ -152,8 +148,9 @@ func TestExamples_Signals(t *testing.T) {
 // only NaN/Inf `optional<float32>` (`humidity_pct`) plus the suite's only
 // `uint128`, two differently shaped fixed arrays and a map<string,uint64>.
 //
-// Elixir is excluded permanently: the BEAM has no NaN and no infinity, so
-// float_nan and float_inf are unrepresentable there (see expected_skips/).
+// A BEAM float is always finite, so Elixir cannot hold float_nan or float_inf:
+// cases/gaps/elixir.yaml declares both, and they read GAP there. Every other
+// case, -0.0 included, runs in Elixir too.
 func TestExamples_Telemetry(t *testing.T) {
 	if len(availableLangs) == 0 {
 		t.Skip("no example worker toolchains available")
@@ -162,18 +159,19 @@ func TestExamples_Telemetry(t *testing.T) {
 
 	grid := allWorkersGrid(t)
 	for _, l := range availableLangs {
-		if l == lang.Elixir {
-			continue
-		}
 		for _, op := range []string{"serialize", "deserialize"} {
 			// humidity_pct is present in nominal and null in zero, so both
-			// sides of the optional are compared byte-for-byte.
-			testutil.AssertCell(t, grid, "telemetry/binary/nominal", l, op, report.StatusPass, nil)
-			testutil.AssertCell(t, grid, "telemetry/binary/zero", l, op, report.StatusPass, nil)
-			testutil.AssertCell(t, grid, "telemetry/binary/float_nan", l, op, report.StatusPass, nil)
-			testutil.AssertCell(t, grid, "telemetry/binary/float_inf", l, op, report.StatusPass, nil)
-			testutil.AssertCell(t, grid, "telemetry/binary/float_neg_zero", l, op, report.StatusPass, nil)
-			testutil.AssertCell(t, grid, "telemetry/binary/int_boundaries", l, op, report.StatusPass, nil)
+			// sides of the optional are compared.
+			for _, c := range []string{"nominal", "zero", "int_boundaries", "int_boundaries_high",
+				"float_extremes", "float_neg_zero"} {
+				testutil.AssertCell(t, grid, "telemetry/binary/"+c, l, op, report.StatusPass, nil)
+			}
+			want := report.StatusPass
+			if l == lang.Elixir {
+				want = report.StatusGap
+			}
+			testutil.AssertCell(t, grid, "telemetry/binary/float_nan", l, op, want, nil)
+			testutil.AssertCell(t, grid, "telemetry/binary/float_inf", l, op, want, nil)
 		}
 	}
 }

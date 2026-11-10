@@ -60,13 +60,6 @@ Examples:
 		"known_failures",
 		"Directory containing <lang>.yaml known failure files",
 	)
-	f.StringVar(
-		&opts.expectSkipDir,
-		"expect-skips",
-		"expected_skips",
-		"Directory containing <lang>.yaml files declaring the coverage a worker may skip; "+
-			"any other skip fails the run",
-	)
 	f.BoolVar(
 		&opts.audit,
 		"audit",
@@ -88,7 +81,6 @@ type runOpts struct {
 	outputFmt         string
 	csvPath           string
 	knowFDir          string
-	expectSkipDir     string
 	audit             bool
 }
 
@@ -126,6 +118,10 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	if set.ReferenceLanguage == "" && !opts.buildOnly {
 		return fmt.Errorf("no reference language: pass --ref, or declare reference_language in %s/%s",
 			opts.casesFile, conf.SuiteConfigFile)
+	}
+	gaps, err := conf.LoadGaps(opts.casesFile, set)
+	if err != nil {
+		return fmt.Errorf("load gaps: %w", err)
 	}
 
 	workerInfos, err := detectAndBuild(workerDirs, opts.noBuild)
@@ -172,16 +168,12 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 		FullMatrix: opts.fullMatrix,
 		TimeoutSec: opts.timeoutSec,
 		KnownFails: knownFails,
+		Gaps:       gaps,
 		Audit:      opts.audit,
 	}); err != nil {
 		return err
 	}
-
-	// Opt-in: enforcement runs only when the directory exists, so a suite that
-	// has not declared its gaps does not suddenly fail on every existing skip.
-	if expected, ok := loadExpectedSkips(opts.expectSkipDir, workers); ok {
-		orch.CheckExpectedSkips(rep, expected)
-	}
+	orch.CheckGaps(rep, gaps)
 
 	rep.Print()
 
@@ -283,25 +275,6 @@ func loadKnownFailures(dir string, workers map[string]*worker.Worker) map[string
 		}
 	}
 	return knownFails
-}
-
-// loadExpectedSkips reads the per-language declarations of allowed coverage
-// gaps. ok=false means the directory does not exist and the suite has not
-// opted in. Once opted in, a language with no file must cover everything.
-func loadExpectedSkips(dir string, workers map[string]*worker.Worker) (map[string]conf.ExpectedSkips, bool) {
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return nil, false
-	}
-	out := make(map[string]conf.ExpectedSkips, len(workers))
-	for lang := range workers {
-		es, err := conf.LoadExpectedSkips(dir, lang)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to load expected skips for %s: %v\n", lang, err)
-			continue
-		}
-		out[lang] = es
-	}
-	return out, true
 }
 
 func writeCSVFile(path string, recs []report.Record) error {

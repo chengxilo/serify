@@ -140,6 +140,13 @@ func TestIDFmt(typeName, format, caseName string) string {
 	return typeName + "/" + format + "/" + caseName
 }
 
+// ParseTestID splits a test id ("type/format/case") into its parts.
+func ParseTestID(id string) (typeName, format, caseName string) {
+	typeName, rest, _ := strings.Cut(id, "/")
+	format, caseName, _ = strings.Cut(rest, "/")
+	return typeName, format, caseName
+}
+
 // TestIDs returns every namespaced test id across all types in the set. Ordered
 // type → case → format so each case's formats sit adjacently (this drives the
 // report's row grouping); authored case order and declared format order are kept.
@@ -523,32 +530,6 @@ func LoadFormatsRegistry(dir string) ([]string, error) {
 		return nil, err
 	}
 	return sc.Formats, nil
-}
-
-// ExpectedSkips declares the coverage a worker is *allowed* to be missing.
-// Without it a SKIP is invisible: a renamed type or a dropped registration
-// silently turns green instead of failing, so lost coverage never surfaces.
-//
-//	types:      whole conformance types this SDK has no code for (both directions)
-//	operations: per-direction type lists, e.g. deserialize: [a, b]
-//
-// There is deliberately no per-format granularity and no wildcards: a blanket
-// "deserialize" would re-hide the regressions this guards against.
-type ExpectedSkips struct {
-	Types      []string            `yaml:"types"`
-	Operations map[string][]string `yaml:"operations"`
-}
-
-// Covers reports whether a SKIP of typeName/op was declared.
-func (e ExpectedSkips) Covers(typeName, op string) bool {
-	return slices.Contains(e.Types, typeName) || slices.Contains(e.Operations[op], typeName)
-}
-
-// LoadExpectedSkips reads <dir>/<lang>.yaml. A missing file means "this worker
-// is expected to cover everything", so any skip it reports is unexpected.
-func LoadExpectedSkips(dir, lang string) (ExpectedSkips, error) {
-	es, _, err := loadOptionalYAML[ExpectedSkips](filepath.Join(dir, lang+extYAML))
-	return es, err
 }
 
 // LoadKnownFailures reads known_failures/<lang>.yaml, returns empty slice if not found.

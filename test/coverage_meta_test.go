@@ -16,31 +16,21 @@ import (
 	"github.com/chengxilo/serify/internal/testutil"
 )
 
-// The decision logic behind --expect-skips is unit-tested in
-// internal/orch/coverage_test.go. What that cannot reach is the half
-// that lives in the CLI: finding the directory, loading <lang>.yaml, and
-// deciding whether to enforce at all. Every one of those steps fails *open*, so
-// a break in the wiring looks exactly like a passing run.
+// The decision logic behind gaps/<lang>.yaml is unit-tested in
+// internal/conf/gaps_test.go and internal/orch/coverage_test.go. What those
+// cannot reach is the wiring in the CLI: finding the suite's gaps directory,
+// loading it after --ref is settled, keeping case gaps away from the worker,
+// and settling every skip afterwards. A break there would fail open, and look
+// exactly like a passing run.
 //
 // The fixture is the audit suite driven by go and python. python's worker does
-// not register the formats whose faults need a mutable alias into a
-// runtime-owned buffer — three under `audit` and one under `audit_model` — so
-// it reports eight genuine SKIPs (four formats x two directions) while go
-// reports none. They are coverage skips, not the cascade kind
-// CheckExpectedSkips exempts.
+// not register four formats, three under `audit` and one under `audit_model`,
+// so it reports eight skips (four formats x two directions) while go reports
+// none. They are coverage skips, not the cascade kind CheckGaps exempts.
 
-// auditCoverage is the (type, language) pair the assertions below hang on.
-const (
-	coverageType = "audit"
-	// The audit suite carries a second type, exercising the same faults through
-	// each binding's model path. python declines `zero-copy` there for the same
-	// reason it declines the three below. A declaration has to name both types or
-	// the run is not actually green.
-	coverageModelType = "audit_model"
-	coverageSkipper   = lang.Python
-)
+const coverageSkipper = lang.Python
 
-// coverageSkipIDs are the eight rows python skips, as test ids.
+// coverageSkipIDs are the four test ids python skips.
 var coverageSkipIDs = []string{
 	"audit/value-mutating/basic",
 	"audit/zero-copy/basic",
@@ -48,97 +38,122 @@ var coverageSkipIDs = []string{
 	"audit_model/zero-copy/basic",
 }
 
-// writeExpectSkips creates an expect-skips directory holding one file per
-// entry, and returns its path. An entry with no types writes no file, which is
-// how "this worker is expected to cover everything" is spelled.
-func writeExpectSkips(t *testing.T, decls map[string][]string) string {
+// pythonGaps declares exactly the formats python skips.
+const pythonGaps = `formats:
+  audit/value-mutating: immutable bytes
+  audit/zero-copy: a bytes copy of the input
+  audit/list-zero-copy: str is a copy
+  audit_model/zero-copy: a bytes copy of the input
+`
+
+// coverageSuite copies the audit fixture's suite, without its gaps, into a
+// fresh directory and writes one gaps file per entry (language → body). An
+// empty map leaves no gaps directory at all.
+func coverageSuite(t *testing.T, files map[string]string) string {
 	t.Helper()
+	src := audit.CasePath()
 	dir := t.TempDir()
-	for lang, types := range decls {
-		body := "types:\n"
-		for _, ty := range types {
-			body += "  - " + ty + "\n"
+	entries, err := os.ReadDir(src)
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
 		}
-		require.NoError(t, os.WriteFile(filepath.Join(dir, lang+".yaml"), []byte(body), 0o600),
-			"write expect-skips for %s", lang)
+		raw, err := os.ReadFile(filepath.Join(src, e.Name()))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o600))
+	}
+	if len(files) > 0 {
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "gaps"), 0o755))
+	}
+	for l, body := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "gaps", l+".yaml"), []byte(body), 0o600))
 	}
 	return dir
 }
 
-// TestCLI_ExpectSkips covers the three outcomes the flag defines, plus the
-// baseline it departs from: a skip is exit-code-neutral until a directory says
-// otherwise.
-func TestCLI_ExpectSkips(t *testing.T) {
+// TestCLI_Gaps covers each outcome the gaps files define.
+func TestCLI_Gaps(t *testing.T) {
 	c := audit.With(lang.Go, coverageSkipper)
 	requireWorkers(t, c.langs...)
 
-	run := func(t *testing.T, extra ...string) (string, int, resultGrid) {
+	run := func(t *testing.T, casesDir string) (string, int, resultGrid) {
 		t.Helper()
 		csv := filepath.Join(t.TempDir(), "out.csv")
-		args := append([]string{"--csv", csv, "--audit"}, extra...)
-		out, code := testutil.RunSerify(t, c.runArgs(lang.Go, c.CasePath(), args...)...)
+		out, code := testutil.RunSerify(t, c.runArgs(lang.Go, casesDir, "--csv", csv, "--audit")...)
 		return out, code, readResultGrid(t, csv)
 	}
 
-	// Baseline: with no directory the flag is inert and python's gaps are
-	// invisible. Enforcing by default would fail every existing honest skip.
-	t.Run("no directory leaves skips exit-code-neutral", func(t *testing.T) {
-		out, code, grid := run(t)
-		require.Equal(t, 0, code, "serify exit = %d, want 0 (a skip alone must not fail a run)\n%s", code, out)
-		for _, id := range coverageSkipIDs {
-			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusSkip, nil)
-			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpDeserialize, report.StatusSkip, nil)
-		}
-	})
-
 	// The regression this guards: a worker stops covering something and says
-	// nothing. The directory exists, so enforcement is on; python has no file,
-	// so it is expected to cover everything and each skip becomes a FAIL.
+	// nothing. No gaps directory means every worker must cover everything, so
+	// each of python's skips fails.
 	t.Run("undeclared skip fails the run", func(t *testing.T) {
-		dir := writeExpectSkips(t, nil)
-		out, code, grid := run(t, "--expect-skips", dir)
-		require.Equal(t, 1, code, "serify exit = %d, want 1 (undeclared skips are a coverage regression)\n%s", code, out)
-
+		out, code, grid := run(t, coverageSuite(t, nil))
+		require.Equal(t, 1, code, "serify exit = %d, want 1 (undeclared skips are lost coverage)\n%s", code, out)
 		for _, id := range coverageSkipIDs {
 			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusFail, nil)
 			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpDeserialize, report.StatusFail, nil)
 		}
 		rec := grid[coverageSkipIDs[0]][coverageSkipper][report.OpSerialize]
-		assert.Contains(t, rec.Detail, "undeclared skip",
-			"detail = %q, want it to name the undeclared skip so the fix is obvious", rec.Detail)
+		assert.Contains(t, rec.Detail, "gaps/python.yaml",
+			"detail = %q, want it to say where the gap belongs", rec.Detail)
 
-		// go covers everything and must be untouched: enforcement is per
+		// go covers everything and must be untouched: the check is per
 		// language, not a switch that reclassifies every skip in the run.
 		testutil.AssertCell(t, grid, "audit/clean/basic", lang.Go, report.OpSerialize, report.StatusPass, nil)
 	})
 
-	// A declared gap is the honest case and stays green.
-	t.Run("declared skip stays green", func(t *testing.T) {
-		dir := writeExpectSkips(t, map[string][]string{
-			coverageSkipper: {coverageType, coverageModelType},
-		})
-		out, code, grid := run(t, "--expect-skips", dir)
-		require.Equal(t, 0, code, "serify exit = %d, want 0 (the gap is declared)\n%s", code, out)
+	// A declared gap is the honest case: green, and reported as GAP with its
+	// reason rather than as SKIP.
+	t.Run("declared gap is reported, not failed", func(t *testing.T) {
+		out, code, grid := run(t, coverageSuite(t, map[string]string{coverageSkipper: pythonGaps}))
+		require.Equal(t, 0, code, "serify exit = %d, want 0 (the gaps are declared)\n%s", code, out)
 		for _, id := range coverageSkipIDs {
-			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusSkip, nil)
-			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpDeserialize, report.StatusSkip, nil)
+			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusGap, nil)
 		}
+		assert.Equal(t, "immutable bytes",
+			grid["audit/value-mutating/basic"][coverageSkipper][report.OpSerialize].Detail)
+		assert.Contains(t, out, "GAP: 8")
+	})
+
+	// A case gap keeps the case away from the worker entirely, in every format
+	// it would otherwise run.
+	t.Run("case gap is never sent", func(t *testing.T) {
+		out, code, grid := run(t, coverageSuite(t, map[string]string{
+			coverageSkipper: pythonGaps + "cases:\n  audit/basic: not sent\n",
+		}))
+		require.Equal(t, 0, code, "serify exit = %d\n%s", code, out)
+		for _, format := range []string{"clean", "mutating", "unstable"} {
+			id := "audit/" + format + "/basic"
+			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusGap, ptr("not sent"))
+			assertNoAuditRow(t, grid, id, coverageSkipper)
+		}
+		testutil.AssertCell(t, grid, "audit_model/clean/basic", coverageSkipper,
+			report.OpSerialize, report.StatusPass, nil)
 	})
 
 	// The other direction of drift: a worker gains coverage and its declaration
-	// is never removed, so the file keeps permitting a gap that no longer
-	// exists. That is a warning, not a failure — the run is honest, the file is
-	// merely stale. go skips nothing here, so its entry is exactly that.
+	// stays behind. That warns rather than fails: the run is honest, the file
+	// is merely stale.
 	t.Run("stale declaration warns without failing", func(t *testing.T) {
-		dir := writeExpectSkips(t, map[string][]string{
-			// python's real gaps, so the only thing left for the run to
-			// complain about is go's entry.
-			coverageSkipper: {coverageType, coverageModelType},
-			lang.Go:         {coverageType},
-		})
-		out, code, _ := run(t, "--expect-skips", dir)
+		out, code, _ := run(t, coverageSuite(t, map[string]string{
+			coverageSkipper: pythonGaps + "  audit/clean: implemented after all\n",
+		}))
 		require.Equal(t, 0, code, "serify exit = %d, want 0 (a stale entry is advisory)\n%s", code, out)
-		assert.Contains(t, out, "stale expected-skip",
+		assert.Contains(t, out, `stale gap "formats: audit/clean"`,
 			"a declaration nothing used must be reported so it gets deleted\n%s", out)
+	})
+
+	// A gap without a reason, or one for the reference, stops the run before
+	// any worker starts.
+	t.Run("bad declarations are load errors", func(t *testing.T) {
+		for name, files := range map[string]map[string]string{
+			"no reason":     {coverageSkipper: "formats:\n  audit/zero-copy: \"\"\n"},
+			"the reference": {lang.Go: "cases:\n  audit/basic: x\n"},
+		} {
+			out, code := testutil.RunSerify(t, c.runArgs(lang.Go, coverageSuite(t, files))...)
+			assert.NotEqual(t, 0, code, "%s: want a load error\n%s", name, out)
+			assert.Contains(t, out, "load gaps", "%s", name)
+		}
 	})
 }

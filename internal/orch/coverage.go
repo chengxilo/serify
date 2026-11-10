@@ -5,7 +5,7 @@ package orch
 
 import (
 	"fmt"
-	"strings"
+	"slices"
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/report"
@@ -14,96 +14,103 @@ import (
 // Cascade skips: recorded when the *reference* could not produce bytes, so every
 // worker's round is skipped as a consequence. These are fallout from a failure
 // that is already reported elsewhere, not a statement about a worker's coverage,
-// so expected-skips does not govern them.
+// so the gaps files do not govern them.
 const (
 	SkipRefSerializeFailed = "reference serialize failed"
 	SkipRefUnsupported     = "reference worker does not support this type/format"
 )
 
-func isCascadeSkip(detail string) bool {
-	return detail == SkipRefSerializeFailed || detail == SkipRefUnsupported
+func isCascadeSkip(res report.Result) bool {
+	return res.Detail == SkipRefSerializeFailed || res.Detail == SkipRefUnsupported ||
+		res.Operation == report.OpMatrix
 }
 
-// CheckExpectedSkips enforces the coverage each worker declares.
+// CheckGaps holds every worker's skips to what its gaps file declares.
 //
-// A SKIP is exit-code-neutral, so a renamed type, a dropped registration or a
-// typo'd worker entry turns green instead of failing. Declaring the allowed
-// gaps makes every other skip a failure.
+// A SKIP alone does not fail a run, so a renamed type, a dropped registration
+// or a typo'd entry would turn green. Here each one is settled:
 //
-// Undeclared skip  -> FAIL (coverage regressed)
-// Declared but nothing skipped -> WARN (stale entry, delete it)
+//	declared        -> GAP, carrying the declared reason
+//	undeclared      -> FAIL (coverage regressed, or the gap was never declared)
+//	declared, unused -> WARN (stale entry, delete it)
 //
-// A language with no expected-skips file is expected to cover everything.
-func CheckExpectedSkips(rep *report.Report, expected map[string]conf.ExpectedSkips) {
-	var undeclared []report.Result
-	// lang -> declared entry -> actually used
-	used := map[string]map[string]bool{}
-	for lang, es := range expected {
-		used[lang] = map[string]bool{}
-		for _, t := range es.Types {
-			used[lang][t] = false
+// A language with no gaps file is expected to cover everything. Case gaps never
+// reach this check: Run does not send those cases at all.
+func CheckGaps(rep *report.Report, gaps map[string]conf.Gaps) {
+	used := map[string]map[string]bool{} // lang → declared entry → seen
+	mark := func(lang, entry string) {
+		if used[lang] == nil {
+			used[lang] = map[string]bool{}
 		}
-		for op, types := range es.Operations {
-			for _, t := range types {
-				used[lang][op+"/"+t] = false
-			}
-		}
+		used[lang][entry] = true
 	}
 
+	var settled []report.Result
 	for testID, byLang := range rep.Results {
-		typeName, rest, _ := strings.Cut(testID, "/")
-		format, _, _ := strings.Cut(rest, "/")
+		typeName, format, _ := conf.ParseTestID(testID)
 		for lang, byOp := range byLang {
 			for op, res := range byOp {
-				if res.Status != report.StatusSkip || isCascadeSkip(res.Detail) {
+				if res.Status != report.StatusSkip || isCascadeSkip(res) {
 					continue
 				}
-				es := expected[lang]
-				switch {
-				case containsStr(es.Types, typeName):
-					used[lang][typeName] = true
-				case containsStr(es.Operations[op], typeName):
-					used[lang][op+"/"+typeName] = true
-				default:
-					undeclared = append(undeclared, report.Result{
-						TestID:    testID,
-						Language:  lang,
-						Operation: op,
-						Status:    report.StatusFail,
-						Detail: fmt.Sprintf(
-							"undeclared skip: %q/%s/%s is not covered by expected-skips for %s "+
-								"(a real gap must be declared; otherwise coverage regressed)",
-							typeName, format, op, lang),
-					})
+				g := gaps[lang]
+				reason, ok := g.SkipReason(typeName, format, op)
+				if !ok {
+					res.Status = report.StatusFail
+					res.Detail = fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): declare it with a reason "+
+						"in gaps/%s.yaml, or this is lost coverage", typeName, format, op, lang, res.Detail, lang)
+					settled = append(settled, res)
+					continue
 				}
+				switch {
+				case g.Types[typeName] != "":
+					mark(lang, "types: "+typeName)
+				case g.Formats[typeName+"/"+format] != "":
+					mark(lang, "formats: "+typeName+"/"+format)
+				default:
+					mark(lang, "operations: "+op+": "+typeName)
+				}
+				res.Status = report.StatusGap
+				res.Detail = reason
+				settled = append(settled, res)
 			}
 		}
 	}
-
-	for _, r := range undeclared {
+	for _, r := range settled {
 		rep.Add(r)
 	}
-	for lang, keys := range used {
-		for key, seen := range keys {
-			if seen {
+
+	// Only a language that took part can have a stale entry: one absent from
+	// this run says nothing about its file.
+	for _, lang := range rep.Languages {
+		g, ok := gaps[lang]
+		if !ok {
+			continue
+		}
+		var declared []string
+		for t := range g.Types {
+			declared = append(declared, "types: "+t)
+		}
+		for f := range g.Formats {
+			declared = append(declared, "formats: "+f)
+		}
+		for op, byType := range g.Operations {
+			for t := range byType {
+				declared = append(declared, "operations: "+op+": "+t)
+			}
+		}
+		slices.Sort(declared)
+		for _, entry := range declared {
+			if used[lang][entry] {
 				continue
 			}
 			rep.Add(report.Result{
-				TestID:    key,
+				TestID:    entry,
 				Language:  lang,
 				Operation: report.OpSerialize,
 				Status:    report.StatusWarn,
-				Detail:    fmt.Sprintf("stale expected-skip %q for %s: nothing skipped, remove it", key, lang),
+				Detail:    fmt.Sprintf("stale gap %q in gaps/%s.yaml: nothing was skipped, remove it", entry, lang),
 			})
 		}
 	}
-}
-
-func containsStr(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
