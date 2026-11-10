@@ -297,7 +297,7 @@ internal sealed class ModelTypeEntry<M> : TypeEntry where M : class, new()
             ser is null ? null : fm =>
             {
                 var m = SerifyModel.FromFieldMap<M>(fm);
-                hook.Before = SerifyModel.ToFieldMap(m);
+                hook.Before = Worker.Snapshot(SerifyModel.ToFieldMap(m));
                 var outBytes = ser(m);
                 live = m;
                 return outBytes;
@@ -430,6 +430,32 @@ public static class Worker
     /// <summary>
     /// Detects whether any byte[] fields in the FieldMap alias the input buffer by XOR-flipping the buffer and checking for changes, then restoring the original values.
     /// </summary>
+    // A deep copy of a FieldMap, arrays included. A model hands its byte[] fields
+    // to its FieldMap as the same arrays, so a baseline that kept them would
+    // change with the model and hide an in-place edit.
+    internal static FieldMap Snapshot(FieldMap fm)
+    {
+        var copy = new FieldMap();
+        foreach (var (k, v) in fm.Fields) copy.Fields[k] = SnapshotValue(v);
+        return copy;
+    }
+
+    private static object? SnapshotValue(object? v) => v switch
+    {
+        FieldMap f => Snapshot(f),
+        Variant var => var with { Value = SnapshotValue(var.Value) },
+        Dictionary<string, object?> d => d.ToDictionary(e => e.Key, e => SnapshotValue(e.Value)),
+        Array a => CloneArray(a),
+        _ => v,
+    };
+
+    private static Array CloneArray(Array a)
+    {
+        var copy = (Array)a.Clone();
+        for (int i = 0; i < copy.Length; i++) copy.SetValue(SnapshotValue(copy.GetValue(i)), i);
+        return copy;
+    }
+
     private static string[] DetectZeroCopy(FieldMap fm, byte[] buf)
     {
         if (buf.Length == 0) return Array.Empty<string>();

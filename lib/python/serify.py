@@ -818,6 +818,27 @@ def run(serialize_fn: SerializeFn, deserialize_fn: DeserializeFn) -> None:
     _run_loop(lambda _type, _format: (serialize_fn, deserialize_fn))
 
 
+def _snapshot(v: Any) -> Any:
+    """A deep copy of a FieldMap, or of one of its values, with every mutable
+    buffer frozen to bytes. A model hands its bytearray fields to its FieldMap
+    as the same objects, so a baseline that kept them would change with the
+    model and hide an in-place edit."""
+    if isinstance(v, FieldMap):
+        out = FieldMap()
+        for k, x in v._fields.items():
+            out._fields[k] = _snapshot(x)
+        return out
+    if isinstance(v, (bytearray, memoryview)):
+        return bytes(v)
+    if isinstance(v, list):
+        return [_snapshot(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _snapshot(x) for k, x in v.items()}
+    if isinstance(v, Variant):
+        return Variant(v.tag, _snapshot(v.value))
+    return v
+
+
 class Format:
     """One named format: a serializer, and optionally a deserializer.
 
@@ -851,7 +872,7 @@ class Format:
 
         def _serialize(fm: FieldMap) -> bytes:
             m = from_fm(fm)
-            state["ser_before"] = m.to_field_map()
+            state["ser_before"] = _snapshot(m.to_field_map())
             out = ser(m)
             state["ser_model"] = m
             return cast(bytes, out)

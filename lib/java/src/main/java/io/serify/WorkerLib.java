@@ -277,6 +277,39 @@ public final class WorkerLib {
      * @param buf the input buffer (will be temporarily XOR-flipped and restored)
      * @return the list of field keys that alias the input buffer
      */
+    /**
+     * A deep copy of a FieldMap, arrays included. A model hands its byte[] fields
+     * to its FieldMap as the same arrays, so a baseline that kept them would
+     * change with the model and hide an in-place edit.
+     */
+    static FieldMap snapshot(FieldMap fm) {
+        var out = new FieldMap();
+        for (var e : fm.fields.entrySet()) out.fields.put(e.getKey(), snapshotValue(e.getValue()));
+        return out;
+    }
+
+    private static Object snapshotValue(Object v) {
+        if (v instanceof FieldMap f) return snapshot(f);
+        if (v instanceof Variant var) return new Variant(var.tag, snapshotValue(var.value));
+        if (v instanceof List<?> l) {
+            var out = new ArrayList<Object>(l.size());
+            for (var x : l) out.add(snapshotValue(x));
+            return out;
+        }
+        if (v instanceof Map<?, ?> m) {
+            var out = new LinkedHashMap<Object, Object>();
+            for (var e : m.entrySet()) out.put(e.getKey(), snapshotValue(e.getValue()));
+            return out;
+        }
+        if (v != null && v.getClass().isArray()) {
+            int n = java.lang.reflect.Array.getLength(v);
+            var out = java.lang.reflect.Array.newInstance(v.getClass().getComponentType(), n);
+            for (int i = 0; i < n; i++) java.lang.reflect.Array.set(out, i, snapshotValue(java.lang.reflect.Array.get(v, i)));
+            return out;
+        }
+        return v;
+    }
+
     private static List<String> detectZeroCopy(FieldMap fm, byte[] buf) {
         if (buf.length == 0) return List.of();
 
@@ -394,7 +427,7 @@ public final class WorkerLib {
                         ser == null ? null
                                 : fm -> {
                                     var m = SerifyModelHelper.fromFieldMap(fm, model);
-                                    hook.before = SerifyModelHelper.toFieldMap(m);
+                                    hook.before = snapshot(SerifyModelHelper.toFieldMap(m));
                                     var out = ser.apply(m);
                                     hook.live = m;
                                     return out;
