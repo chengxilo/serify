@@ -515,11 +515,20 @@ they are scheduled.
    equality is a choice of canonical representation.
 4. Time types are single integers (`{ nanos: int }`), not seconds and nanos.
 5. Both decimal equalities ship, as `Decimal` and `ScaledDecimal`.
+6. A library never takes a required dependency for a kernel type. `int` is
+   carried as a dependency-free value with fixed-width byte conversions, since
+   a codec needs bytes, not arithmetic. A big-integer type is the user's choice,
+   reached through an opt-in adapter (a Cargo feature, a C++ trait
+   specialization) or a converter such as Rust's `#[serify(with)]`.
+7. Case data writes an option as `null` or the bare value, and `!some` only
+   where a nested option needs the outer `some` made explicit (`!some null` is
+   `some(none)`). Always writing `none` / `{ some: x }` was rejected: it wraps
+   every present value of the common case to serve the rare one. The wire's
+   tagged form is a separate matter and does not change this.
 
 Open, until protocol v3:
 
-1. `null` / `!some` for options, or always `none` / `{ some: x }`.
-2. `[key, value]` pairs for non-text map keys, or YAML complex keys
+1. `[key, value]` pairs for non-text map keys, or YAML complex keys
    (`? {x: 0} : …`).
 
 ## Prior art
