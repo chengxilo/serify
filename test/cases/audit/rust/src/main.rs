@@ -12,8 +12,12 @@
 //!   deser-unstable   – deserializer adds 1 on second call
 //!   input-mutating   – deserializer modifies input buffer after parsing
 //!   output-zero-copy – serializer returns sub-slice aliasing payload
+//!
+//! `audit_model` registers clean, mutating (through a `Cell`, in safe Rust),
+//! unstable and zero-copy on the model path.
 
 use serify::{FieldMap, Format, SerifyModel, Suite, Type, run_suite};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 // --- common binary helpers -------------------------------------------------
@@ -104,6 +108,13 @@ fn unmarshal_clean(data: &[u8]) -> Result<FieldMap, String> {
 
 // --- format: mutating -------------------------------------------------------
 
+// Writing through a `&` is undefined behaviour even inside `unsafe`: the
+// compiler may assume the FieldMap does not change and drop or reorder the
+// write. A worker cannot give serify's FieldMap interior mutability, so this
+// cast is the only way to commit the fault at this layer, and the expectation
+// in test/audit_meta_test.go holds only while rustc keeps the write. If it
+// starts failing after a toolchain update, suspect this first. The model path
+// below commits the same fault in safe Rust, through a `Cell`.
 #[allow(invalid_reference_casting)]
 unsafe fn mutate_fm_set_value_zero(fm: &FieldMap) {
     let fm_mut = &mut *((fm as *const FieldMap) as *mut FieldMap);
@@ -244,18 +255,22 @@ pub struct AuditModel {
 }
 
 fn marshal_model(m: &AuditModel) -> Result<Vec<u8>, String> {
+    Ok(encode_model(m.value, &m.tag, &m.payload, &m.tags))
+}
+
+fn encode_model(value: u32, tag: &str, payload: &[u8], tags: &[String]) -> Vec<u8> {
     let mut buf = Vec::new();
-    buf.extend_from_slice(&m.value.to_le_bytes());
-    buf.push(m.tag.len() as u8);
-    buf.extend_from_slice(m.tag.as_bytes());
-    buf.extend_from_slice(&(m.payload.len() as u32).to_le_bytes());
-    buf.extend_from_slice(&m.payload);
-    buf.push(m.tags.len() as u8);
-    for t in &m.tags {
+    buf.extend_from_slice(&value.to_le_bytes());
+    buf.push(tag.len() as u8);
+    buf.extend_from_slice(tag.as_bytes());
+    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    buf.extend_from_slice(payload);
+    buf.push(tags.len() as u8);
+    for t in tags {
         buf.push(t.len() as u8);
         buf.extend_from_slice(t.as_bytes());
     }
-    Ok(buf)
+    buf
 }
 
 fn unmarshal_model_inner(data: &[u8], copy_payload: bool) -> Result<AuditModel, String> {
@@ -307,9 +322,42 @@ fn unmarshal_model_zero_copy(data: &[u8]) -> Result<AuditModel, String> {
     unmarshal_model_inner(data, false)
 }
 
-// `mutating` is deliberately NOT registered for audit_model: a serify
-// serializer receives `&M`, so mutating through it is UB and a release build
-// discards the write outright. Same reason it declines `value-mutating` above.
+/// `AuditModel` with `value` in a `Cell`. A serify serializer receives `&M`,
+/// and a shared reference can be written through only when the type opts in
+/// with interior mutability; once it does, the fault is one line of safe Rust.
+#[derive(SerifyModel)]
+pub struct AuditModelCell {
+    payload: Vec<u8>,
+    tag: String,
+    #[serify(with = "cell_u32")]
+    value: Cell<u32>,
+    tags: Vec<String>,
+}
+
+/// The `#[serify(with)]` bridge between a FieldMap's u32 and a `Cell`.
+mod cell_u32 {
+    use super::{Cell, FieldMap};
+
+    pub fn from(fm: &FieldMap, key: &str) -> Result<Cell<u32>, String> {
+        fm.get_u32(key).map(Cell::new).ok_or_else(|| format!("missing {key}"))
+    }
+
+    pub fn to(fm: &mut FieldMap, key: &str, v: &Cell<u32>) {
+        fm.set_u32(key, v.get());
+    }
+}
+
+/// The subject: zeroes `value` after marshaling.
+fn marshal_model_mutating(m: &AuditModelCell) -> Result<Vec<u8>, String> {
+    let data = encode_model(m.value.get(), &m.tag, &m.payload, &m.tags);
+    m.value.set(0);
+    Ok(data)
+}
+
+fn unmarshal_model_cell(data: &[u8]) -> Result<AuditModelCell, String> {
+    let m = unmarshal_model(data)?;
+    Ok(AuditModelCell { payload: m.payload, tag: m.tag, value: Cell::new(m.value), tags: m.tags })
+}
 
 /// The positive control: this fault shows in the returned bytes, so it reports
 /// whether or not the model survives the call.
@@ -328,7 +376,10 @@ fn main() {
                 .serializer(marshal_model)
                 .deserializer(unmarshal_model),
             )
-            // `mutating` deliberately absent — see the note above.
+            .with_format("mutating", Format::model::<AuditModelCell>()
+                .serializer(marshal_model_mutating)
+                .deserializer(unmarshal_model_cell),
+            )
             .with_format("unstable", Format::model::<AuditModel>()
                 .serializer(marshal_model_unstable)
                 .deserializer(unmarshal_model),

@@ -22,11 +22,11 @@ $ serify run --cases examples/audit/cases examples/audit/go examples/audit/rust
 │                  │         │ deserialize │ PASS │ PASS │
 │                  │ fast    │ serialize   │ PASS │ PASS │
 │                  │         │ deserialize │ PASS │ PASS │
-│                  │ handoff │ serialize   │ PASS │ SKIP │
-│                  │         │ deserialize │ PASS │ SKIP │
+│                  │ handoff │ serialize   │ PASS │ PASS │
+│                  │         │ deserialize │ PASS │ PASS │
 │ …                                                      │
 ╰──────────────────┴─────────┴─────────────┴──────┴──────╯
-FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 8  WARN: 0  PASSED: 40  (exit code 0)
+FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  WARN: 0  PASSED: 48  (exit code 0)
 ```
 
 Now the same suite, the same workers, the same bytes — with one flag added:
@@ -47,16 +47,19 @@ WARNINGS:
 [frame/fast/no_payload / go / audit-zero-copy]
   zero-copy fields: title, tags
 
+[frame/handoff/typical / rust / audit-mutation]
+  mutated fields: payload
+
 [frame/handoff/typical / go / audit-mutation]
   mutated fields: payload
 
 [frame/handoff/typical / go / audit-stability]
   serializer produced different output on repeat call
 
-FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 8  WARN: 10  PASSED: 40  (exit code 0)
+FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  WARN: 12  PASSED: 48  (exit code 0)
 ```
 
-Same forty passes. Ten findings. **Exit code 0 either way** — a warning is a
+Same forty-eight passes. Twelve findings. **Exit code 0 either way** — a warning is a
 warning, and audit never fails your build for you.
 
 ## The two findings are not the same kind of thing
@@ -88,7 +91,7 @@ checks only the output bytes passes.
 What it actually does is empty the caller's frame as a side effect of being
 asked to read it.
 
-It reports **two** findings, and the second explains the first:
+In Go it reports **two** findings, and the second explains the first:
 
 ```text
 [frame/handoff/typical / go / audit-mutation]
@@ -109,21 +112,36 @@ call, so a reassigned field is restored while scribbled-on bytes — which the
 model and the FieldMap share — are not. Releasing a pooled buffer looks like
 this in real code, and it is the version that shows both halves of the bug.
 
-## Rust declines `handoff`, and that is the interesting part
+## Rust has to opt in, and that is the interesting part
 
-The `SKIP` column above is not an omission. A serify serializer in Rust receives
-a shared reference — `&FieldMap` here — with no way to write through it. Writing
-this bug takes an `unsafe` cast from `&` to `&mut` plus an
-`#[allow(invalid_reference_casting)]` to quiet the compiler. An honest worker
-will not do that, so this one declines the format and serify reports SKIPPED: a
-declaration about coverage, not a failure.
+A serify serializer in Rust receives a shared reference, `&PooledFrame` here, and
+Rust lets you write through one only when the type allows it with interior
+mutability: `RefCell`, `Cell`, `Mutex`. So the Rust worker's `handoff` uses
+`PooledFrame`, the frame as an application that pools its payload buffers might
+hold it, with the payload in a `RefCell<Vec<u8>>`. Once the type allows it, the
+scrub is one line of safe Rust, and audit catches it:
 
-Go hands the serializer a `*Frame`, so the same bug is one line the compiler
-accepts without comment.
+```rust
+let out = encode(f.stream_id, &f.title, &f.tags, &f.payload.borrow());
+f.payload.borrow_mut().fill(0); // "we are done with it"
+```
 
-Neither language stops you from aliasing the input buffer — both do it under
-`fast`, and both get caught. Only one of them lets you scribble on your caller by
-accident.
+Go hands the serializer a `*Frame`, so the same bug needs no opt-in at all.
+
+What Rust does not let you do is write through a reference whose type did not
+allow it. Casting `&` to `&mut` compiles under `unsafe` with
+`#[allow(invalid_reference_casting)]`, but the write is undefined behaviour: the
+compiler may assume the frame does not change and drop the write, and on serify's
+model path a release build does exactly that. A demonstration built on it would
+demonstrate nothing reliably, so this example does not use one.
+
+Rust reports one finding where Go reports two: the mutation, but no
+instability. serify rebuilds the model from the FieldMap for the repeat call, and
+Rust's model owns a copy of the bytes, where Go's shares the FieldMap's, so the
+second call reads a clean payload. The bug is the same; what it reaches is not.
+
+Neither language stops you from aliasing the input buffer: both do it under
+`fast`, and both get caught.
 
 ## The findings depend on the data, not only on the code
 
@@ -131,8 +149,8 @@ Look at which cases are quiet:
 
 | case | `fast` | `handoff` |
 |------|--------|-----------|
-| `typical` — title, tags, a payload | zero-copy | mutation + instability |
-| `unicode` — same, non-ASCII | zero-copy | mutation + instability |
+| `typical` — title, tags, a payload | zero-copy | mutation, plus instability in Go |
+| `unicode` — same, non-ASCII | zero-copy | mutation, plus instability in Go |
 | `no_payload` — strings, empty blob | zero-copy (title, tags) | **silent** |
 | `empty` — nothing at all | **silent** | **silent** |
 
@@ -174,7 +192,7 @@ audit/
     codec.go       the Frame model and the three codecs — the subject
     main.go        registration
   rust/
-    src/main.rs    the same model, safe and fast; handoff deliberately absent
+    src/main.rs    Frame for safe and fast, PooledFrame for handoff
   test/
 ```
 

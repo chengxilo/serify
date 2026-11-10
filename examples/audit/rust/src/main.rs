@@ -5,15 +5,16 @@
 //! The Rust half of the audit example.
 //!
 //! Go leads and owns the byte layout; see the comment at the top of
-//! examples/audit/go/wire.go. This worker reproduces it under two of the
-//! suite's three formats — see the note on `handoff` at the bottom of this file
-//! for the third, and README.md for the walkthrough.
+//! examples/audit/go/wire.go. This worker reproduces it under all three of the
+//! suite's formats; README.md has the walkthrough.
 //!
-//! The codecs speak the `Frame` model and never see a `FieldMap`. Audit sees
-//! through it: `ModelFormat` keeps the model instance each call used and
-//! re-derives its state at every probe point.
+//! The codecs speak models and never see a `FieldMap`. Audit sees through them:
+//! `ModelFormat` keeps the model instance each call used and re-derives its
+//! state at every probe point.
 
-use serify::{run_suite, Format, SerifyModel, Suite, Type};
+use std::cell::RefCell;
+
+use serify::{run_suite, FieldMap, Format, SerifyModel, Suite, Type};
 
 /// The model, mirroring examples/audit/go/codec.go's `Frame`.
 #[derive(SerifyModel)]
@@ -27,16 +28,20 @@ pub struct Frame {
 // --- shared encoder ---------------------------------------------------------
 
 fn marshal_frame(f: &Frame) -> Result<Vec<u8>, String> {
+    Ok(encode(f.stream_id, &f.title, &f.tags, &f.payload))
+}
+
+fn encode(stream_id: u32, title: &str, tags: &[String], payload: &[u8]) -> Vec<u8> {
     let mut buf = Vec::new();
-    buf.extend_from_slice(&f.stream_id.to_le_bytes());
-    put_str(&mut buf, &f.title);
-    buf.extend_from_slice(&(f.tags.len() as u32).to_le_bytes());
-    for t in &f.tags {
+    buf.extend_from_slice(&stream_id.to_le_bytes());
+    put_str(&mut buf, title);
+    buf.extend_from_slice(&(tags.len() as u32).to_le_bytes());
+    for t in tags {
         put_str(&mut buf, t);
     }
-    buf.extend_from_slice(&(f.payload.len() as u32).to_le_bytes());
-    buf.extend_from_slice(&f.payload);
-    Ok(buf)
+    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    buf.extend_from_slice(payload);
+    buf
 }
 
 fn put_str(buf: &mut Vec<u8>, s: &str) {
@@ -137,19 +142,62 @@ fn take_string(data: &[u8], pos: &mut usize, alias: bool) -> Result<String, Stri
     String::from_utf8(data[body..body + n].to_vec()).map_err(|e| e.to_string())
 }
 
-// --- format: handoff, which this worker does not implement ------------------
-//
-// The Go worker's `handoff` serializer writes the frame and then scrubs the
-// payload buffer it was handed — a plausible "the bytes are out, release the
-// buffer" optimization that silently edits the caller's data.
-//
-// It cannot be written here: a serify serializer in Rust receives `&Frame`, so
-// the bug needs an `unsafe` `&`→`&mut` cast (which is what the meta-fixture in
-// test/cases/audit/rust does). This worker declines the format instead, and
-// serify reports SKIPPED for `handoff`/rust. The test in ../test asserts that
-// exact cell, so the skip cannot spread to a format this worker does implement.
-//
-// Go hands the serializer a `*Frame`, so the same bug is one accepted line.
+// --- format: handoff --------------------------------------------------------
+
+/// The frame as an application that pools its payload buffers might hold it:
+/// the payload sits in a `RefCell` so that whoever is done with it can hand it
+/// back.
+///
+/// A serify serializer in Rust receives `&M`, and a shared reference can only be
+/// written through when the type opts in with interior mutability (`RefCell`,
+/// `Cell`, `Mutex`). That opt-in is the whole difference from Go, which hands
+/// the serializer a `*Frame` and needs none.
+#[derive(SerifyModel)]
+pub struct PooledFrame {
+    stream_id: u32,
+    title: String,
+    tags: Vec<String>,
+    #[serify(with = "pooled_bytes")]
+    payload: RefCell<Vec<u8>>,
+}
+
+/// The `#[serify(with)]` bridge between a FieldMap's bytes and a `RefCell`.
+mod pooled_bytes {
+    use super::{FieldMap, RefCell};
+
+    pub fn from(fm: &FieldMap, key: &str) -> Result<RefCell<Vec<u8>>, String> {
+        let b = fm.get_bytes(key).ok_or_else(|| format!("missing {key}"))?;
+        Ok(RefCell::new(b.to_vec()))
+    }
+
+    pub fn to(fm: &mut FieldMap, key: &str, v: &RefCell<Vec<u8>>) {
+        fm.set_bytes(key, v.borrow().clone());
+    }
+}
+
+/// Writes the frame and then scrubs the payload buffer, like Go's
+/// `MarshalHandoff`: the bytes are out, so the buffer goes back to the pool
+/// clean. Safe Rust, and the same bug — it empties the caller's frame.
+///
+/// It reports a mutation but, unlike Go, no instability: serify rebuilds the
+/// model from the FieldMap for the repeat call, and this model owns a copy of
+/// the bytes rather than sharing the FieldMap's, so the repeat call reads a
+/// clean payload.
+fn marshal_handoff(f: &PooledFrame) -> Result<Vec<u8>, String> {
+    let out = encode(f.stream_id, &f.title, &f.tags, &f.payload.borrow());
+    f.payload.borrow_mut().fill(0); // "we are done with it"
+    Ok(out)
+}
+
+fn unmarshal_pooled(data: &[u8]) -> Result<PooledFrame, String> {
+    let f = decode(data, false)?;
+    Ok(PooledFrame {
+        stream_id: f.stream_id,
+        title: f.title,
+        tags: f.tags,
+        payload: RefCell::new(f.payload),
+    })
+}
 
 fn main() {
     run_suite(
@@ -167,8 +215,13 @@ fn main() {
                     Format::model::<Frame>()
                         .serializer(marshal_frame)
                         .deserializer(unmarshal_fast),
+                )
+                .with_format(
+                    "handoff",
+                    Format::model::<PooledFrame>()
+                        .serializer(marshal_handoff)
+                        .deserializer(unmarshal_pooled),
                 ),
-            // `handoff` is deliberately absent — see the note above.
         ),
     );
 }

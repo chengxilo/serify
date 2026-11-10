@@ -248,6 +248,8 @@ jobs:
           go-version: "1.25"
       - uses: dtolnay/rust-toolchain@stable
       - name: audit example (conformance blind, --audit sighted)
+        env:
+          SERIFY_REQUIRE: go,rust
         run: go test -count=1 -v ./examples/audit/test/
 
   # The taskstore example: a small CRUD server whose wire codec *is* the
