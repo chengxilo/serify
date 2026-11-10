@@ -33,6 +33,9 @@ internal static class AuditWorker {
     static byte[] UnstableSer(FieldMap fm){var b=Marshal(fm);Array.Resize(ref b,b.Length+1);b[^1]=(byte)unstableCtr++;return b;}
     static FieldMap DuDeser(byte[] d){var fm=Unmarshal(d,true);if(deserUnstableCtr++>0)fm.SetU32("value",fm.GetU32("value")+1);return fm;}
     static FieldMap ImDeser(byte[] d){var fm=Unmarshal(d,true);if(d.Length>0)d[0]^=0xFF;return fm;}
+    // value-mutating: GetBytes hands back the FieldMap's own array, so scrubbing
+    // it in place edits the caller's data without reassigning a field.
+    static byte[] VmSer(FieldMap fm){var b=Marshal(fm);var p=fm.GetBytes("payload");if(p.Length>0)p[0]^=0xFF;return b;}
 
     // ── audit_model: the same faults through the model path ──────────────────
     static byte[] MarshalModel(AuditModel m) {
@@ -61,7 +64,7 @@ internal static class AuditWorker {
     static byte[] ModelUnstableSer(AuditModel m){var b=MarshalModel(m);Array.Resize(ref b,b.Length+1);b[^1]=(byte)modelUnstableCtr++;return b;}
 
     static void Main()=>Worker.RunSuite(new(){
-        ["audit"]=TypeEntry.Formats(new(){["clean"]=(CleanSer,CleanDeser),["mutating"]=(MutSer,CleanDeser),["unstable"]=(UnstableSer,CleanDeser),["deser-unstable"]=(CleanSer,DuDeser),["input-mutating"]=(CleanSer,ImDeser)}),
+        ["audit"]=TypeEntry.Formats(new(){["clean"]=(CleanSer,CleanDeser),["mutating"]=(MutSer,CleanDeser),["unstable"]=(UnstableSer,CleanDeser),["deser-unstable"]=(CleanSer,DuDeser),["input-mutating"]=(CleanSer,ImDeser),["value-mutating"]=(VmSer,CleanDeser)}),
         ["audit_model"]=TypeEntry.Model<AuditModel>(new(){
             ["clean"]=(MarshalModel,UnmarshalModel),
             ["mutating"]=(ModelMutSer,UnmarshalModel),
