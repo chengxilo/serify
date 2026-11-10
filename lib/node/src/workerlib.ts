@@ -980,9 +980,12 @@ export function runSuite(
             if (dprobe) {
               const snap = encodeFieldMap(fm, schema);
               for (let i = 0; i < buf.length; i++) buf[i] ^= 0xFF;
+              // Encode before restoring: the probed FieldMap holds the model's
+              // Buffers themselves, so a view of `buf` reads whatever `buf`
+              // holds when it is encoded.
               const flipped = dprobe();
-              for (let i = 0; i < buf.length; i++) buf[i] ^= 0xFF; // restore
               zc = flipped ? dictDiffs(snap, encodeFieldMap(flipped, schema)) : [];
+              for (let i = 0; i < buf.length; i++) buf[i] ^= 0xFF; // restore
             } else {
               zc = detectZeroCopy(fm, buf);
             }
