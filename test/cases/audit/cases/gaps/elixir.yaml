@@ -9,3 +9,4 @@ formats:
   audit/list-zero-copy: a BEAM binary cannot be written to, so a view of the input is never invalidated
   audit/output-zero-copy: a BEAM binary cannot be written to, so a view of the output is never invalidated
   audit_model/zero-copy: a BEAM binary cannot be written to, so a view of the input is never invalidated
+  audit_model/value-mutating: every BEAM term is immutable, so the payload cannot be edited in place

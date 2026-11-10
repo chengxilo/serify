@@ -312,6 +312,10 @@ func main() {
 						Serializer:   (*Audit).MarshalClean,
 						Deserializer: (*Audit).UnmarshalZeroCopy,
 					},
+					"value-mutating": {
+						Serializer:   Audit.MarshalValueMutating,
+						Deserializer: (*Audit).UnmarshalClean,
+					},
 				},
 			},
 		},

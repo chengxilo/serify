@@ -61,6 +61,7 @@ public final class AuditWorker {
         return m;
     }
     static byte[] modelMutSer(AuditModel m){var b=marshalModel(m);m.value=0;return b;}
+    static byte[] modelVmSer(AuditModel m){var b=marshalModel(m);if(m.payload.length>0)m.payload[0]^=(byte)0xFF;return b;}
     /** The positive control: this fault shows in the returned bytes, so it
      *  reports whether or not the model survives the call. */
     static byte[] modelUnstableSer(AuditModel m){var b=marshalModel(m);var out=Arrays.copyOf(b,b.length+1);out[b.length]=(byte)modelUnstableCtr++;return out;}
@@ -70,5 +71,6 @@ public final class AuditWorker {
         "audit_model",TypeEntry.model(AuditModel.class,Map.of(
             "clean",new ModelFormatPair<>(AuditWorker::marshalModel,AuditWorker::unmarshalModel),
             "mutating",new ModelFormatPair<>(AuditWorker::modelMutSer,AuditWorker::unmarshalModel),
-            "unstable",new ModelFormatPair<>(AuditWorker::modelUnstableSer,AuditWorker::unmarshalModel)))));}
+            "unstable",new ModelFormatPair<>(AuditWorker::modelUnstableSer,AuditWorker::unmarshalModel),
+            "value-mutating",new ModelFormatPair<>(AuditWorker::modelVmSer,AuditWorker::unmarshalModel)))));}
 }

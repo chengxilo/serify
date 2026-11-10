@@ -4,6 +4,7 @@
 #include "serify.hpp"
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 using namespace serify;
 
@@ -88,9 +89,112 @@ static AuditModel unmarshal_model(const std::vector<uint8_t>& d) {
     return m;
 }
 static std::vector<uint8_t> model_mut_ser(const AuditModel& m){auto b=marshal_model(m);const_cast<AuditModel&>(m).value=0;return b;}
+static std::vector<uint8_t> model_vm_ser(const AuditModel& m){auto b=marshal_model(m);auto& p=const_cast<AuditModel&>(m).payload;if(!p.empty())p[0]^=0xFF;return b;}
 // The positive control: this fault shows in the returned bytes, so it reports
 // whether or not the model survives the call.
 static std::vector<uint8_t> model_unstable_ser(const AuditModel& m){auto b=marshal_model(m);b.push_back((uint8_t)model_unstable_ctr++);return b;}
+
+// --- the aliasing faults, through view-typed models -------------------------
+// A FieldMap owns its values, so these formats speak models whose fields are
+// views. Each fault is a model that keeps pointing into a buffer it does not own.
+
+// payload views the buffer it came from. `owned` is not bound to the schema:
+// a decoder that copies points the view at it instead.
+struct PayloadView {
+    BytesView payload;
+    std::string tag;
+    uint32_t value = 0;
+    std::vector<std::string> tags;
+    std::shared_ptr<Bytes> owned;
+};
+SERIFY_TO(PayloadView,
+    SERIFY_FIELD(payload, bytes_view)
+    SERIFY_FIELD(tag, string)
+    SERIFY_FIELD(value, u32)
+    SERIFY_FIELD(tags, list_string)
+)
+SERIFY_FROM(PayloadView,
+    SERIFY_FROM_FIELD(payload, bytes_view)
+    SERIFY_FROM_FIELD(tag, string)
+    SERIFY_FROM_FIELD(value, u32)
+    SERIFY_FROM_FIELD(tags, list_string)
+)
+
+// tags view the buffer they came from.
+struct TagsView {
+    Bytes payload;
+    std::string tag;
+    uint32_t value = 0;
+    std::vector<std::string_view> tags;
+};
+SERIFY_TO(TagsView,
+    SERIFY_FIELD(payload, bytes)
+    SERIFY_FIELD(tag, string)
+    SERIFY_FIELD(value, u32)
+    SERIFY_FIELD(tags, list_string_view)
+)
+SERIFY_FROM(TagsView,
+    SERIFY_FROM_FIELD(payload, bytes)
+    SERIFY_FROM_FIELD(tag, string)
+    SERIFY_FROM_FIELD(value, u32)
+    SERIFY_FROM_FIELD(tags, list_string_view)
+)
+
+template<typename M> static std::vector<uint8_t> marshal_views(const M& m) {
+    std::vector<uint8_t> o;
+    put_le<uint32_t>(o,m.value,4);
+    o.push_back((uint8_t)m.tag.size()); o.insert(o.end(),m.tag.begin(),m.tag.end());
+    put_le<uint32_t>(o,(uint32_t)m.payload.size(),4); o.insert(o.end(),m.payload.begin(),m.payload.end());
+    o.push_back((uint8_t)m.tags.size());
+    for(auto& t:m.tags){o.push_back((uint8_t)t.size()); o.insert(o.end(),t.begin(),t.end());}
+    return o;
+}
+
+// Walks the layout once; the caller decides which fields keep a view.
+struct Spans { size_t value_off, tag_off, tag_len, payload_off, payload_len; std::vector<std::pair<size_t,size_t>> tags; };
+static Spans scan(const std::vector<uint8_t>& d) {
+    Spans s{}; size_t off=0;
+    s.value_off=off; off+=4;
+    s.tag_len=d[off++]; s.tag_off=off; off+=s.tag_len;
+    s.payload_len=take_le<uint32_t>(d,off,4); s.payload_off=off; off+=s.payload_len;
+    auto tc=d[off++];
+    for(int i=0;i<tc;i++){size_t tl=d[off++]; s.tags.push_back({off,tl}); off+=tl;}
+    return s;
+}
+
+static PayloadView unmarshal_payload_view(const std::vector<uint8_t>& d) {
+    auto s=scan(d); PayloadView m; size_t off=s.value_off;
+    m.value=take_le<uint32_t>(d,off,4);
+    m.tag=std::string(d.begin()+s.tag_off,d.begin()+s.tag_off+s.tag_len);
+    m.payload=BytesView(d.data()+s.payload_off,s.payload_len);
+    for(auto [o,n]:s.tags) m.tags.emplace_back(d.begin()+o,d.begin()+o+n);
+    return m;
+}
+
+static TagsView unmarshal_tags_view(const std::vector<uint8_t>& d) {
+    auto s=scan(d); TagsView m; size_t off=s.value_off;
+    m.value=take_le<uint32_t>(d,off,4);
+    m.tag=std::string(d.begin()+s.tag_off,d.begin()+s.tag_off+s.tag_len);
+    m.payload=Bytes(d.begin()+s.payload_off,d.begin()+s.payload_off+s.payload_len);
+    for(auto [o,n]:s.tags) m.tags.emplace_back(reinterpret_cast<const char*>(d.data()+o),n);
+    return m;
+}
+
+static PayloadView unmarshal_payload_copy(const std::vector<uint8_t>& d) {
+    auto m=unmarshal_payload_view(d);
+    m.owned=std::make_shared<Bytes>(m.payload.begin(),m.payload.end());
+    m.payload=BytesView(m.owned->data(),m.owned->size());
+    return m;
+}
+
+// Leaves the payload pointing at its own bytes inside the returned buffer. The
+// model behind the const& is not itself const, so the const_cast is defined.
+static std::vector<uint8_t> output_zero_copy_ser(const PayloadView& m) {
+    auto out=marshal_views(m);
+    size_t off=4+1+m.tag.size()+4;
+    const_cast<PayloadView&>(m).payload=BytesView(out.data()+off,m.payload.size());
+    return out;
+}
 
 int main(){
     SuiteMap s;
@@ -100,9 +204,14 @@ int main(){
     s["audit"]["deser-unstable"]={clean_ser,du_deser};
     s["audit"]["input-mutating"]={clean_ser,im_deser};
     s["audit"]["value-mutating"]={vm_ser,clean_deser};
+    s["audit"]["zero-copy"]=model_format<PayloadView>(marshal_views<PayloadView>,unmarshal_payload_view);
+    s["audit"]["list-zero-copy"]=model_format<TagsView>(marshal_views<TagsView>,unmarshal_tags_view);
+    s["audit"]["output-zero-copy"]=model_format<PayloadView>(output_zero_copy_ser,unmarshal_payload_copy);
+    s["audit_model"]["zero-copy"]=model_format<PayloadView>(marshal_views<PayloadView>,unmarshal_payload_view);
     s["audit_model"]["clean"]=model_format<AuditModel>(marshal_model,unmarshal_model);
     s["audit_model"]["mutating"]=model_format<AuditModel>(model_mut_ser,unmarshal_model);
     s["audit_model"]["unstable"]=model_format<AuditModel>(model_unstable_ser,unmarshal_model);
+    s["audit_model"]["value-mutating"]=model_format<AuditModel>(model_vm_ser,unmarshal_model);
     run_suite(s);
     return 0;
 }

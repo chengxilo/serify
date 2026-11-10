@@ -59,6 +59,7 @@ internal static class AuditWorker {
         m.Tags=tags;return m;
     }
     static byte[] ModelMutSer(AuditModel m){var b=MarshalModel(m);m.Value=0;return b;}
+    static byte[] ModelVmSer(AuditModel m){var b=MarshalModel(m);if(m.Payload.Length>0)m.Payload[0]^=0xFF;return b;}
     /// The positive control: this fault shows in the returned bytes, so it
     /// reports whether or not the model survives the call.
     static byte[] ModelUnstableSer(AuditModel m){var b=MarshalModel(m);Array.Resize(ref b,b.Length+1);b[^1]=(byte)modelUnstableCtr++;return b;}
@@ -69,6 +70,7 @@ internal static class AuditWorker {
             ["clean"]=(MarshalModel,UnmarshalModel),
             ["mutating"]=(ModelMutSer,UnmarshalModel),
             ["unstable"]=(ModelUnstableSer,UnmarshalModel),
+            ["value-mutating"]=(ModelVmSer,UnmarshalModel),
         }),
     });
 }

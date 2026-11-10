@@ -157,6 +157,13 @@ function unmarshalModel(data: Buffer, copyPayload = true): AuditModel {
 /** The model holds a view into the input buffer rather than a copy. */
 function unmarshalModelZeroCopy(data: Buffer): AuditModel { return unmarshalModel(data, false); }
 
+/** Scrubs the payload Buffer in place after marshaling. */
+function modelValueMutatingSer(m: AuditModel): Buffer {
+  const buf = marshalModel(m);
+  if (m.payload.length > 0) m.payload[0] ^= 0xFF;
+  return buf;
+}
+
 function modelMutatingSer(m: AuditModel): Buffer {
   const buf = marshalModel(m);
   m.value = 0;
@@ -179,6 +186,7 @@ runSuite({
     mutating: { serialize: modelMutatingSer, deserialize: unmarshalModel },
     unstable: { serialize: modelUnstableSer, deserialize: unmarshalModel },
     'zero-copy': { serialize: marshalModel, deserialize: unmarshalModelZeroCopy },
+    'value-mutating': { serialize: modelValueMutatingSer, deserialize: unmarshalModel },
   }),
   audit: {
     clean: { serialize: cleanSer, deserialize: cleanDeser },

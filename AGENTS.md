@@ -60,15 +60,16 @@ The fix is one shape everywhere: **retain the model instance the call used, and 
 | C# | `lib/csharp/Serify.cs` | `ModelAuditHook` carried as a third member of `FormatPair` |
 | Java | `lib/java/.../WorkerLib.java` | `ModelAuditHook` as a third component of the `FormatPair` record |
 | PHP | `lib/php/src/Type.php` | `ModelSerializer`, an invokable class — a PHP closure cannot carry the state alongside itself |
-| C++ | `lib/cpp/serify.hpp` | `shared_ptr<ModelAuditHook>` on `FormatPair`; the wrapper keeps the model in a `shared_ptr<M>` the probe captures |
+| C++ | `lib/cpp/serify.hpp` | `shared_ptr<ModelAuditHook>` on `FormatPair`; the wrapper keeps the model in a `shared_ptr<M>` the probe captures, in both directions (`probe`, `deser_probe`), since a `BytesView` / `std::string_view` field can alias |
 | Elixir | `lib/elixir/lib/serify.ex` | untouched — BEAM terms are immutable and cannot alias, so there is nothing for these probes to catch |
 
 Two details are load-bearing:
 
 - **The zero-copy probe must run *before* the stability re-call** (Go, Rust, Python, Node). That re-call overwrites the retained model with one built from the pristine snapshot — a model that never viewed the buffer and so cannot react to the flip.
-- **Only Go, Rust and Node can exercise the deserialize half.** A Node `Buffer` views part of another through `subarray`; everywhere else a string or array cannot, or (Python) the deserializer is handed a `bytes` copy, so a model can never alias the input. Those bindings implement the serialize (mutation) half only, and say so where the counterpart would go.
+- **Only Go, Rust, Node and C++ can exercise the deserialize half.** A Node `Buffer` views part of another through `subarray`, and a C++ model can hold a `BytesView` or `std::string_view` (the `bytes_view`, `string_view` and `list_string_view` kinds; a FieldMap still owns everything it stores). Everywhere else a string or array cannot, or (Python) the deserializer is handed a `bytes` copy, so a model can never alias the input.
+- **The baseline taken before a model serializer runs must be a deep copy** (Go `snapshotFieldMap`, Python `_snapshot`, Node `snapshotFieldMap`, Java `snapshot`, C# `Worker.Snapshot`). `to_field_map` hands the model's byte arrays to the FieldMap as the same objects, and the run loop encodes the baseline only after the call, so a shared baseline changes with the model and an in-place edit goes unseen. Python, Node, Java and C# all had exactly that until `audit_model/value-mutating` existed to catch it. Rust and C++ copy by construction; PHP strings are values. Those bindings implement the serialize (mutation) half only, and say so where the counterpart would go.
 - **Encode the probed model before restoring the flipped buffer** (Node). A Node model's `Buffer` field reaches the probed FieldMap as the same object, still viewing the input, so encoding it after the restore reads the restored bytes. Node's `audit_model/zero-copy` was silent for exactly that reason until the order was fixed.
-- **The output-zero-copy probe reads the live model too, in every binding that has one** (Go, Rust, Python, Node, C#, Java). C# and Java lagged the other four here for a while: they routed the *mutation* check through the hook but left the flip comparing the caller's FieldMap, which happened to work only because `FromFieldMap` hands the model the same array rather than a copy. Reading the model directly costs nothing and stops the detection resting on that.
+- **The output-zero-copy probe reads the live model too, in every binding that has one** (Go, Rust, Python, Node, C#, Java, C++). C# and Java lagged the other four here for a while: they routed the *mutation* check through the hook but left the flip comparing the caller's FieldMap, which happened to work only because `FromFieldMap` hands the model the same array rather than a copy. Reading the model directly costs nothing and stops the detection resting on that.
   - **No fixture reaches the C#/Java version of it, and none can.** The fault needs a model field that views a *sub-range* of the returned buffer, and a `byte[]` cannot: an array aliases another array only by being the same object. That is why `audit`'s `output-zero-copy` is Go, Rust, Python (a `memoryview` into a returned `bytearray`) and Node (a `subarray` of the returned `Buffer`) only, and why `audit_model` does not carry the format at all — Rust cannot express it through a model either (it would need the `&`→`&mut` cast its FieldMap-level fixture uses, or interior mutability plus an aliasing `Vec::from_raw_parts`), and Go's `audit` type is already model-backed, so a second row would duplicate coverage rather than add it. A serialize-only format whose whole output *is* the payload would reach it (`return m.Payload` aliases by identity); that is a different byte layout from `audit`'s and a deliberate change to the fixture's design, not a gap to be closed silently.
 
 What was silently off before the fix: **mutation**, **mutation-induced instability** (the model is rebuilt from an untouched FieldMap for the stability re-call), **input zero-copy** (the conversion copies, so the alias is gone before `detect_zero_copy` flips the buffer) and **output zero-copy**. Still working: `input_mutated`, `deser_stable`, and instability that is visible in the returned bytes (a counter, a timestamp).
@@ -80,13 +81,14 @@ All measured, not inferred:
 
 Why it matters: `Format::model` is what every doc calls the canonical worker pattern, so the workers most likely to be audited are the ones audit cannot see.
 
-**The `audit_model` fixture pins this down.** `test/cases/audit/cases/audit_model.yaml` is `audit`'s twin — the same faults over the same byte layout, registered through each binding's model path — and all nine workers implement it. Its three-way split is what makes the evidence unambiguous:
+**The `audit_model` fixture pins this down.** `test/cases/audit/cases/audit_model.yaml` is `audit`'s twin — the same faults over the same byte layout, registered through each binding's model path — and all nine workers implement it. Its split is what makes the evidence unambiguous:
 
 | format | reports | reads as |
 |---|---|---|
 | `unstable` | **all nine** | the positive control: this fault is visible in the returned bytes, so it does not need the model to survive the call. Proof every worker was built, bound, driven and audited — which is what made `mutating`'s original silence damning rather than ambiguous. |
 | `mutating` | **eight** (elixir silent) | the subject. Elixir is legitimately silent (immutable terms); Rust mutates through a `Cell`, the one way safe Rust can write through `&M`. |
-| `zero-copy` | **go, rust, node** (six skip) | the deserialize half. Go and Rust view the input through slices, Node through `subarray`; every other binding's model holds a copy by construction. |
+| `value-mutating` | **eight** (elixir a declared gap) | the payload edited in place through the model; it reports only where the baseline is a deep copy, which is what caught four bindings sharing theirs. |
+| `zero-copy` | **go, rust, node, cpp** (five declared gaps) | the deserialize half. Go and Rust view the input through slices, Node through `subarray`, C++ through a `BytesView` field; every other binding's model holds a copy by construction. |
 
 `test/audit_meta_test.go`'s `auditModelWarnings` holds that grid. It is now a plain regression test: a binding that drifts back to a pure conversion goes silent and its `warn` assertion fails.
 
@@ -102,7 +104,7 @@ Each library provides an idiomatic way to map native structs/classes to FieldMap
 | **Node/TS** | Decorator | `@Serify.Model()` class + `@Serify.field({rename: "key"})` property decorators; `WeakMap`-based metadata, no external deps |
 | **C#** | Attribute | `[SerifyModel]` class + `[SerifyField("key")]` property attributes; `SerifyModel.ToFieldMap`/`FromFieldMap<T>` reflection helpers |
 | **Java** | Annotation | `@SerifyModel` class + `@SerifyField("key")` field annotations; `SerifyModelHelper.toFieldMap`/`fromFieldMap` reflection helpers |
-| **C++** | Macro | `SERIFY_TO(Type, ...)` / `SERIFY_FROM(Type, ...)` blocks with `SERIFY_FIELD(name, kind)`; generates free functions `to_field_map`/`from_field_map` |
+| **C++** | Macro | `SERIFY_TO(Type, ...)` / `SERIFY_FROM(Type, ...)` blocks with `SERIFY_FIELD(name, kind)`; generates free functions `to_field_map`/`from_field_map`. View kinds `string_view`, `bytes_view`, `list_string_view` read into the FieldMap's own storage and store copies |
 | **Elixir** | `use` macro | `use WorkerLib.Serify.Model` + `serify_field :name, :type, key: "key"`; compile-time `@serify_fields` → `to_field_map/1`/`from_field_map/1` |
 | **PHP** | Attributes | `#[SerifyModel]` class + `#[SerifyField('key')]` property attributes; `SerifyModelHelper::toFieldMap`/`fromFieldMap` reflection helpers |
 

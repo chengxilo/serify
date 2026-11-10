@@ -75,6 +75,8 @@ function _unmarshalModel(string $data): AuditModel {
 }
 function modelCleanSer(AuditModel $m): string { return _marshalModel($m); }
 function modelMutatingSer(AuditModel $m): string { $b=_marshalModel($m); $m->value=0; return $b; }
+// The model is an object, so editing its payload string edits the caller's.
+function modelValueMutatingSer(AuditModel $m): string { $b=_marshalModel($m); if ($m->payload !== '') { $m->payload[0] = chr(ord($m->payload[0]) ^ 0xFF); } return $b; }
 /** The positive control: this fault shows in the returned bytes, so it reports
  *  whether or not the model survives the call. */
 function modelUnstableSer(AuditModel $m): string { global $modelUnstableCtr; return _marshalModel($m).chr($modelUnstableCtr++); }
@@ -85,5 +87,6 @@ Worker::runSuite([
     'clean'=>['modelCleanSer','_unmarshalModel'],
     'mutating'=>['modelMutatingSer','_unmarshalModel'],
     'unstable'=>['modelUnstableSer','_unmarshalModel'],
+    'value-mutating'=>['modelValueMutatingSer','_unmarshalModel'],
   ]),
 ]);
