@@ -19,7 +19,11 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
+#if __cplusplus >= 202002L
+#include <span>
+#endif
 #include <type_traits>
 #include <vector>
 
@@ -57,6 +61,27 @@ using ListBytes  = std::vector<Bytes>;
 // decimal conversion by hand. uint64_t would truncate every value above 2^64.
 using u128 = unsigned __int128;
 using i128 = __int128;
+
+// A read-only view of bytes owned elsewhere: std::span<const uint8_t> where the
+// standard has it, a pointer and a length otherwise. A model field of this type
+// (or std::string_view) holds a view rather than a copy, which is what a
+// zero-copy decoder does; --audit then reports it.
+#if __cplusplus >= 202002L
+using BytesView = std::span<const uint8_t>;
+#else
+struct BytesView {
+    const uint8_t* ptr = nullptr;
+    size_t len = 0;
+    BytesView() = default;
+    BytesView(const uint8_t* p, size_t n) : ptr(p), len(n) {}
+    const uint8_t* data() const { return ptr; }
+    size_t size() const { return len; }
+    bool empty() const { return len == 0; }
+    const uint8_t* begin() const { return ptr; }
+    const uint8_t* end() const { return ptr + len; }
+    uint8_t operator[](size_t i) const { return ptr[i]; }
+};
+#endif
 
 // Decimal <-> 128-bit conversion. The standard library provides neither for
 // __int128, so both directions are done by hand.
@@ -158,6 +183,11 @@ public:
         if (it == _f.end()) throw std::runtime_error("field not found: " + k);
         return std::get<T>(it->second);
     }
+    template<typename T> const T& ref(const std::string& k) const {
+        auto it = _f.find(k);
+        if (it == _f.end()) throw std::runtime_error("field not found: " + k);
+        return std::get<T>(it->second);
+    }
     template<typename T> void set(const std::string& k, T v) { _f[k] = std::move(v); }
     bool has(const std::string& k) const {
         return _f.count(k) > 0 || _maps.count(k) > 0 || _variants.count(k) > 0;
@@ -187,6 +217,17 @@ public:
     std::string get_string(const std::string& k) const { return get<std::string>(k); }
     Bytes       get_bytes(const std::string& k)  const { return get<Bytes>(k); }
     ListString  get_list_string(const std::string& k) const { return get<ListString>(k); }
+    // Views into this FieldMap's own storage, for view-typed model fields. They
+    // are valid only while this FieldMap lives and the field is not replaced.
+    std::string_view get_string_view(const std::string& k) const { return ref<std::string>(k); }
+    BytesView get_bytes_view(const std::string& k) const {
+        auto& b = ref<Bytes>(k);
+        return BytesView(b.data(), b.size());
+    }
+    std::vector<std::string_view> get_list_string_view(const std::string& k) const {
+        auto& l = ref<ListString>(k);
+        return std::vector<std::string_view>(l.begin(), l.end());
+    }
     ListU8      get_list_u8(const std::string& k) const { return get<ListU8>(k); }
     ListU16     get_list_u16(const std::string& k) const { return get<ListU16>(k); }
     ListU32     get_list_u32(const std::string& k) const { return get<ListU32>(k); }
@@ -228,6 +269,12 @@ public:
     void set_string(const std::string& k, std::string v) { _f[k] = std::move(v); }
     void set_bytes(const std::string& k, Bytes v)        { _f[k] = std::move(v); }
     void set_list_string(const std::string& k, ListString v) { _f[k] = std::move(v); }
+    // A view-typed model field is stored as a copy: the FieldMap always owns.
+    void set_string_view(const std::string& k, std::string_view v) { _f[k] = std::string(v); }
+    void set_bytes_view(const std::string& k, BytesView v) { _f[k] = Bytes(v.begin(), v.end()); }
+    void set_list_string_view(const std::string& k, const std::vector<std::string_view>& v) {
+        _f[k] = ListString(v.begin(), v.end());
+    }
     void set_list_u8(const std::string& k, ListU8 v) { _f[k] = std::move(v); }
     void set_list_u16(const std::string& k, ListU16 v) { _f[k] = std::move(v); }
     void set_list_u32(const std::string& k, ListU32 v) { _f[k] = std::move(v); }
@@ -1060,13 +1107,16 @@ inline std::vector<std::string> detect_zero_copy_cpp(FieldMap& fm, std::vector<u
 using SerFn   = std::function<std::vector<uint8_t>(const FieldMap&)>;
 using DeserFn = std::function<FieldMap(const std::vector<uint8_t>&)>;
 // Lets --audit read the model a call actually used, rather than the caller's
-// FieldMap the worker never touched. No deserialize counterpart: FieldValue
-// only holds owning containers, so a model can never alias the input buffer.
+// FieldMap the worker never touched. A model with a view-typed field
+// (std::string_view, BytesView) can alias the input or the returned buffer, so
+// both directions keep the model.
 struct ModelAuditHook {
     // The model's state on entry — the mutation check's baseline.
     std::shared_ptr<FieldMap> before;
-    // The model's current state; empty before the first call.
+    // The serialize model's current state; empty before the first call.
     std::function<FieldMap()> probe;
+    // The deserialize model's current state; empty before the first call.
+    std::function<FieldMap()> deser_probe;
 };
 
 struct FormatPair {
@@ -1100,8 +1150,10 @@ FormatPair model_format(Ser serialize, Deser deserialize) {
             hook->probe = [m]() { return to_field_map(*m); };
             return out;
         },
-        [deserialize](const std::vector<uint8_t>& data) {
-            return to_field_map(deserialize(data));
+        [deserialize, hook](const std::vector<uint8_t>& data) {
+            auto m = std::make_shared<M>(deserialize(data));
+            hook->deser_probe = [m]() { return to_field_map(*m); };
+            return to_field_map(*m);
         },
         hook,
     };
@@ -1245,9 +1297,20 @@ inline void run_suite(const SuiteMap& suite) {
                         audit.set("mutations", arr);
                     }
 
-                    // Output zero-copy is not detectable here: FieldValue only
-                    // holds owning containers (std::string, std::vector), so
-                    // model fields can never alias the returned buffer.
+                    // Output zero-copy: does a view-typed model field alias the
+                    // returned buffer? A FieldMap owns its values, so only a
+                    // model can.
+                    if (model_audit && model_audit->probe && !vec.empty()) {
+                        for (auto& b : vec) b ^= 0xFF;
+                        auto flipped = encode_field_map(model_audit->probe(), schema);
+                        for (auto& b : vec) b ^= 0xFF;  // restore
+                        auto ozc = detail::dict_diffs(after, flipped);
+                        if (!ozc.empty()) {
+                            auto arr = Json::arr_();
+                            for (auto& z : ozc) arr.push(Json::str_(z));
+                            audit.set("output_zero_copy_fields", arr);
+                        }
+                    }
 
                     // Stability
                     try {
@@ -1283,6 +1346,23 @@ inline void run_suite(const SuiteMap& suite) {
                     if (buf_snapshot != bytes)
                         audit.set("input_mutated", Json::bool_(true));
 
+                    // Zero-copy. Runs before the stability re-call, which
+                    // replaces the retained model with one that views the clone.
+                    std::vector<std::string> zc;
+                    if (model_audit && model_audit->deser_probe && !bytes.empty()) {
+                        for (auto& b : bytes) b ^= 0xFF;
+                        auto flipped = encode_field_map(model_audit->deser_probe(), schema);
+                        for (auto& b : bytes) b ^= 0xFF;  // restore
+                        zc = detail::dict_diffs(data, flipped);
+                    } else {
+                        zc = detail::detect_zero_copy_cpp(fm, bytes);
+                    }
+                    if (!zc.empty()) {
+                        auto arr = Json::arr_();
+                        for (auto& z : zc) arr.push(Json::str_(z));
+                        audit.set("zero_copy_fields", arr);
+                    }
+
                     // Deser-stability: re-deserialize from a clone
                     try {
                         auto bytes_clone = buf_snapshot;
@@ -1293,14 +1373,6 @@ inline void run_suite(const SuiteMap& suite) {
                             audit.set("deser_stable", Json::bool_(false));
                     } catch (std::exception&) {
                         audit.set("deser_stable", Json::bool_(false));
-                    }
-
-                    // Zero-copy
-                    auto zc = detail::detect_zero_copy_cpp(fm, bytes);
-                    if (!zc.empty()) {
-                        auto arr = Json::arr_();
-                        for (auto& z : zc) arr.push(Json::str_(z));
-                        audit.set("zero_copy_fields", arr);
                     }
 
                     set_audit(r, audit);
