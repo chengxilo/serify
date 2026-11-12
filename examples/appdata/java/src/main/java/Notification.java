@@ -9,7 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Mirrors Notification in examples/appdata/cases/appdata.serify, whose {@code channel} field is a
+ * Mirrors Notification in examples/appdata/cases/.serify, whose {@code channel} field is a
  * {@code sum}.
  *
  * <p>Java's sum type is a sealed interface, and that is all the binding needs:
@@ -22,7 +22,7 @@ import java.nio.ByteOrder;
 @WorkerLib.SerifyModel
 public final class Notification {
 
-    /** The {@code sum} from the case file. */
+    /** The {@code sum} declared in .serify. */
     public sealed interface Channel permits Silent, Sms, Push, Invoice {}
 
     public record Silent() implements Channel {}                      // arity 0 — a unit variant
@@ -40,7 +40,7 @@ public final class Notification {
         out.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(notificationId).array());
 
-        // The tag ordinal is the variant's position in the case file's sum,
+        // The tag ordinal is the arm's position in the sum's declaration,
         // which is the declaration order of the four arms above.
         //
         // An if/else chain rather than a switch: pattern matching for switch is

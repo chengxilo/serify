@@ -1,14 +1,13 @@
 # Serify IDL
 
 **Status: stage 1 is implemented** (`internal/idl` parses and checks a suite's
-`.serify` files; `internal/conf` lowers them to the wire and checks case data
-against them). It replaced the `fields:` / `variants:` sections of case files
-outright. Every later stage in [Stages](#stages) is a proposal, and the runner
-rejects its constructs by name.
+`.serify` files; `internal/conf` lowers its types to the wire and decodes its
+cases against them). A suite is written in `.serify` files and nothing else:
+configuration, types, tests and declared gaps. Every later stage in
+[Stages](#stages) is a proposal, and the runner rejects its constructs by name.
 
-This document defines the type language a suite is written in, what each type
-means, how its values are written in a case file, and how far the language
-reaches. The companion [expected-bytes.md](expected-bytes.md) covers the bytes a
+This document defines the language a suite is written in, what each type means,
+how its values are written, and how far the language reaches. The companion [expected-bytes.md](expected-bytes.md) covers the bytes a
 case may pin down.
 
 ## Design rules
@@ -35,16 +34,46 @@ case may pin down.
 
 ```
 cases/
-  _config.yaml      reference_language, formats
-  shop.serify       type declarations; one file may hold many
-  order.yaml        one file per type under test
+  .serify           the suite block, the formats, shared types, gaps
+  order.serify      a type and its test; any split into files will do
+  customer.serify
 ```
 
-Every `.serify` file in the suite directory is read, and every type declared in
-any of them is in scope everywhere in the suite; there is no `import`. A type
-under test goes by its declared name in snake_case on the wire and in test ids
-(`LineItem` → `line_item`), the convention the worker libraries' model bindings
-already use for sum tags.
+A directory is a suite when it holds a file named `.serify`. Every `.serify`
+file in it is read, and everything declared in any of them is in scope
+everywhere in the suite; there is no `import`. A small suite can be `.serify`
+alone. A type under test goes by its declared name in snake_case on the wire and
+in test ids (`LineItem` → `line_item`), the convention the worker libraries'
+model bindings already use for sum tags.
+
+```
+// .serify
+suite {
+  reference: go                // the worker the others are compared against; --ref overrides
+}
+
+format binary                  // every format a test may name
+format json
+
+type Money = { currency: string[3] ~ /[A-Z]+/, amount_minor: int64 }
+
+gaps elixir {                  // what one language's worker cannot cover, and why
+  case Telemetry.float_nan: "a BEAM float is always finite"
+}
+```
+
+```
+// order.serify
+type OrderStatus = pending | paid | shipped
+type Order = { order_id: uint64, status: OrderStatus, total: Money, tracking: option<string> }
+
+test Order {
+  formats: binary(bytes), json(semantic)
+
+  /// placed, not yet shipped
+  case paid = { order_id: 700419, status: paid, total: { currency: "USD", amount_minor: 14999 }, tracking: null }
+}
+```
 
 ## Examples
 
@@ -117,8 +146,23 @@ type Flags   = bits[12]
 ## Grammar
 
 ```ebnf
-file     = { import } { decl } ;
-import   = "import" STRING ;                       (* a .serify file outside the suite *)
+file     = { suite | format | decl | test | gaps | known } ;
+suite    = "suite" "{" { ident ":" ident [ "," ] } "}" ;   (* in .serify only; settings: reference *)
+format   = "format" fname ;
+fname    = ident { "-" ident } ;                   (* no space around "-": zero-copy *)
+test     = "test" TypeName "{" [ "formats" ":" use { "," use } ] { case } "}" ;
+use      = fname "(" ( "bytes" | "semantic" ) [ "," "fault" ] ")" ;
+case     = { DOC } "case" ident "=" value ;
+gaps     = "gaps" ident "{" { gap } "}" ;
+gap      = ( "type" | "serialize" | "deserialize" ) TypeName ":" STRING
+         | "format" TypeName "." fname ":" STRING
+         | "case" TypeName "." ident ":" STRING ;
+known    = "known_failures" ident "{" { TypeName "." fname "." ident ":" STRING } "}" ;
+value    = ident [ "(" value ")" ]                 (* arm, arm(payload), some(x), null, true, nan *)
+         | [ "-" ] ident                           (* -inf *)
+         | bound | FLOAT | STRING
+         | "{" [ value ":" value { "," value ":" value } [ "," ] ] "}"
+         | "[" [ value { "," value } [ "," ] ] "]" ;
 decl     = "type" TypeName [ params ] "=" body ;
 params   = "<" TypeName { "," TypeName } ">" ;     (* later: generics *)
 body     = record | sum | ty ;
@@ -153,7 +197,13 @@ Lexical rules:
   `type X = foo` (a one-arm sum) from `type X = Foo` (an alias).
 - The [Prelude](#prelude)'s type names are reserved: a suite cannot declare
   `Instant` or `Decimal` itself.
-- `//` starts a comment that runs to the end of the line.
+- `//` starts a comment that runs to the end of the line. `///` is a doc
+  comment: above a `case`, it is the case's description.
+- `suite`, `format`, `test`, `gaps` and `known_failures` are keywords only at
+  the start of a declaration; a field or arm may still be called `format`.
+- `STRING` is `"…"` on one line, with the escapes `\"` `\\` `\n` `\t` `\r`
+  and `\u{hex}`. `FLOAT` is a decimal number with a fraction or an exponent
+  (`1.5`, `-0.0`, `1e-9`); `0..9` stays a range.
 - `REGEX` is `/…/` in RE2 syntax: linear-time matching, and inclusion between two
   patterns is decidable, which `serify compat` will need.
 - A tuple has at least two elements; parentheses do no other grouping.
@@ -272,49 +322,48 @@ The loader rejects:
 Map keys and set elements may be any type: every IDL type has decidable
 equality.
 
-## Values in case files
+## Values
 
-Case data stays YAML. A value is written in the shape of its type:
+A case's value is read without its type and checked against the type it tests,
+so the type decides what a bare word or a `{ … }` means:
 
 | Type | Written as | Example |
 |---|---|---|
-| record | mapping | `{ currency: CNY, amount_minor: 5800 }` |
-| tuple | sequence | `[3, -1]` |
-| arm without payload | the bare tag | `paid` |
-| arm with payload | single-key mapping | `{ sms: "取件码 1234" }` |
+| record | `{ field: value, … }` | `{ currency: "CNY", amount_minor: 5800 }` |
+| tuple | `[value, …]` | `[3, -1]` |
+| arm without payload | the bare arm | `paid` |
+| arm with payload | `arm(value)` | `sms("取件码 1234")` |
 | `option<T>` | `null` for none, the value for some | `null`, `"SF123"` |
-| nested option | `!some` makes the outer `some` explicit | `!some null` is `some(none)` |
-| `list`, `set`, `bag` | sequence; a `set` rejects duplicates | `[a, b]` |
-| `map`, `omap` with string, integer, bool or payload-free-sum keys | mapping | `{ shipping: … }` |
-| `map`, `omap` with any other key type | sequence of `[key, value]` pairs | `[[{x: 0, y: 0}, origin]]` |
-| integers | bare or quoted decimal, any size | `18446744073709551615` |
-| floats | a number, `.nan`, `.inf`, or `!bits` for an exact pattern | `!bits 0x7ff8000000000001` |
-| `bytes` | hex string, or a list of 0..255 | `deadbeef`, `[0xde, 0xad]` |
+| nested option | `some(…)` makes the outer some explicit | `some(null)` is some(none) |
+| `list`, `set`, `bag` | `[value, …]`; a `set` rejects duplicates | `["a", "b"]` |
+| `map`, `omap` | `{ key: value, … }`, each key written as a value of the key type | `{ "web": 3 }`, `{ 1: true }`, `{ paid: 2 }`, `{ { x: 0, y: 0 }: "origin" }` |
+| integers | decimal, `0x` hex, or a bound expression, any size | `18446744073709551615`, `2^64-1`, `0xff` |
+| floats | a number, `nan`, `inf`, `-inf`; `ieee(0x…)` for an exact pattern | `1.5e-3`, `-0.0`, `ieee(0x7ff8000000000001)` |
+| `bool` | `true`, `false` | |
+| `string` | `"…"` | `"a\u{263A}"` |
+| `bytes` | `0x` and two hex digits a byte, leading zeros kept, or a list of 0..255 | `0x00ff`, `[0xde, 0xad]`, `[]` |
 | `bits` | a string of `0` and `1` | `"101100000001"` |
 | a representation type | its kernel form | `created_at: { nanos: 1751500800000000000 }` |
 | a prelude time or decimal type | also a text form, which the loader converts | `"2025-07-03T00:00:00Z"`, `"12.30"` (see [Prelude](#prelude)) |
 
-A type under test that is a sum is written directly: `data: { sms: "hi" }`, with
-no `value:` wrapper.
+A type under test that is a sum is written directly: `case text = sms("hi")`.
 
-Stage 1 implements the rows whose type stage 1 has: record, arm, `option<T>`
-(without nesting), `list`, `map` with text-like keys, integers, floats as
-numbers or `.nan`/`.inf`, and `bytes`. `!some`, `!bits` and `[key, value]`
-pairs arrive in stage 2, together with the types that need them.
+Stage 1 implements the rows whose type stage 1 has. `some(…)` for nested
+options, non-text map keys, `ieee(…)` and `bits` arrive in stage 2, with the
+types that need them; the loader names each when it meets one.
 
-A case file names its type and keeps the test-only settings:
+A test keeps the test-only settings beside its cases:
 
-```yaml
-# order.yaml
-type: Order
-formats:
-  - name: binary
-    oracle: semantic
-cases:
-  - name: typical
-    data: { … }
-    bytes: { binary: … }      # optional; see expected-bytes.md
 ```
+test Order {
+  formats: binary(semantic), json(semantic), zero-copy(bytes, fault)
+  case typical = { … }
+}
+```
+
+`fault` marks a format that exists only to inject a fault for `--audit`, as
+serify's own audit fixtures do: a language that cannot commit the fault skips
+it, and that skip needs no gap.
 
 ## Prelude
 
@@ -401,8 +450,8 @@ works.
 | `Decimal`, `ScaledDecimal` | a decimal literal, exponent allowed | `"12.30"` is `{123, 1}` as `Decimal`, `{1230, 2}` as `ScaledDecimal` |
 
 RFC 3339 has four-digit years only, so a moment outside years 0000–9999 is
-written in kernel form. `Dyn` has no text form: a plain YAML value cannot stand
-for one, since `{ text: x }` would be both an arm and a one-entry map.
+written in kernel form. `Dyn` has no text form beyond its kernel
+form: its values are written as its arms, `text("x")`, `uint(5)`.
 
 ## Representability
 
@@ -421,17 +470,18 @@ resolve it:
    (`battery_volts: float32[finite]`). The suite author decides this.
 2. **Change the representation** in that language, e.g. an Elixir model that
    holds IEEE specials as tagged values. The worker author decides this.
-3. **Accept the gap**, with a reason, in `gaps/<lang>.yaml`:
+3. **Accept the gap**, with a reason, in a `gaps` block:
 
-   ```yaml
-   cases:
-     telemetry/float_nan: a BEAM float is always finite, so NaN cannot be held
+   ```
+   gaps elixir {
+     case Telemetry.float_nan: "a BEAM float is always finite, so NaN cannot be held"
+   }
    ```
 
    The case is never sent to that worker, and the cell reads **GAP**, listed
    separately in the summary, never as PASS.
 
-The gaps file is **implemented**; domains and the check against them are not
+Gaps blocks are **implemented**; domains and the check against them are not
 yet, so today a gap is found by the run failing and declared by hand. Each
 entry needs a reason and must name a type, format, direction or case the suite
 has, or the run stops at load. Once domains exist, an entry for a value that is
@@ -527,18 +577,21 @@ room for them, not because they are scheduled.
    a codec needs bytes, not arithmetic. A big-integer type is the user's choice,
    reached through an opt-in adapter (a Cargo feature, a C++ trait
    specialization) or a converter such as Rust's `#[serify(with)]`.
-7. Case data writes an option as `null` or the bare value, and `!some` only
-   where a nested option needs the outer `some` made explicit (`!some null` is
-   `some(none)`). Always writing `none` / `{ some: x }` was rejected: it wraps
-   every present value of the common case to serve the rare one. The wire's
-   tagged form is a separate matter and does not change this.
-8. A map whose keys are not string, integer, bool or payload-free sum is
-   written as a sequence of `[key, value]` pairs. YAML complex keys
-   (`? {x: 0} : …`) were rejected: few authors know them, and editors and JSON
-   Schema handle them poorly.
+7. A case writes an option as `null` or the bare value, and `some(…)` only
+   where a nested option needs the outer some made explicit (`some(null)` is
+   some(none)). Always writing `none` / `some(x)` was rejected: it wraps every
+   present value of the common case to serve the rare one. The wire's tagged
+   form is a separate matter and does not change this.
+8. Every map is written `{ key: value }`, its keys read as values of the key
+   type, so `{ { x: 0, y: 0 }: "origin" }` needs no other form. (This replaced
+   `[key, value]` pairs, which YAML had needed.)
 9. The first stage-2 driver is SSZ (Ethereum's consensus serialization): it
    needs `int` (as `uint256`) and `bits`, and its clients already share public
    test vectors in several languages.
+10. A suite is written in `.serify` files alone: the suite block, formats,
+    types, tests, gaps and known failures. YAML case files, `_config.yaml` and
+    their generated JSON Schemas were dropped; editor support comes from
+    serify's own grammar for highlighting, then a language server.
 
 ## Prior art
 

@@ -32,30 +32,26 @@ can supply them.
 
 ## Syntax
 
-A case gains an optional `bytes:` mapping, keyed by format name, because a
-case's `data` is shared by every format of its type and the bytes are not:
+A case gains optional `expect <format> { … }` blocks, one per format, because a
+case's value is shared by every format of its type and the bytes are not:
 
-```yaml
-cases:
-  - name: typical
-    data: { id: 42, name: "Ada", active: true }
-    bytes:
-      binary: |
-        u32le 42       # id
-        u32le 3        # name length in bytes
-        utf8 "Ada"     # name
-        u8 1           # active
-      json: |
-        utf8 '{"active":true,"id":42,"name":"Ada"}'
+```
+case typical = { id: 42, name: "Ada", active: true }
+  expect binary {
+    u32le 42       // id
+    u32le 3        // name length in bytes
+    utf8 "Ada"     // name
+    u8 1           // active
+  }
+  expect json { utf8 '{"active":true,"id":42,"name":"Ada"}' }
 
-  - name: unicode
-    data: { id: 4294967295, name: "周树人", active: true }
-    bytes:
-      binary: |
-        ffffffff       # id
-        u32le 9        # name length: three CJK characters, three UTF-8 bytes each
-        utf8 "周树人"   # name
-        u8 1           # active
+case unicode = { id: 4294967295, name: "周树人", active: true }
+  expect binary {
+    ffffffff       // id
+    u32le 9        // name length: three CJK characters, three UTF-8 bytes each
+    utf8 "周树人"   // name
+    u8 1           // active
+  }
 ```
 
 The format key is always written, even when a type has one format, so there is
@@ -64,18 +60,18 @@ one rule.
 Bytes produced by an algorithm are written as hex, with the provenance in the
 comment:
 
-```yaml
-      sealed: |
-        01 0c000000                        # version, length
-        9f3a 51c2 07e8 aa41 6b0d 33e2      # body: xor "k3y", then rotate left 3
-        5d1e 22c8                          # crc32 of the above
+```
+  expect sealed {
+    01 0c000000                        // version, length
+    9f3a 51c2 07e8 aa41 6b0d 33e2      // body: xor "k3y", then rotate left 3
+    5d1e 22c8                          // crc32 of the above
+  }
 ```
 
 ### Notation
 
 ```ebnf
-block   = { line } ;
-line    = { item } [ "#" COMMENT ] NEWLINE ;
+block   = "expect" FORMAT "{" { item } "}" ;
 item    = HEX | prim ;
 prim    = int_t INTEGER | float_t FLOAT | "utf8" STRING ;
 int_t   = "u8" | "i8"
@@ -90,8 +86,7 @@ float_t = ( "f32" | "f64" ) ( "le" | "be" ) ;
   `inf` or `-inf`; a specific bit pattern (a NaN payload) is written as hex.
 - **`utf8`** takes `"…"` with JSON escapes, or `'…'` taken literally (`''` for a
   single quote), so JSON text can be written without escaping its quotes.
-- **`#` starts a comment.** Inside a YAML `|` block, `#` is not a YAML comment;
-  the line reaches serify intact.
+- **`//` starts a comment**, as everywhere in a `.serify` file.
 
 The primitives match the IDL's fixed-width scalars one for one. There is
 deliberately nothing else: no computed lengths, no varints, no transforms. What

@@ -15,10 +15,10 @@ import java.util.List;
  */
 public final class Wire {
 
-    /** Declaration order of {@code Priority} in cases/taskstore.serify. */
+    /** Declaration order of {@code Priority} in cases/.serify. */
     public static final List<String> PRIORITIES = List.of("low", "normal", "high");
 
-    /** Declaration order of {@code ErrorCode} in cases/taskstore.serify. */
+    /** Declaration order of {@code ErrorCode} in cases/.serify. */
     public static final List<String> ERROR_CODES = List.of("not_found", "invalid", "conflict");
 
     /** A cursor over one message's bytes. */

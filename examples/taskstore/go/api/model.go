@@ -7,14 +7,14 @@ import (
 	"encoding/binary"
 )
 
-// The records this server stores and sends. Each mirrors the case file of the
+// The records this server stores and sends. Each mirrors the declaration of the
 // same name and owns its own byte layout.
 //
 // The `serify:"…"` tags are the schema binding, and they are inert strings: this
 // package imports the standard library and nothing else. The conformance worker
 // in ../main.go is the only file here that links serify.
 
-// Priority is the urgency of a task: `Priority` in cases/taskstore.serify. It
+// Priority is the urgency of a task: `Priority` in cases/.serify. It
 // is a plain string because that is what an enum travels
 // as; priorityVariants below fixes the ordinals the bytes use.
 const (
@@ -24,10 +24,10 @@ const (
 )
 
 // priorityVariants is the declaration order of `Priority` in
-// cases/taskstore.serify. Position is the ordinal on the wire.
+// cases/.serify. Position is the ordinal on the wire.
 var priorityVariants = []string{PriorityLow, PriorityNormal, PriorityHigh}
 
-// Error codes: `ErrorCode` in cases/taskstore.serify.
+// Error codes: `ErrorCode` in cases/.serify.
 const (
 	CodeNotFound = "not_found"
 	CodeInvalid  = "invalid"
@@ -36,7 +36,7 @@ const (
 
 var codeVariants = []string{CodeNotFound, CodeInvalid, CodeConflict}
 
-// Task is a stored task, mirroring `Task` in cases/taskstore.serify.
+// Task is a stored task, mirroring `Task` in cases/.serify.
 type Task struct {
 	ID       uint64   `serify:"id"`
 	Title    string   `serify:"title"`
@@ -46,7 +46,7 @@ type Task struct {
 	DueAt    *int64   `serify:"due_at"` // optional<int64>, unix seconds
 }
 
-// Draft is a task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
+// Draft is a task the server has not assigned an id to yet: `Draft` in cases/.serify.
 type Draft struct {
 	Title    string   `serify:"title"`
 	Priority string   `serify:"priority"`
@@ -54,13 +54,13 @@ type Draft struct {
 	DueAt    *int64   `serify:"due_at"`
 }
 
-// TaskPage is the body of a list response: `TaskPage` in cases/taskstore.serify.
+// TaskPage is the body of a list response: `TaskPage` in cases/.serify.
 type TaskPage struct {
 	Items []Task `serify:"items"`
 	Total uint32 `serify:"total"`
 }
 
-// APIError is a failed request: `ApiError` in cases/taskstore.serify.
+// APIError is a failed request: `ApiError` in cases/.serify.
 type APIError struct {
 	Code    string `serify:"code"`
 	Message string `serify:"message"`

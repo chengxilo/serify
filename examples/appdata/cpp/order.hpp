@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// OrderRecord mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+// OrderRecord mirrors Order in examples/appdata/cases/.serify — a placed order.
 //
-// LineItem mirrors its declaration in appdata.serify, and itself nests
+// LineItem mirrors its declaration in .serify, and itself nests
 // money — so any type using it exercises struct-inside-struct. Address comes
 // from customer.hpp and Money from money.hpp, as they do in the Go worker.
 //
@@ -17,7 +17,7 @@
 //
 // An enum needs nothing from the binding: it travels as its variant *name*, so
 // the field is a plain std::string. The u8 ordinal in the layout is this
-// worker's own choice, which is why kStatuses has to match the case file's
+// worker's own choice, which is why kStatuses has to match the declaration's
 // declaration order.
 //
 // Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
@@ -37,7 +37,7 @@
 #include <unordered_map>
 #include <vector>
 
-// Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
+// Declaration order of `OrderStatus` in examples/appdata/cases/.serify.
 inline const std::vector<std::string>& order_statuses() {
     static const std::vector<std::string> kStatuses = {
         "pending", "paid", "shipped", "delivered", "cancelled"};
@@ -143,7 +143,7 @@ inline std::vector<uint8_t> order_marshal(const OrderRecord& o) {
     put_le<uint64_t>(out, o.customer_id, 8);
     put_le<uint64_t>(out, static_cast<uint64_t>(o.created_at), 8);
 
-    // enum: a u8 ordinal, the variant's position in the case file.
+    // enum: a u8 ordinal, the arm's position in its declaration.
     const auto& statuses = order_statuses();
     const auto it = std::find(statuses.begin(), statuses.end(), o.status);
     if (it == statuses.end()) throw std::runtime_error("unknown order status \"" + o.status + "\"");

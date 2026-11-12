@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// Money mirrors its declaration in examples/appdata/cases/appdata.serify.
+// Money mirrors its declaration in examples/appdata/cases/.serify.
 //
-// It lives in its own header because three case files import it — notification
+// It lives in its own header because three tested types nest it — notification
 // (as its struct-payload variant), customer and order — and SERIFY_TO expands
 // to a non-template function, so a second definition in a second header is a
 // redefinition, not an overload.

@@ -3,7 +3,7 @@
 
 defmodule LineItem do
   @moduledoc """
-  Mirrors LineItem in examples/appdata/cases/appdata.serify, nested in order.
+  Mirrors LineItem in examples/appdata/cases/.serify, nested in order.
 
   Its own `unit_price` is a money, which makes any type using it the suite's
   only struct-inside-struct.
@@ -52,7 +52,7 @@ end
 
 defmodule OrderRecord do
   @moduledoc """
-  Mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+  Mirrors Order in examples/appdata/cases/.serify — a placed order.
 
   Between them the fields cover the four composite types nothing else in the
   suite exercises end to end: an `enum`, a `list<struct>`, a
@@ -62,7 +62,7 @@ defmodule OrderRecord do
 
   An enum needs nothing from the binding: it travels as its variant *name*, so
   the field is a plain string. The u8 ordinal in the layout is this worker's own
-  choice, which is why @statuses has to match the case file's declaration order.
+  choice, which is why @statuses has to match the declaration order.
 
   Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
   """
@@ -70,7 +70,7 @@ defmodule OrderRecord do
 
   alias Customer.Wire
 
-  # Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
+  # Declaration order of `OrderStatus` in examples/appdata/cases/.serify.
   @statuses ["pending", "paid", "shipped", "delivered", "cancelled"]
 
   defstruct order_id: 0,
@@ -100,7 +100,7 @@ defmodule OrderRecord do
   serify_field(:tracking_number, {:optional, :string})
 
   def marshal(%__MODULE__{} = o) do
-    # enum: a u8 ordinal, the variant's position in the case file.
+    # enum: a u8 ordinal, the arm's position in its declaration.
     ord =
       case Enum.find_index(@statuses, &(&1 == o.status)) do
         nil -> raise ArgumentError, "unknown order status #{inspect(o.status)}"

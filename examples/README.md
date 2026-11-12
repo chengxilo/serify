@@ -14,8 +14,9 @@ describes `appdata`.
 
 ## Finding a feature in `appdata`
 
-Each type's worker file is named after its case file: `order.go`, `order.py`,
-`OrderRecord.java`, and so on.
+Each type's worker file is named after its test file: `order.serify` is tested
+by `order.go`, `order.py`, `OrderRecord.java`, and so on. The types themselves
+are declared in `cases/.serify`.
 
 | You want to see… | Look at |
 | --- | --- |
@@ -24,11 +25,11 @@ Each type's worker file is named after its case file: `order.go`, `order.py`,
 | a second format (`json`) beside `binary` | `customer` |
 | `enum` | `order` (and `signals`) |
 | `optional<struct>`, and a struct nested inside a struct | `order` (through `LineItem` → `Money`) |
-| a type only ever nested, shared by several tested types | `Address`, `Money`, `LineItem` in `appdata.serify` |
+| a type only ever nested, shared by several tested types | `Address`, `Money`, `LineItem` in `.serify` |
 | `int128` | `ledger` |
 | `uint128`, `optional<scalar>`, NaN and ±Inf floats | `telemetry` |
 | `list<T>` for every scalar `T` | `signals` |
-| `sum` (unit, scalar, `uint64` and struct payloads) | `notification` (its `Channel` is in `appdata.serify`) |
+| `sum` (unit, scalar, `uint64` and struct payloads) | `notification` (its `Channel` is in `.serify`) |
 
 ## How a worker is laid out
 
@@ -54,6 +55,7 @@ reproduce; the conventions are documented at the top of
 
 Every worker implements every type. The one remaining gap is two telemetry
 cases Elixir cannot represent (a BEAM float is always finite, so no NaN or
-±Inf). [`appdata/cases/gaps/elixir.yaml`](appdata/cases/gaps/elixir.yaml)
-declares them, so the runner never sends them to Elixir and they read `GAP`.
-Any skip not declared there fails the run.
+±Inf). The `gaps elixir` block in
+[`appdata/cases/.serify`](appdata/cases/.serify) declares them, so the runner
+never sends them to Elixir and they read `GAP`. Any skip not declared in a gaps
+block fails the run.

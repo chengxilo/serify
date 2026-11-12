@@ -11,7 +11,7 @@ defmodule Worker do
   carrying its own schema binding and byte layout.
 
   Every type is registered. Two telemetry cases carry NaN and ±Inf, which no
-  BEAM float can hold; examples/appdata/cases/gaps/elixir.yaml declares them,
+  BEAM float can hold; the gaps elixir block in examples/appdata/cases/.serify declares them,
   so the runner never sends them here.
   """
 

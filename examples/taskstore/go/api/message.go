@@ -9,13 +9,13 @@ import "encoding/binary"
 // the only two the conformance suite tests. Everything else in this package is
 // reachable from one of them.
 
-// Request is one request frame: `Request` in cases/taskstore.serify.
+// Request is one request frame: `Request` in cases/.serify.
 type Request struct {
 	RequestID uint32 `serify:"request_id"`
 	Op        Op     `serify:"op"`
 }
 
-// Response is one response frame: `Response` in cases/taskstore.serify. RequestID echoes the
+// Response is one response frame: `Response` in cases/.serify. RequestID echoes the
 // request's, so a client that has several in flight can tell them apart.
 type Response struct {
 	RequestID uint32 `serify:"request_id"`

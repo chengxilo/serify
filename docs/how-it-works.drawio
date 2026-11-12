@@ -4,7 +4,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="cases" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;verticalAlign=top;fontFamily=Helvetica;fontSize=14;fontStyle=1;fontColor=#1a1a1a;fillColor=#f5f5f5;strokeColor=#999999;dashed=1;spacingTop=4;" value="Case Definition (customer.yaml)" vertex="1">
+        <mxCell id="cases" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;verticalAlign=top;fontFamily=Helvetica;fontSize=14;fontStyle=1;fontColor=#1a1a1a;fillColor=#f5f5f5;strokeColor=#999999;dashed=1;spacingTop=4;" value="Case Definition (customer.serify)" vertex="1">
           <mxGeometry height="560" width="350" x="110" y="60" as="geometry" />
         </mxCell>
         <mxCell id="cases-fields" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;align=left;verticalAlign=top;fontFamily=Courier New;fontSize=12;fontColor=#1a1a1a;fillColor=#fff2cc;strokeColor=#d6b656;spacing=8;spacingTop=2;" value="fields:&lt;br&gt;&amp;nbsp;&amp;nbsp;- customer_id: uint64&lt;br&gt;&amp;nbsp;&amp;nbsp;- email: string&lt;br&gt;&amp;nbsp;&amp;nbsp;- age: uint8&lt;br&gt;&amp;nbsp;&amp;nbsp;- fraud_score: float32&lt;br&gt;&amp;nbsp;&amp;nbsp;- pin: array&amp;lt;uint8,4&amp;gt;&lt;br&gt;&amp;nbsp;&amp;nbsp;- referral_code: optional&amp;lt;string&amp;gt;" vertex="1">

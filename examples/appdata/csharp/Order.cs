@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+// `OrderRecord` mirrors Order in examples/appdata/cases/.serify — a placed order.
 //
-// `LineItem` mirrors its declaration in appdata.serify, and itself nests
+// `LineItem` mirrors its declaration in .serify, and itself nests
 // money — so any type using it exercises struct-inside-struct. `Address` and
 // `Money` come from Customer.cs, as they do in the Go worker.
 //
@@ -15,7 +15,7 @@
 //
 // An enum needs nothing from the binding: it travels as its variant *name*, so
 // the property is a plain string. The u8 ordinal in the layout is this worker's
-// own choice, which is why Statuses has to match the case file's declaration
+// own choice, which is why Statuses has to match the declaration
 // order.
 //
 // Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
@@ -68,7 +68,7 @@ internal sealed class LineItem
 [SerifyModel]
 internal sealed class OrderRecord
 {
-    /// <summary>Declaration order of `OrderStatus` in cases/appdata.serify.</summary>
+    /// <summary>Declaration order of `OrderStatus` in cases/.serify.</summary>
     private static readonly string[] Statuses =
         ["pending", "paid", "shipped", "delivered", "cancelled"];
 
@@ -111,7 +111,7 @@ internal sealed class OrderRecord
         BinaryPrimitives.WriteInt64LittleEndian(buf, CreatedAt);
         ms.Write(buf);
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         var ord = Array.IndexOf(Statuses, Status);
         if (ord < 0) throw new InvalidOperationException($"unknown order status \"{Status}\"");
         ms.WriteByte((byte)ord);

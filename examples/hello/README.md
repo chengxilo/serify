@@ -4,8 +4,8 @@ One type, one format, three workers. Start here.
 
 ```
 hello/
-├── cases/user.serify    the type, shared by every worker
-├── cases/user.yaml      the test data
+├── cases/.serify        the type, shared by every worker
+├── cases/user.serify    the test data
 ├── go/main.go           the reference worker
 ├── python/worker.py
 └── rust/src/main.rs
@@ -28,7 +28,7 @@ serify run --cases examples/hello/cases examples/hello/go examples/hello/python 
 ```
 
 Each worker serializes every case, and its bytes are compared with go's (the
-reference, named in `cases/_config.yaml`). Each worker also decodes go's bytes
+reference, named in the suite block of `cases/.serify`). Each worker also decodes go's bytes
 back into the case's values.
 
 ## What a worker contains
@@ -36,7 +36,7 @@ back into the case's values.
 Each worker has three parts:
 
 1. **The type**, `User`, with an annotation that maps its fields to the
-   `User` in `cases/user.serify`: struct tags in Go, `@serify_model` in Python,
+   `User` in `cases/.serify`: struct tags in Go, `@serify_model` in Python,
    `#[derive(SerifyModel)]` in Rust.
 2. **Its byte layout**, `marshal`/`unmarshal`. serify does not prescribe a
    layout. It checks that every worker produces the same one.

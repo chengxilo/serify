@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+//! `OrderRecord` mirrors Order in examples/appdata/cases/.serify — a placed order.
 //!
-//! `LineItem` mirrors its declaration in appdata.serify, and itself nests
+//! `LineItem` mirrors its declaration in .serify, and itself nests
 //! money — so any type using it exercises struct-inside-struct. `Address` and
 //! `Money` come from common.rs, as they do in the Go worker.
 //!
@@ -13,7 +13,7 @@
 //!
 //! An enum needs nothing from the derive: it travels as its variant *name*, so
 //! the field is a plain `String`. The u8 ordinal in the layout is this worker's
-//! own choice, which is why STATUSES has to match the case file's declaration
+//! own choice, which is why STATUSES has to match the declaration
 //! order.
 //!
 //! Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
@@ -25,7 +25,7 @@ use serify::SerifyModel;
 use crate::common::{append_address, append_money, read_address, read_money, Address, Money};
 use crate::wire::{append_len_str, read_bytes, read_len_str};
 
-/// Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
+/// Declaration order of `OrderStatus` in examples/appdata/cases/.serify.
 const STATUSES: [&str; 5] = ["pending", "paid", "shipped", "delivered", "cancelled"];
 
 #[derive(SerifyModel)]
@@ -62,7 +62,7 @@ impl OrderRecord {
         buf.extend_from_slice(&self.customer_id.to_le_bytes());
         buf.extend_from_slice(&self.created_at.to_le_bytes());
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         let ord = STATUSES
             .iter()
             .position(|s| *s == self.status)

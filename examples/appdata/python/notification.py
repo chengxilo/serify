@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`NotificationRecord` mirrors Notification in examples/appdata/cases/appdata.serify, whose
+"""`NotificationRecord` mirrors Notification in examples/appdata/cases/.serify, whose
 `channel` field is a `sum`.
 
 Python has no `enum` with payloads, but a union of dataclasses is its sum type,
@@ -56,7 +56,7 @@ class NotificationRecord:
     def marshal(self) -> bytes:
         buf = bytearray(struct.pack("<I", self.notification_id))
 
-        # The tag ordinal is the variant's position in the case file's sum,
+        # The tag ordinal is the arm's position in the sum's declaration,
         # which is the declaration order of the four arms above.
         match self.channel:
             case Silent():

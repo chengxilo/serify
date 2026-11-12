@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `SignalCapture` mirrors Signals in examples/appdata/cases/appdata.serify, which uses every scalar
+ * `SignalCapture` mirrors Signals in examples/appdata/cases/.serify, which uses every scalar
  * the schema allows as a list element.
  *
  * TypeScript element types are erased at runtime, so the binding cannot tell a
@@ -138,7 +138,7 @@ export class SignalCapture {
       parts.push(b);
     }
 
-    // enum: a u8 ordinal, the variant's position in the case file.
+    // enum: a u8 ordinal, the arm's position in its declaration.
     parts.push(Buffer.from([SIGNAL_MODES.indexOf(this.mode)]));
 
     return Buffer.concat(parts);

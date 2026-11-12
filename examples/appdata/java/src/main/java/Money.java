@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 import io.serify.WorkerLib;
 
-/** Mirrors Money in examples/appdata/cases/appdata.serify, nested in customer and order. */
+/** Mirrors Money in examples/appdata/cases/.serify, nested in customer and order. */
 @WorkerLib.SerifyModel
 public final class Money {
 

@@ -3,7 +3,7 @@
 
 defmodule NotificationRecord do
   @moduledoc """
-  Mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel` field is a `sum`.
+  Mirrors Notification in examples/appdata/cases/.serify, whose `channel` field is a `sum`.
 
   Elixir has no sum type to declare, and needs none — a tagged tuple already
   *is* a tag and a payload, so `serify_field(:channel, :sum)` is the whole
@@ -25,7 +25,7 @@ defmodule NotificationRecord do
   serify_field(:urgent, :bool)
 
   def marshal(%__MODULE__{} = n) do
-    # The tag ordinal is the variant's position in the case file's sum.
+    # The tag ordinal is the arm's position in the sum's declaration.
     tagged =
       case n.channel do
         :silent -> <<0>>

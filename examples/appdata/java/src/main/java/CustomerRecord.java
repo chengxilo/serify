@@ -19,7 +19,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
+ * Mirrors Customer in examples/appdata/cases/.serify — a store account.
  *
  * The suite's only type with two formats: `binary` is a layout written
  * by hand below, `json` goes through Jackson. Both declare

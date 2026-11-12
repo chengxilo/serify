@@ -13,7 +13,7 @@ import java.util.Map;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors Telemetry in examples/appdata/cases/appdata.serify — one reading from a field device.
+ * Mirrors Telemetry in examples/appdata/cases/.serify — one reading from a field device.
  *
  * <p>This is the type that covers the corners the other examples do not: a
  * {@code uint128} address, two differently shaped fixed arrays, the suite's only

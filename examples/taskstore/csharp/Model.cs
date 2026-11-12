@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-// The records the server stores and sends. Each mirrors the case file of the
+// The records the server stores and sends. Each mirrors the declaration of the
 // same name and owns its own byte layout.
 //
 // [SerifyModel] plus one [SerifyField] per property is the entire schema
@@ -15,15 +15,15 @@ using Serify;
 
 internal static class Enums
 {
-    /// <summary>Declaration order of `Priority` in cases/taskstore.serify.</summary>
+    /// <summary>Declaration order of `Priority` in cases/.serify.</summary>
     internal static readonly string[] Priorities = { "low", "normal", "high" };
 
-    /// <summary>Declaration order of `ErrorCode` in cases/taskstore.serify.</summary>
+    /// <summary>Declaration order of `ErrorCode` in cases/.serify.</summary>
     internal static readonly string[] ErrorCodes = { "not_found", "invalid", "conflict" };
 }
 
 /// <summary>
-/// A stored task: `Task` in cases/taskstore.serify.
+/// A stored task: `Task` in cases/.serify.
 ///
 /// Named TaskItem rather than Task because ImplicitUsings brings in
 /// System.Threading.Tasks. The class name never reaches the wire — the schema
@@ -62,7 +62,7 @@ internal sealed class TaskItem
 }
 
 /// <summary>
-/// A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
+/// A task the server has not assigned an id to yet: `Draft` in cases/.serify.
 /// </summary>
 [SerifyModel]
 internal sealed class Draft
@@ -89,7 +89,7 @@ internal sealed class Draft
     };
 }
 
-/// <summary>The body of a list response: `TaskPage` in cases/taskstore.serify.</summary>
+/// <summary>The body of a list response: `TaskPage` in cases/.serify.</summary>
 [SerifyModel]
 internal sealed class TaskPage
 {
@@ -112,7 +112,7 @@ internal sealed class TaskPage
     }
 }
 
-/// <summary>A failed request: `ApiError` in cases/taskstore.serify.</summary>
+/// <summary>A failed request: `ApiError` in cases/.serify.</summary>
 [SerifyModel]
 internal sealed class ApiError
 {

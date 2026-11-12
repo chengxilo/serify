@@ -8,7 +8,7 @@ import (
 	"math/big"
 )
 
-// LedgerEntry mirrors Ledger in examples/appdata/cases/appdata.serify. Go has no native 128-bit
+// LedgerEntry mirrors Ledger in examples/appdata/cases/.serify. Go has no native 128-bit
 // integer, so the two int128 fields are *big.Int — the only representation that
 // holds the full range (the suite's boundary case carries ±2^127).
 //

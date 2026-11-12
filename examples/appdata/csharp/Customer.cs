@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// `CustomerRecord` mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
+// `CustomerRecord` mirrors Customer in examples/appdata/cases/.serify — a store account.
 //
-// `Address` and `Money` mirror their declarations in appdata.serify;
+// `Address` and `Money` mirror their declarations in .serify;
 // Order.cs reuses both, as the Go worker does.
 //
 // The suite's only type with two formats: `binary` is a layout written

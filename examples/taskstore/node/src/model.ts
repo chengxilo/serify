@@ -3,7 +3,7 @@
 
 
 /**
- * The records the server stores and sends. Each mirrors the case file of the
+ * The records the server stores and sends. Each mirrors the declaration of the
  * same name and owns its own byte layout.
  *
  * `@Serify.Model()` plus one `@Serify.field()` per property is the entire schema
@@ -16,13 +16,13 @@ import { Serify } from '@chengxilo/serify';
 
 import { Reader, putEnum, putOptionalI64, putStr, putTags, putU32, putU64 } from './wire';
 
-/** Declaration order of `Priority` in cases/taskstore.serify. */
+/** Declaration order of `Priority` in cases/.serify. */
 export const PRIORITIES = ['low', 'normal', 'high'] as const;
 
-/** Declaration order of `ErrorCode` in cases/taskstore.serify. */
+/** Declaration order of `ErrorCode` in cases/.serify. */
 export const ERROR_CODES = ['not_found', 'invalid', 'conflict'] as const;
 
-/** A stored task: `Task` in cases/taskstore.serify. */
+/** A stored task: `Task` in cases/.serify. */
 @Serify.Model()
 export class Task {
   @Serify.field() id = 0n;
@@ -55,7 +55,7 @@ export class Task {
   }
 }
 
-/** A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify. */
+/** A task the server has not assigned an id to yet: `Draft` in cases/.serify. */
 @Serify.Model()
 export class Draft {
   @Serify.field() title = '';
@@ -82,7 +82,7 @@ export class Draft {
   }
 }
 
-/** The body of a list response: `TaskPage` in cases/taskstore.serify. */
+/** The body of a list response: `TaskPage` in cases/.serify. */
 @Serify.Model()
 export class TaskPage {
   @Serify.field({ model: Task }) items: Task[] = [];
@@ -105,7 +105,7 @@ export class TaskPage {
   }
 }
 
-/** A failed request: `ApiError` in cases/taskstore.serify. */
+/** A failed request: `ApiError` in cases/.serify. */
 @Serify.Model()
 export class ApiError {
   @Serify.field() code = 'not_found';

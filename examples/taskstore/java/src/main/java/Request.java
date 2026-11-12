@@ -7,7 +7,7 @@ import io.serify.WorkerLib.SerifyField;
 
 import java.io.ByteArrayOutputStream;
 
-/** One request frame: {@code Request} in cases/taskstore.serify. */
+/** One request frame: {@code Request} in cases/.serify. */
 @WorkerLib.SerifyModel
 public final class Request {
     @SerifyField("request_id") public int requestId;
@@ -17,7 +17,7 @@ public final class Request {
         var out = new ByteArrayOutputStream();
         Wire.putU32(out, requestId);
 
-        // The tag ordinal is the arm's position in the case file's sum, which is
+        // The tag ordinal is the arm's position in the sum's declaration, which is
         // the declaration order in Op.java.
         //
         // An if/else chain rather than a switch: pattern matching for switch is

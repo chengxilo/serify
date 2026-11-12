@@ -1,9 +1,9 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+"""`OrderRecord` mirrors Order in examples/appdata/cases/.serify — a placed order.
 
-`LineItem` mirrors its declaration in appdata.serify, and itself nests
+`LineItem` mirrors its declaration in .serify, and itself nests
 money — so any type using it exercises struct-inside-struct. `Address` and
 `Money` come from customer.py, as they do in the Go worker.
 
@@ -13,7 +13,7 @@ exercises end to end: an `enum`, a `list<struct>`, a `map<string,struct>` and an
 
 An enum needs nothing from the library: it travels as its variant *name*, so the
 model holds a plain `str`. The u8 ordinal below is this worker's own byte-layout
-choice, which is why _STATUSES has to match the case file's declaration order.
+choice, which is why _STATUSES has to match the declaration order.
 
 Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
 """
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from customer import Address, Money, pack_str, unpack_str
 from serify import serify_model
 
-# Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify.
+# Declaration order of `OrderStatus` in examples/appdata/cases/.serify.
 _STATUSES = ["pending", "paid", "shipped", "delivered", "cancelled"]
 
 
@@ -75,7 +75,7 @@ class OrderRecord:
         buf = bytearray()
         buf += struct.pack('<QQq', self.order_id, self.customer_id, self.created_at)
 
-        # enum: a u8 ordinal, the variant's position in the case file.
+        # enum: a u8 ordinal, the arm's position in its declaration.
         buf += struct.pack('<B', _STATUSES.index(self.status))
 
         buf += struct.pack('<I', len(self.items))

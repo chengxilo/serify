@@ -60,7 +60,7 @@ class Failed
     public function __construct(public ApiError $value = new ApiError()) {}
 }
 
-/** One request frame: `Request` in cases/taskstore.serify. */
+/** One request frame: `Request` in cases/.serify. */
 #[SerifyModel]
 class Request
 {
@@ -74,7 +74,7 @@ class Request
 
     public function marshal(): string
     {
-        // The tag ordinal is the arm's position in the case file's sum, which is
+        // The tag ordinal is the arm's position in the sum's declaration, which is
         // the declaration order above.
         return pack('V', $this->requestId) . match (true) {
             $this->op instanceof ListAll => pack('C', 0),  // a unit variant is nothing but its tag
@@ -103,7 +103,7 @@ class Request
 }
 
 /**
- * One response frame: `Response` in cases/taskstore.serify. `$requestId` echoes the request's, so
+ * One response frame: `Response` in cases/.serify. `$requestId` echoes the request's, so
  * a client with several in flight can tell them apart.
  */
 #[SerifyModel]

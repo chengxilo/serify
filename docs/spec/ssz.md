@@ -54,13 +54,14 @@ pair.
      serify writes `bits` as a string of `0` and `1`.
 
    The cases run to thousands per fork. Reading the vector directory directly,
-   rather than generating YAML from it, is worth weighing when the importer is
+   rather than generating `.serify` text from it, is worth weighing when the importer is
    built.
 3. **The root as a format.** `hash_tree_root` is not an encoding to round-trip,
    but serify treats a format as an opaque function, so a serialize-only format
    `ssz_root`, whose output is the 32-byte root and whose expected bytes come
    from `roots.yaml`, fits without new concepts. Its missing direction is
-   declared in `gaps/<lang>.yaml` under `operations: deserialize`.
+   declared as a gap, `deserialize SszRoot: "…"`, in each language's gaps
+   block.
 4. **Libraries.** `int` and `bits` land in Go, Rust, Java and Node first: those
    are the languages of Prysm, Lighthouse, Teku and Lodestar. Nimbus is written
    in Nim, which serify does not support.

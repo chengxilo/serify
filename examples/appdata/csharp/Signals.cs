@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+// SignalCapture mirrors Signals in examples/appdata/cases/.serify,
 // which uses every scalar the schema allows as a list element.
 //
 // C# has a distinct array type for each of them, so every field is the obvious
@@ -119,7 +119,7 @@ internal sealed class SignalCapture
         if (DroppedFrames is null) { ms.WriteByte(0); }
         else { ms.WriteByte(1); BinaryPrimitives.WriteUInt32LittleEndian(buf, DroppedFrames.Value); ms.Write(buf[..4]); }
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         ms.WriteByte((byte)Array.IndexOf(Modes, Mode));
 
         return ms.ToArray();

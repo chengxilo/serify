@@ -3,7 +3,7 @@
 
 
 /**
- * The operation a request asks for: the {@code Op} sum in cases/taskstore.serify.
+ * The operation a request asks for: the {@code Op} sum in cases/.serify.
  *
  * <p>Java's sum type is a sealed interface, and that is all the binding needs:
  * {@code permits} names the arms and each arm's record components give its

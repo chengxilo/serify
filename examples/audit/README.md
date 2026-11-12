@@ -159,7 +159,7 @@ nothing to alias in an empty string and nothing to release in an empty buffer,
 so the unsafe code runs and reports nothing.
 
 This is the argument for running `--audit` over a real case list rather than one
-hand-picked frame. Had `examples/audit/cases/frame.yaml` carried only the
+hand-picked frame. Had `examples/audit/cases/frame.serify` carried only the
 `empty` case, this whole example would be green and say nothing at all.
 
 ## What the tests cover
@@ -184,9 +184,8 @@ this format on this data".
 ```text
 audit/
   cases/
-    _config.yaml   go leads; three formats
-    frame.serify   the one type
-    frame.yaml     four cases, one layout
+    .serify        go leads; three formats; the one type
+    frame.serify   four cases, one layout
   go/
     wire.go        the layout, shared by all three formats
     codec.go       the Frame model and the three codecs — the subject

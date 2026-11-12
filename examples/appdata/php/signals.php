@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+ * SignalCapture mirrors Signals in examples/appdata/cases/.serify,
  * which uses every scalar the schema allows as a list element.
  *
  * PHP's `array` says nothing about its elements, so the binding stores each list
@@ -85,7 +85,7 @@ class SignalCapture
             $out .= pack('C', 1) . pack('V', $this->droppedFrames);
         }
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         $out .= pack('C', array_search($this->mode, self::MODES, true));
 
         return $out;

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel`
+ * NotificationRecord mirrors Notification in examples/appdata/cases/.serify, whose `channel`
  * field is a `sum`.
  *
  * PHP has no enum with payloads, but a property union type is its sum type, and
@@ -56,7 +56,7 @@ class NotificationRecord
     {
         $out = pack('V', $this->notificationId);
 
-        // The tag ordinal is the variant's position in the case file's sum,
+        // The tag ordinal is the arm's position in the sum's declaration,
         // which is the declaration order of the four arms above.
         $out .= match (true) {
             $this->channel instanceof Silent  => pack('C', 0), // a unit variant is nothing but its tag

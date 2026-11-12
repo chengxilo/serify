@@ -3,7 +3,7 @@
 
 use serify::{run_suite, Format, SerifyModel, Suite, Type};
 
-/// Each field names a field of User in ../cases/user.serify.
+/// Each field names a field of User in ../cases/.serify.
 #[derive(SerifyModel)]
 struct User {
     id: u32,

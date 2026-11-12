@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// LedgerEntry mirrors Ledger in examples/appdata/cases/appdata.serify.
+// LedgerEntry mirrors Ledger in examples/appdata/cases/.serify.
 //
 // The SERIFY_* macros are the entire schema binding — nothing here calls a
 // get_*/set_* accessor. Everything else is the byte layout.

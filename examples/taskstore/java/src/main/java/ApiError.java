@@ -7,7 +7,7 @@ import io.serify.WorkerLib.SerifyField;
 
 import java.io.ByteArrayOutputStream;
 
-/** A failed request: {@code ApiError} in cases/taskstore.serify. */
+/** A failed request: {@code ApiError} in cases/.serify. */
 @WorkerLib.SerifyModel
 public final class ApiError {
     @SerifyField public String code = "not_found";

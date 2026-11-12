@@ -18,11 +18,11 @@ import (
 //
 //	u8/u32/u64   fixed width, little-endian
 //	string       u32 byte length, then the UTF-8 bytes
-//	enum         u8 ordinal — the variant's position in the case file's enum
+//	enum         u8 ordinal — the arm's position in the enum's declaration
 //	optional<T>  u8 presence flag (0 = absent, 1 = present), then T if present
 //	list<T>      u32 element count, then each element
 //	struct       its fields back to back, in schema order
-//	sum          u8 tag ordinal (declaration order in the case file), then the
+//	sum          u8 tag ordinal (declaration order in .serify), then the
 //	             active variant's payload — nothing at all for a unit variant
 //
 // Nothing here holds a map, so every type in this suite declares `oracle: bytes`
@@ -82,7 +82,7 @@ func readU64(b []byte) (uint64, []byte, error) {
 //
 // An enum travels through serify as its *name*; the ordinal is this codec's own
 // byte-layout choice, so the variants slice must list them in the same order as
-// the case file.
+// the enum's declaration.
 func appendEnum(buf []byte, variants []string, name string) ([]byte, error) {
 	for i, v := range variants {
 		if v == name {

@@ -117,7 +117,7 @@ Each schema field:
 | `fields` | array | Nested schema for struct/list\<struct\>/map\<K,struct\> |
 | `key_type` | string | Map key type (e.g. `"string"`) |
 | `variants` | array | Arms of a `sum<...>`; absent for every other type |
-| `tags` | object | Arbitrary metadata from case files |
+| `tags` | object | Arbitrary metadata from the suite |
 
 Each entry in `variants`:
 
@@ -334,36 +334,33 @@ own byte encoding.
 ## Comparison oracles
 
 How a worker's serialize output is judged is declared per **(type, format)**, in
-the type's own `formats:` list. Declaring it is **mandatory** — there is no
+the `formats:` line of the type's test. Declaring it is **mandatory** — there is no
 default, because the choice decides whether a disagreement between two workers
 is a failure or is allowed wire freedom, and that is not something a file should
 pick silently.
 
-```yaml
-# customer.yaml — holds a map<K,V>, so entry order is free
-formats:
-  - name: binary
-    oracle: semantic
+```
+test Customer {
+  formats: binary(semantic)    // holds a map<K,V>, so entry order is free
+}
 
-# ledger.yaml — no map; byte parity across all nine languages
-formats:
-  - name: binary
-    oracle: bytes
+test Ledger {
+  formats: binary(bytes)       // no map; byte parity across all nine languages
+}
 ```
 
-Note that both files name `binary` and resolve it differently. The oracle is a
+Note that both tests name `binary` and resolve it differently. The oracle is a
 property of the *pair*, not of the format name: one type holding a map wants
-`semantic` for a format that a map-free sibling needs on `bytes`. A suite-level
-`oracle:` could not express that, and declaring one in `_config.yaml` is an
-error rather than a silently-ignored setting.
+`semantic` for a format that a map-free sibling needs on `bytes`, so a format
+declaration carries no oracle.
 
-The suite's `<cases>/_config.yaml` declares only the format-name *universe*
-every type must pick from (plus `reference_language`):
+The suite's `.serify` declares the formats every test picks from, and the
+reference:
 
-```yaml
-# _config.yaml
-reference_language: go
-formats: [binary, json]
+```
+suite { reference: go }
+format binary
+format json
 ```
 
 | Oracle | How the verdict is reached | Use it for |
@@ -474,7 +471,7 @@ needs no special syntax:
 Two deliberate differences from protobuf's `oneof`: unit variants are allowed,
 where protobuf requires every arm to have a type; and a serify `sum` carries
 **exactly one** variant, where a protobuf `oneof` also has a "none set" state. A
-case file that names zero variants (or two) is a load error, not a default.
+case value that names zero arms (or two) is a load error, not a default.
 (protobuf's `oneof` is also a field-grouping within a message, not a reusable
 named type — a serify `sum` is a first-class type you declare once and reference
 by name.)
