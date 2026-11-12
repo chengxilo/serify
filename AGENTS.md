@@ -424,6 +424,9 @@ go run ./cmd/serify run --ref rust --cases examples/appdata/cases examples/appda
 #                      any other SKIP fails the run, gaps directory or not. That is
 #                      the only thing standing between a worker that honestly declines
 #                      a type and one that quietly declines everything.
+#                      Exception: a format marked `fault: true` (serify's own audit
+#                      fixtures only; it exists to inject a fault) may be skipped by a
+#                      language that cannot commit the fault. That reads plain SKIP.
 
 # Re-render a saved results CSV as the same table (offline, no workers)
 go run ./cmd/serify table out.csv

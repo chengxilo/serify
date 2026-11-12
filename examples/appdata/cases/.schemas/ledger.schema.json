@@ -134,6 +134,9 @@
       "items": {
         "additionalProperties": false,
         "properties": {
+          "fault": {
+            "type": "boolean"
+          },
           "name": {
             "enum": [
               "binary",

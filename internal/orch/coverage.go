@@ -30,13 +30,21 @@ func isCascadeSkip(res report.Result) bool {
 // A SKIP alone does not fail a run, so a renamed type, a dropped registration
 // or a typo'd entry would turn green. Here each one is settled:
 //
-//	declared        -> GAP, carrying the declared reason
-//	undeclared      -> FAIL (coverage regressed, or the gap was never declared)
-//	declared, unused -> WARN (stale entry, delete it)
+//	declared                 -> GAP, carrying the declared reason
+//	undeclared, fault format -> SKIP: the language cannot commit that fault
+//	undeclared               -> FAIL (coverage regressed, or the gap was never declared)
+//	declared, unused         -> WARN (stale entry, delete it)
 //
 // A language with no gaps file is expected to cover everything. Case gaps never
 // reach this check: Run does not send those cases at all.
-func CheckGaps(rep *report.Report, gaps map[string]conf.Gaps) {
+func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps) {
+	faults := map[string]bool{} // "type/format"
+	for _, ty := range set.Types {
+		for f := range ty.Faults {
+			faults[ty.Name+"/"+f] = true
+		}
+	}
+
 	used := map[string]map[string]bool{} // lang → declared entry → seen
 	mark := func(lang, entry string) {
 		if used[lang] == nil {
@@ -55,6 +63,9 @@ func CheckGaps(rep *report.Report, gaps map[string]conf.Gaps) {
 				}
 				g := gaps[lang]
 				reason, ok := g.SkipReason(typeName, format, op)
+				if !ok && faults[typeName+"/"+format] {
+					continue
+				}
 				if !ok {
 					res.Status = report.StatusFail
 					res.Detail = fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): declare it with a reason "+

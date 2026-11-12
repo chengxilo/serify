@@ -121,6 +121,10 @@ type CasesFile struct {
 	// format name is shared by map-bearing and map-free types, which want
 	// opposite verdicts.
 	Oracles map[string]string
+	// Faults holds the formats that exist only to inject a fault for --audit
+	// (`fault: true`). A worker that cannot commit the fault does not register
+	// the format, and that skip is harmless, so it does not need declaring.
+	Faults map[string]bool
 }
 
 // OracleFor returns the comparison oracle this type declared for a format.
@@ -249,7 +253,11 @@ func loadCaseFile(path string, s *idl.Schema) (*CasesFile, error) {
 
 	formats := make([]string, len(tmp.Formats))
 	oracles := make(map[string]string, len(tmp.Formats))
+	faults := map[string]bool{}
 	for i, f := range tmp.Formats {
+		if f.Fault {
+			faults[f.Name] = true
+		}
 		if f.Oracle == "" {
 			return nil, fmt.Errorf(
 				"%s: format %q must declare an oracle (%q or %q):\n  formats:\n    - name: %s\n      oracle: %s",
@@ -269,6 +277,7 @@ func loadCaseFile(path string, s *idl.Schema) (*CasesFile, error) {
 		Path:     path,
 		Formats:  formats,
 		Oracles:  oracles,
+		Faults:   faults,
 		Root:     root,
 		Schema:   schema,
 		Cases:    cases,
@@ -427,6 +436,10 @@ const (
 type FormatSpec struct {
 	Name   string
 	Oracle string
+	// Fault marks a format that exists only to inject a fault for --audit, as
+	// serify's own audit fixtures do. A language that cannot commit the fault
+	// skips it, harmlessly.
+	Fault bool
 }
 
 // UnmarshalYAML accepts either a scalar (bare format name — no oracle, which
@@ -439,6 +452,7 @@ func (f *FormatSpec) UnmarshalYAML(node *yaml.Node) error {
 	var tmp struct {
 		Name   string `yaml:"name"`
 		Oracle string `yaml:"oracle"`
+		Fault  bool   `yaml:"fault"`
 	}
 	if err := node.Decode(&tmp); err != nil {
 		return err
@@ -446,7 +460,7 @@ func (f *FormatSpec) UnmarshalYAML(node *yaml.Node) error {
 	if tmp.Name == "" {
 		return fmt.Errorf("format entry: missing name")
 	}
-	f.Name, f.Oracle = tmp.Name, tmp.Oracle
+	f.Name, f.Oracle, f.Fault = tmp.Name, tmp.Oracle, tmp.Fault
 	return nil
 }
 

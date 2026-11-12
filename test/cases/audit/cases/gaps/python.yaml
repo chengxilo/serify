@@ -5,7 +5,6 @@ formats:
   audit/zero-copy: >-
     the deserializer is handed a bytes copy of the input, so nothing it returns
     can view the buffer serify flips
-  audit/list-zero-copy: a str decoded from bytes is a copy, so no tag can view the input
   audit_model/zero-copy: >-
     the deserializer is handed a bytes copy of the input, so no model field can
     view the buffer serify flips

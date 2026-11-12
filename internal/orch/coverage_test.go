@@ -42,7 +42,7 @@ func TestCheckGaps_DeclaredBecomesGap(t *testing.T) {
 		skipAt("frame/handoff/typical", report.OpSerialize),
 		skipAt("get_stream/binary/numeric_1", report.OpDeserialize),
 	)
-	CheckGaps(rep, map[string]conf.Gaps{
+	CheckGaps(rep, &conf.CasesSet{}, map[string]conf.Gaps{
 		lang.Go: {
 			Types:      map[string]string{"wire_name": "no codec"},
 			Formats:    map[string]string{"frame/handoff": "needs unsafe"},
@@ -64,7 +64,7 @@ func TestCheckGaps_UndeclaredFails(t *testing.T) {
 		"no gaps file":        {},
 	} {
 		rep := skipReport(t, skipAt("get_client/binary/client_1", report.OpSerialize))
-		CheckGaps(rep, gaps)
+		CheckGaps(rep, &conf.CasesSet{}, gaps)
 		assert.False(t, rep.Success(), "%s: an undeclared skip must fail", name)
 		assert.Contains(t, cell(rep, "get_client/binary/client_1", report.OpSerialize).Detail, "gaps/go.yaml")
 	}
@@ -76,7 +76,7 @@ func TestCheckGaps_EntriesDoNotLeak(t *testing.T) {
 		skipAt("frame/safe/typical", report.OpSerialize),
 		skipAt("message_header/binary/simple", report.OpDeserialize),
 	)
-	CheckGaps(rep, map[string]conf.Gaps{lang.Go: {
+	CheckGaps(rep, &conf.CasesSet{}, map[string]conf.Gaps{lang.Go: {
 		Formats:    map[string]string{"frame/handoff": "x"},
 		Operations: map[string]map[string]string{report.OpDeserialize: {"get_stream": "x"}},
 	}})
@@ -93,7 +93,7 @@ func TestCheckGaps_CascadeSkipsExempt(t *testing.T) {
 			TestID: "wrong/binary/hang", Language: lang.Go, Operation: report.OpDeserialize,
 			Status: report.StatusSkip, Detail: detail,
 		})
-		CheckGaps(rep, map[string]conf.Gaps{})
+		CheckGaps(rep, &conf.CasesSet{}, map[string]conf.Gaps{})
 		assert.True(t, rep.Success(), "detail %q: cascade skips are not coverage gaps", detail)
 	}
 }
@@ -105,7 +105,7 @@ func TestCheckGaps_StaleDeclarationWarns(t *testing.T) {
 		TestID: "get_client/binary/client_1", Language: lang.Go,
 		Operation: report.OpSerialize, Status: report.StatusPass,
 	})
-	CheckGaps(rep, map[string]conf.Gaps{
+	CheckGaps(rep, &conf.CasesSet{}, map[string]conf.Gaps{
 		lang.Go:     {Types: map[string]string{"wire_name": "x"}},
 		lang.Elixir: {Types: map[string]string{"wire_name": "x"}},
 	})
@@ -130,4 +130,16 @@ func TestWithoutCaseGaps(t *testing.T) {
 
 	active = withoutCaseGaps(rep, "telemetry/binary/zero", []string{lang.Go, lang.Elixir}, gaps)
 	assert.Equal(t, []string{lang.Go, lang.Elixir}, active)
+}
+
+// A fault format exists only to inject a fault for --audit; a language that
+// cannot commit it skips it, and that needs no declaration.
+func TestCheckGaps_FaultFormatSkipIsHarmless(t *testing.T) {
+	rep := skipReport(t, skipAt("audit/value-mutating/basic", report.OpSerialize),
+		skipAt("audit/clean/basic", report.OpSerialize))
+	set := &conf.CasesSet{Types: []*conf.CasesFile{{Name: "audit", Faults: map[string]bool{"value-mutating": true}}}}
+	CheckGaps(rep, set, map[string]conf.Gaps{})
+	assert.Equal(t, report.StatusSkip, cell(rep, "audit/value-mutating/basic", report.OpSerialize).Status)
+	assert.Equal(t, report.StatusFail, cell(rep, "audit/clean/basic", report.OpSerialize).Status,
+		"an ordinary format of the same type is still enforced")
 }

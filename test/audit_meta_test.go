@@ -40,14 +40,24 @@ import (
 	"github.com/chengxilo/serify/internal/testutil"
 )
 
-// auditGaps lists, per format, the languages whose worker does not register
-// it because the language cannot commit the fault through what serify hands
-// it. Each one is declared, with its reason, in test/cases/audit/cases/gaps/.
+// auditGaps lists, per format, the languages that could commit the fault but
+// whose library cannot express it yet. Each is declared, with its reason, in
+// test/cases/audit/cases/gaps/<lang>.yaml, and reads GAP.
 var auditGaps = map[string][]string{
+	"zero-copy":        {lang.CSharp, lang.Java, lang.Python},
+	"output-zero-copy": {lang.CSharp, lang.Java},
+}
+
+// auditSkipped lists, per format, the languages that cannot commit the fault
+// at all: an Elixir term is immutable, a PHP string is a value, and a decoded
+// string is a copy in Node, Java, C# and Python. Their workers do not register
+// the format, and since every format here is a `fault: true` format, that
+// skip needs no declaration.
+var auditSkipped = map[string][]string{
 	"value-mutating":   {lang.Elixir, lang.PHP},
-	"zero-copy":        {lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
+	"zero-copy":        {lang.Elixir, lang.PHP},
 	"list-zero-copy":   {lang.CSharp, lang.Elixir, lang.Java, lang.Node, lang.PHP, lang.Python},
-	"output-zero-copy": {lang.CSharp, lang.Elixir, lang.Java, lang.PHP},
+	"output-zero-copy": {lang.Elixir, lang.PHP},
 }
 
 // auditWarnings is the expected warning grid: per (format, audit op), the
@@ -138,11 +148,15 @@ var auditWarnings = []struct {
 	},
 }
 
-// auditModelGaps is auditGaps's twin for the `audit_model` type: only Go,
-// Rust, Node and C++ can hand back a model that views the input buffer instead
-// of copying it.
+// auditModelGaps and auditModelSkipped are the twins for the `audit_model`
+// type: only Go, Rust, Node and C++ can hand back a model that views the input
+// buffer instead of copying it.
 var auditModelGaps = map[string][]string{
-	"zero-copy":      {lang.CSharp, lang.Elixir, lang.Java, lang.PHP, lang.Python},
+	"zero-copy": {lang.CSharp, lang.Java, lang.Python},
+}
+
+var auditModelSkipped = map[string][]string{
+	"zero-copy":      {lang.Elixir, lang.PHP},
 	"value-mutating": {lang.Elixir},
 }
 
@@ -220,16 +234,10 @@ func TestAuditWarningsAreReported(t *testing.T) {
 		assertNoAuditRow(t, grid, "audit/clean/basic", lang)
 	}
 
-	// A format a worker declines is a declared GAP, and a declined op carries no
-	// audit rows.
-	for format, langs := range auditGaps {
-		id := "audit/" + format + "/basic"
-		for _, lang := range langs {
-			testutil.AssertCell(t, grid, id, lang, report.OpSerialize, report.StatusGap, nil)
-			testutil.AssertCell(t, grid, id, lang, report.OpDeserialize, report.StatusGap, nil)
-			assertNoAuditRow(t, grid, id, lang)
-		}
-	}
+	// A declined format reads GAP when declared, SKIP when the language cannot
+	// commit the fault, and carries no audit rows either way.
+	assertDeclined(t, grid, "audit", auditGaps, report.StatusGap)
+	assertDeclined(t, grid, "audit", auditSkipped, report.StatusSkip)
 
 	for _, exp := range auditWarnings {
 		id := "audit/" + exp.format + "/basic"
@@ -237,8 +245,8 @@ func TestAuditWarningsAreReported(t *testing.T) {
 			switch {
 			case slices.Contains(exp.warn, lang):
 				testutil.AssertCell(t, grid, id, lang, exp.op, report.StatusWarn, ptr(exp.detail))
-			case slices.Contains(auditGaps[exp.format], lang):
-				// Already asserted GAP above.
+			case slices.Contains(auditGaps[exp.format], lang), slices.Contains(auditSkipped[exp.format], lang):
+				// Already asserted above.
 			default:
 				assertNoAuditOp(t, grid, id, lang, exp.op, exp.why)
 			}
@@ -252,14 +260,8 @@ func TestAuditWarningsAreReported(t *testing.T) {
 			assertNoAuditRow(t, grid, "audit_model/clean/basic", lang)
 		}
 
-		for format, langs := range auditModelGaps {
-			id := "audit_model/" + format + "/basic"
-			for _, lang := range langs {
-				testutil.AssertCell(t, grid, id, lang, report.OpSerialize, report.StatusGap, nil)
-				testutil.AssertCell(t, grid, id, lang, report.OpDeserialize, report.StatusGap, nil)
-				assertNoAuditRow(t, grid, id, lang)
-			}
-		}
+		assertDeclined(t, grid, "audit_model", auditModelGaps, report.StatusGap)
+		assertDeclined(t, grid, "audit_model", auditModelSkipped, report.StatusSkip)
 
 		for _, exp := range auditModelWarnings {
 			id := "audit_model/" + exp.format + "/basic"
@@ -267,8 +269,9 @@ func TestAuditWarningsAreReported(t *testing.T) {
 				switch {
 				case slices.Contains(exp.warn, lang):
 					testutil.AssertCell(t, grid, id, lang, exp.op, report.StatusWarn, ptr(exp.detail))
-				case slices.Contains(auditModelGaps[exp.format], lang):
-					// Already asserted GAP above.
+				case slices.Contains(auditModelGaps[exp.format], lang),
+					slices.Contains(auditModelSkipped[exp.format], lang):
+					// Already asserted above.
 				default:
 					assertNoAuditOp(t, grid, id, lang, exp.op, exp.why)
 				}
@@ -286,6 +289,20 @@ func assertNoAuditOp(t *testing.T, grid resultGrid, id, lang, op, why string) {
 		assert.Fail(t, "unexpected audit row",
 			"[%s / %s / %s] unexpected audit row: %s %s (expected silence — %s)",
 			id, lang, op, rec.Status, rec.Detail, why)
+	}
+}
+
+// assertDeclined checks that each listed language reads status in both
+// directions of its format, with no audit row.
+func assertDeclined(t *testing.T, grid resultGrid, typ string, declined map[string][]string, status report.Status) {
+	t.Helper()
+	for format, langs := range declined {
+		id := typ + "/" + format + "/basic"
+		for _, lang := range langs {
+			testutil.AssertCell(t, grid, id, lang, report.OpSerialize, status, nil)
+			testutil.AssertCell(t, grid, id, lang, report.OpDeserialize, status, nil)
+			assertNoAuditRow(t, grid, id, lang)
+		}
 	}
 }
 
