@@ -1,0 +1,53 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// A delivery notification. Exists to cover `sum` — a value is exactly one
+// variant, and the three payload arities the type system allows all appear here:
+//
+//   silent            arity 0 — a unit variant, no payload
+//   sms(string)       arity 1 — a scalar payload
+//   push(uint64)      arity 1 — a payload whose wire form is a decimal string
+//   invoice(Money)    arity N — a struct payload carrying several fields
+//
+// Binary layout (the tag ordinal is the variant's position in the declaration,
+// which is the one thing every worker must agree on):
+//
+//   notification_id  u32 LE
+//   tag              u8   0=silent 1=sms 2=push 3=invoice
+//   payload          silent  : absent
+//                    sms     : u32 LE byte length + UTF-8 bytes
+//                    push    : u64 LE
+//                    invoice : u32 LE byte length + currency bytes, i64 LE amount_minor
+//   urgent           u8   0 or 1
+test Notification {
+  formats: binary(bytes)
+
+  // A unit variant: the tag alone, written bare.
+  case unit_variant = {
+    notification_id: 1,
+    channel: silent,
+    urgent: false,
+  }
+
+  // A scalar payload. Non-ASCII so the length prefix is bytes, not characters.
+  case scalar_payload = {
+    notification_id: 2,
+    channel: sms("+1-555-0142 ☎"),
+    urgent: true,
+  }
+
+  // A u64 payload past 2^53: it must survive as a decimal string on the wire,
+  // not as a JSON number.
+  case u64_payload = {
+    notification_id: 3,
+    channel: push(9007199254740993),
+    urgent: false,
+  }
+
+  // A struct payload — the arity-N case, with a negative amount (a refund).
+  case struct_payload = {
+    notification_id: 4,
+    channel: invoice({ currency: "USD", amount_minor: -2500 }),
+    urgent: true,
+  }
+}

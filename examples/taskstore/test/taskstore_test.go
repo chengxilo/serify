@@ -30,7 +30,7 @@ import (
 )
 
 // caseIDs is every test id the suite defines, spelled out rather than derived.
-// A generated list would follow the case files wherever they went, including
+// A generated list would follow the suite wherever it went, including
 // into being empty — which is the one outcome this test exists to notice.
 var caseIDs = []string{
 	"request/binary/list_all",
@@ -108,7 +108,7 @@ func run(t *testing.T) (testutil.ResultGrid, []string) {
 		dir := exampleDir()
 		csv := filepath.Join(os.TempDir(), "serify-taskstore.csv")
 
-		// No --ref: the suite names go as its leader in cases/_config.yaml.
+		// No --ref: the suite names go as its leader in its suite block.
 		args := []string{"run", "--cases", filepath.Join(dir, "cases"), "--csv", csv}
 		for _, lang := range langs {
 			args = append(args, filepath.Join(dir, lang))

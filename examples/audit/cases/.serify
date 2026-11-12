@@ -1,0 +1,30 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// The audit suite: one type, three formats over the same byte layout.
+//
+// The formats differ only in what their codecs do with memory — one copies, one
+// aliases the input buffer, one releases the caller's buffer once it has been
+// written. All three produce identical bytes, which is exactly the point: a
+// plain conformance run cannot tell them apart. `serify run --audit` can.
+//
+// go leads. See README.md in this directory for the walkthrough.
+
+suite {
+  reference: go
+}
+
+format safe
+format fast
+format handoff
+
+// A log frame: a small header and a blob. Chosen so that every field except the
+// id is aliasing-capable, which is what the zero-copy detector walks — it
+// snapshots `string`, `list<string>` and `bytes` values and recurses into nested
+// structs (see collectFieldSnaps in lib/go/serify/auditcheck.go).
+type Frame = {
+  stream_id: uint32,
+  title:     string,
+  tags:      list<string>,
+  payload:   bytes,
+}

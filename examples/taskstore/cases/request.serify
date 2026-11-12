@@ -1,0 +1,59 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// One request frame, exactly as it appears on the socket after the length
+// prefix. This is a tested type: the cases below are the requests every client
+// must produce byte-identically, or the Go server will not understand them.
+//
+//   request_id  u32   echoed back on the response, so a client can pipeline
+//   op          the Op sum (.serify): u8 tag ordinal + payload
+//
+// The bytes oracle: nothing here is a map, so there is no wire freedom to grant.
+// Every worker must land on the same bytes.
+test Request {
+  formats: binary(bytes)
+
+  // A unit variant: the tag alone, and the whole frame is five bytes.
+  case list_all = {
+    request_id: 1,
+    op: list_all,
+  }
+
+  // Create. No id — a draft has none to send.
+  case create = {
+    request_id: 2,
+    op: create({
+      title: "Buy milk",
+      priority: normal,
+      tags: ["errand", "home"],
+      due_at: 1755820800,
+    }),
+  }
+
+  // Read: a scalar payload.
+  case read = {
+    request_id: 3,
+    op: read(1001),
+  }
+
+  // Update carries the whole task back, id included. Non-ASCII title so the
+  // length prefix is bytes and not characters.
+  case update = {
+    request_id: 4,
+    op: update({
+      id: 1001,
+      title: "牛乳を買う ☕",
+      done: true,
+      priority: high,
+      tags: [],
+      due_at: null,
+    }),
+  }
+
+  // Delete, at the top of the id range: a u64 past 2^53 has to survive as a
+  // decimal string on serify's own wire, not as a JSON number.
+  case delete_max_id = {
+    request_id: 4294967295, // max uint32
+    op: delete(18446744073709551615),
+  }
+}

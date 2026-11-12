@@ -29,11 +29,15 @@ import (
 
 func loadWrongType(t *testing.T) *conf.CasesFile {
 	t.Helper()
-	cf, err := conf.LoadCases(
-		filepath.Join(
-			testutil.RepoRoot(), "test", "cases", "wrong", "cases", "wrong.yaml"))
-	require.NoError(t, err, "load wrong.yaml")
-	return cf
+	set, err := conf.LoadSuite(filepath.Join(testutil.RepoRoot(), "test", "cases", "wrong", "cases"))
+	require.NoError(t, err, "load the wrong suite")
+	for _, ty := range set.Types {
+		if ty.Name == "wrong" {
+			return ty
+		}
+	}
+	require.Fail(t, "the wrong suite tests no type Wrong")
+	return nil
 }
 
 // caseFlag reads a required bool fault directive from a case's data.
@@ -62,7 +66,7 @@ func formatFlags(t *testing.T, data map[string]any, format string) (bool, bool) 
 
 // TestWrongWorkerErrorsAreReported builds the faulty go (and, if cargo is
 // available, rust) workers, runs them through the `serify` CLI over
-// test/worker/cases/wrong.yaml, and asserts the exported CSV cell-by-cell against
+// test/cases/wrong/cases/wrong.serify, and asserts the exported CSV cell-by-cell against
 // the outcome each case's flags predict:
 //
 //	serialize:   reference always PASS; other workers FAIL iff <fmt>_serialize is off

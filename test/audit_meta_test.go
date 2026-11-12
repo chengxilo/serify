@@ -42,7 +42,7 @@ import (
 
 // auditGaps lists, per format, the languages that could commit the fault but
 // whose library cannot express it yet. Each is declared, with its reason, in
-// test/cases/audit/cases/gaps/<lang>.yaml, and reads GAP.
+// a gaps block in test/cases/audit/cases/.serify, and reads GAP.
 var auditGaps = map[string][]string{
 	"zero-copy":        {lang.CSharp, lang.Java, lang.Python},
 	"output-zero-copy": {lang.CSharp, lang.Java},

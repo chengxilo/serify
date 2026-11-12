@@ -44,7 +44,7 @@ struct AllTypes {
     status:     String,
 }
 
-// Declaration order of `Status` in happy.serify. The binary layout stores the
+// Declaration order of `Status` in .serify. The binary layout stores the
 // ordinal, not the name — the usual reason a worker cares that a field is an enum.
 const STATUS_VARIANTS: [&str; 5] = ["pending", "paid", "shipped", "delivered", "cancelled"];
 

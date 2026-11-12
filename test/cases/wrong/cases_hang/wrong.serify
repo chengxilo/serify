@@ -1,12 +1,17 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// The four bools are fault-injection directives the worker reads, and they
-// ride in the bytes so the deserializer can read them back (see wrong.yaml).
-type Wrong = {
-  binary_serialize:   bool,
-  binary_deserialize: bool,
-  json_serialize:     bool,
-  json_deserialize:   bool,
-  langs:              list<string>,
+// `wrong` type with a hang-injection format.
+// The hang format sleeps 3 s before serializing — triggers worker timeout.
+test Wrong {
+  formats: hang(bytes)
+
+  /// Serializer hangs for 3 s — must hit the CLI timeout.
+  case sleeper = {
+    binary_serialize: true,
+    binary_deserialize: true,
+    json_serialize: true,
+    json_deserialize: true,
+    langs: ["go", "rust"],
+  }
 }

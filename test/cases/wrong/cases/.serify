@@ -1,0 +1,23 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// Go owns the byte layouts every other worker in this fixture is compared
+// against. Declared here so a manual run needs no --ref; the flag still
+// overrides it.
+
+suite {
+  reference: go
+}
+
+format binary
+format json
+
+// The four bools are fault-injection directives the worker reads, and they
+// ride in the bytes so the deserializer can read them back (see wrong.serify).
+type Wrong = {
+  binary_serialize:   bool,
+  binary_deserialize: bool,
+  json_serialize:     bool,
+  json_deserialize:   bool,
+  langs:              list<string>,
+}

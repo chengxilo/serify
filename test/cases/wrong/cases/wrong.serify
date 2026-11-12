@@ -1,12 +1,103 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// The four bools are fault-injection directives the worker reads, and they
-// ride in the bytes so the deserializer can read them back (see wrong.yaml).
-type Wrong = {
-  binary_serialize:   bool,
-  binary_deserialize: bool,
-  json_serialize:     bool,
-  json_deserialize:   bool,
-  langs:              list<string>,
+// `wrong` is a meta-test type: it drives deliberately-faulty workers to verify
+// that serify itself REPORTS disagreements correctly.
+//
+// The four bool fields are fault-injection directives that the worker reads.
+// When a directive is disabled (false) the worker drops its OWN language from
+// the `langs` list, so its bytes diverge from the other workers; serify must
+// flag the resulting byte-diff as FAIL. The directives must round-trip (they
+// ride in the serialized bytes) so the deserializer can read them back.
+// When all directives are enabled the worker round-trips faithfully and
+// byte-for-byte identically to the other reference workers.
+//
+// Corruption never errors, so nothing SKIPs. Expected outcome per (format F, case):
+//   serialize(F)   = F_serialize   ? PASS : FAIL (non-reference workers FAIL)
+//   deserialize(F) = !F_serialize || !F_deserialize ? FAIL : PASS
+// (Both directions must be enabled for clean round-trip; otherwise DataDiff
+// catches the corrupted round-tripped data against the original.)
+test Wrong {
+  formats: binary(bytes), json(bytes)
+
+  /// Every format/operation succeeds; serify reports all PASS.
+  case happy_path = {
+    binary_serialize: true,
+    binary_deserialize: true,
+    json_serialize: true,
+    json_deserialize: true,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// Binary serialize errors; binary deserialize is skipped (no reference bytes).
+  case binary_serialize_fail = {
+    binary_serialize: false,
+    binary_deserialize: true,
+    json_serialize: true,
+    json_deserialize: true,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// Binary serialize succeeds but binary deserialize errors.
+  case binary_deserialize_fail = {
+    binary_serialize: true,
+    binary_deserialize: false,
+    json_serialize: true,
+    json_deserialize: true,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// JSON serialize errors; JSON deserialize is skipped.
+  case json_serialize_fail = {
+    binary_serialize: true,
+    binary_deserialize: true,
+    json_serialize: false,
+    json_deserialize: true,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// JSON serialize succeeds but JSON deserialize errors.
+  case json_deserialize_fail = {
+    binary_serialize: true,
+    binary_deserialize: true,
+    json_serialize: true,
+    json_deserialize: false,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// Both binary directions error; JSON unaffected.
+  case binary_both_fail = {
+    binary_serialize: false,
+    binary_deserialize: false,
+    json_serialize: true,
+    json_deserialize: true,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// Both JSON directions error; binary unaffected.
+  case json_both_fail = {
+    binary_serialize: true,
+    binary_deserialize: true,
+    json_serialize: false,
+    json_deserialize: false,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// Every format/operation errors.
+  case all_fail = {
+    binary_serialize: false,
+    binary_deserialize: false,
+    json_serialize: false,
+    json_deserialize: false,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
+
+  /// Different failing direction per format (binary deser + json ser); the formats must stay independent.
+  case mixed_directions = {
+    binary_serialize: true,
+    binary_deserialize: false,
+    json_serialize: false,
+    json_deserialize: true,
+    langs: ["cpp", "csharp", "elixir", "java", "node", "php", "python", "rust", "go"],
+  }
 }

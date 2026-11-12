@@ -1,13 +1,57 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// A log frame: a small header and a blob. Chosen so that every field except the
-// id is aliasing-capable, which is what the zero-copy detector walks — it
-// snapshots `string`, `list<string>` and `bytes` values and recurses into nested
-// structs (see collectFieldSnaps in lib/go/serify/auditcheck.go).
-type Frame = {
-  stream_id: uint32,
-  title:     string,
-  tags:      list<string>,
-  payload:   bytes,
+// A log frame (declared in .serify): a small header and a blob.
+//
+// Binary layout — little-endian, identical under all three formats:
+//
+//   stream_id  u32
+//   title      u32 byte length + UTF-8 bytes
+//   tags       u32 count, then each tag as a length-prefixed string
+//   payload    u32 byte length + the raw bytes
+test Frame {
+  // Three formats, one layout. The bytes oracle for all of them: nothing here is a
+  // map, so every worker must land on the same bytes under every format — and
+  // they do, which is why only --audit separates them.
+  formats: safe(bytes), fast(bytes), handoff(bytes)
+  // The cases form a gradient on purpose. An audit finding depends on the data as
+  // much as on the code: there is nothing to alias in an empty string and nothing
+  // to release in an empty buffer, so the quiet cases below are quiet for both
+  // formats. That is the argument for running --audit over a real case list rather
+  // than one hand-picked frame.
+
+  // Everything populated. Both findings fire here.
+  case typical = {
+    stream_id: 7,
+    title: "ingest worker",
+    tags: ["prod", "eu-west-1"],
+    payload: [0xde, 0xad, 0xbe, 0xef],
+  }
+
+  // Non-ASCII, so the length prefixes are byte counts and not character counts.
+  // Aliasing does not care, which is worth seeing.
+  case unicode = {
+    stream_id: 9,
+    title: "日本語のタイトル ☕",
+    tags: ["ログ", "本番"],
+    payload: [0xf0, 0x9f, 0x8e, 0x89],
+  }
+
+  // Strings but no blob: `fast` still aliases the title and the tags, while
+  // `handoff` has no buffer to release and stays silent.
+  case no_payload = {
+    stream_id: 11,
+    title: "heartbeat",
+    tags: ["ops"],
+    payload: [],
+  }
+
+  // Nothing to alias and nothing to release: both formats are clean here, and
+  // the codecs are byte-for-byte the ones that were unsafe a case ago.
+  case empty = {
+    stream_id: 0,
+    title: "",
+    tags: [],
+    payload: [],
+  }
 }
