@@ -1,8 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// Package idl reads the serify type language: the .serify files in which a
-// suite declares its types. docs/spec/idl.md defines the whole language. This
+// Package idl reads the serify language: the .serify files in which a suite
+// declares its configuration, its types, the cases that test them and the gaps
+// its workers declare. docs/spec/idl.md defines the whole language. This
 // package implements the part the current wire protocol can carry and rejects
 // every other construct by name, so a suite never silently means less than it
 // says.
@@ -145,10 +146,96 @@ func (r *Refinement) ExactLen() (int, bool) {
 	return int(rg.Lo.Int64()), true
 }
 
+// Suite is the `suite { … }` block of a suite's .serify file.
+type Suite struct {
+	Pos       Pos
+	Reference string // the reference language, or ""
+}
+
+// FormatDecl is one `format name` declaration.
+type FormatDecl struct {
+	Pos  Pos
+	Name string
+}
+
+// Test is one `test Type { … }` block: the formats the type is tested in and
+// its cases.
+type Test struct {
+	Pos     Pos
+	Type    string
+	Formats []*FormatUse
+	Cases   []*Case
+}
+
+// FormatUse is one entry of a test's `formats:` line, `name(oracle[, fault])`.
+type FormatUse struct {
+	Pos    Pos
+	Name   string
+	Oracle string
+	Fault  bool
+}
+
+// Case is one `case name = value`, with the `///` comment above it.
+type Case struct {
+	Pos   Pos
+	Name  string
+	Doc   string
+	Value *Value
+}
+
+// GapsDecl is one `gaps lang { … }` block: what that language's worker cannot
+// cover, and why.
+type GapsDecl struct {
+	Pos     Pos
+	Lang    string
+	Entries []*GapEntry
+}
+
+// GapEntry is one line of a gaps block. Kind is "type", "format", "case",
+// "serialize" or "deserialize"; Member is the format or case it names.
+type GapEntry struct {
+	Pos    Pos
+	Kind   string
+	Type   string
+	Member string
+	Reason string
+}
+
+// KnownFailuresDecl is one `known_failures lang { Type.format.case: "…" }`
+// block.
+type KnownFailuresDecl struct {
+	Pos     Pos
+	Lang    string
+	Entries []*KnownFailure
+}
+
+// KnownFailure is one test a language's worker is expected to fail.
+type KnownFailure struct {
+	Pos                Pos
+	Type, Format, Case string
+	Reason             string
+}
+
 // Schema is every declaration of a suite, checked.
 type Schema struct {
 	decls map[string]*Decl
 	order []*Decl
+
+	Suite         *Suite
+	Formats       []*FormatDecl
+	Tests         []*Test
+	Gaps          []*GapsDecl
+	KnownFailures []*KnownFailuresDecl
+}
+
+// TestOf returns the test block for the type named name, or nil.
+func (s *Schema) TestOf(name string) *Test {
+	for _, t := range s.Tests {
+		if t.Type == name {
+			return t
+		}
+	}
+	return nil
 }
 
 // Lookup returns the declaration named name, or nil.

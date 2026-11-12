@@ -18,13 +18,15 @@ const (
 	tokPunct
 	tokRegex
 	tokString
+	tokFloat
 )
 
 type token struct {
 	kind     tokKind
-	text     string // the identifier, digits or punctuation; a pattern's body with `\/` unescaped
+	text     string // the identifier, digits or punctuation; a pattern's body with `\/` unescaped; a string's value
 	pos      Pos
-	off, end int // byte span in the source
+	off, end int    // byte span in the source
+	doc      string // the `///` lines just above the token
 }
 
 func (t token) String() string {
@@ -66,6 +68,7 @@ type lexer struct {
 	src       []byte
 	off       int
 	line, col int
+	doc       []string
 }
 
 func (l *lexer) pos() Pos { return Pos{File: l.file, Line: l.line, Col: l.col} }
@@ -99,8 +102,13 @@ func (l *lexer) skip(pattern bool) {
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
 			l.advance()
 		case !pattern && c == '/' && l.peekByte(1) == '/':
+			start := l.off
 			for l.off < len(l.src) && l.src[l.off] != '\n' {
 				l.advance()
+			}
+			line := string(l.src[start:l.off])
+			if strings.HasPrefix(line, "///") && !strings.HasPrefix(line, "////") {
+				l.doc = append(l.doc, strings.TrimPrefix(strings.TrimPrefix(line, "///"), " "))
 			}
 		default:
 			return
@@ -111,8 +119,10 @@ func (l *lexer) skip(pattern bool) {
 func (l *lexer) next(pattern bool) (token, error) {
 	l.skip(pattern)
 	start, off := l.pos(), l.off
+	doc := strings.Join(l.doc, "\n")
+	l.doc = nil
 	tok := func(k tokKind, text string) token {
-		return token{kind: k, text: text, pos: start, off: off, end: l.off}
+		return token{kind: k, text: text, pos: start, off: off, end: l.off, doc: doc}
 	}
 	if l.off >= len(l.src) {
 		return tok(tokEOF, ""), nil
@@ -130,14 +140,21 @@ func (l *lexer) next(pattern bool) (token, error) {
 		return tok(tokIdent, string(l.src[off:l.off])), nil
 
 	case isDigit(c):
-		digit := isDigit
+		digit, hex := isDigit, false
 		if c == '0' && (l.peekByte(1) == 'x' || l.peekByte(1) == 'X') {
 			l.advance()
 			l.advance()
-			digit = isHexDigit
+			digit, hex = isHexDigit, true
 		}
 		for l.off < len(l.src) && digit(l.src[l.off]) {
 			l.advance()
+		}
+		if !hex && l.fraction() {
+			text := string(l.src[off:l.off])
+			if l.off < len(l.src) && (isLetter(l.src[l.off]) || l.src[l.off] == '_') {
+				return token{}, errorf(start, "malformed number %q", text+string(l.src[l.off]))
+			}
+			return tok(tokFloat, text), nil
 		}
 		for l.off < len(l.src) && (isLetter(l.src[l.off]) || isDigit(l.src[l.off]) || l.src[l.off] == '_') {
 			digit = nil
@@ -150,31 +167,131 @@ func (l *lexer) next(pattern bool) (token, error) {
 		return tok(tokInt, text), nil
 
 	case c == '.':
-		if l.peekByte(1) != '.' {
-			return token{}, errorf(start, "unexpected %q (a range is written lo..hi)", ".")
+		l.advance()
+		if l.off < len(l.src) && l.src[l.off] == '.' {
+			l.advance()
+			return tok(tokPunct, ".."), nil
 		}
-		l.advance()
-		l.advance()
-		return tok(tokPunct, ".."), nil
+		return tok(tokPunct, "."), nil
 
 	case strings.IndexByte(punctuation, c) >= 0:
 		l.advance()
 		return tok(tokPunct, string(c)), nil
 
 	case c == '"':
-		// The grammar has no strings. Reading one anyway lets the parser
-		// report what it was for, as with `import "x.serify"`.
-		l.advance()
-		for l.off < len(l.src) && l.src[l.off] != '"' && l.src[l.off] != '\n' {
-			l.advance()
+		text, err := l.str(start)
+		if err != nil {
+			return token{}, err
 		}
-		if l.off < len(l.src) && l.src[l.off] == '"' {
-			l.advance()
-		}
-		return tok(tokString, string(l.src[off:l.off])), nil
+		return tok(tokString, text), nil
 	}
 	r, _ := utf8.DecodeRune(l.src[l.off:])
 	return token{}, errorf(start, "unexpected character %q", r)
+}
+
+// fraction reads the `.5` and `e-3` of a decimal float after its integer
+// digits, and reports whether there was one. `0..9` is a range, not a float.
+func (l *lexer) fraction() bool {
+	found := false
+	if l.peekByte(0) == '.' && isDigit(l.peekByte(1)) {
+		l.advance()
+		for l.off < len(l.src) && isDigit(l.src[l.off]) {
+			l.advance()
+		}
+		found = true
+	}
+	if c := l.peekByte(0); c == 'e' || c == 'E' {
+		n := 1
+		if s := l.peekByte(1); s == '+' || s == '-' {
+			n = 2
+		}
+		if isDigit(l.peekByte(n)) {
+			for range n {
+				l.advance()
+			}
+			for l.off < len(l.src) && isDigit(l.src[l.off]) {
+				l.advance()
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+// str reads a double-quoted string on one line, decoding \" \\ \n \t \r and
+// \u{hex}.
+func (l *lexer) str(start Pos) (string, error) {
+	l.advance()
+	var b strings.Builder
+	for {
+		if l.off >= len(l.src) || l.src[l.off] == '\n' {
+			return "", errorf(start, "unterminated string: it must close with \" on the same line")
+		}
+		c := l.src[l.off]
+		if c == '"' {
+			l.advance()
+			return b.String(), nil
+		}
+		if c != '\\' {
+			r, n := utf8.DecodeRune(l.src[l.off:])
+			b.WriteRune(r)
+			for range n {
+				l.advance()
+			}
+			continue
+		}
+		esc := l.pos()
+		l.advance()
+		if l.off >= len(l.src) {
+			return "", errorf(esc, "unterminated string")
+		}
+		e := l.src[l.off]
+		l.advance()
+		switch e {
+		case '"', '\\':
+			b.WriteByte(e)
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case 'r':
+			b.WriteByte('\r')
+		case 'u':
+			if l.peekByte(0) != '{' {
+				return "", errorf(esc, "a \\u escape is written \\u{hex}")
+			}
+			l.advance()
+			h := l.off
+			for l.off < len(l.src) && isHexDigit(l.src[l.off]) {
+				l.advance()
+			}
+			hex := string(l.src[h:l.off])
+			if l.peekByte(0) != '}' || hex == "" || len(hex) > 6 {
+				return "", errorf(esc, "a \\u escape is written \\u{hex}, with 1 to 6 hex digits")
+			}
+			l.advance()
+			var r rune
+			for _, d := range hex {
+				r = r*16 + rune(hexVal(byte(d)))
+			}
+			if !utf8.ValidRune(r) {
+				return "", errorf(esc, "\\u{%s} is not a Unicode scalar value", hex)
+			}
+			b.WriteRune(r)
+		default:
+			return "", errorf(esc, "unknown escape \\%c (escapes: \\\" \\\\ \\n \\t \\r \\u{hex})", e)
+		}
+	}
+}
+
+func hexVal(c byte) int {
+	switch {
+	case isDigit(c):
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	}
+	return int(c-'A') + 10
 }
 
 // pattern reads `/…/`. A `\/` inside stands for a slash; every other escape is
