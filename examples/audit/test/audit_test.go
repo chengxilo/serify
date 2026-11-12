@@ -54,7 +54,7 @@ func runSuite(t *testing.T, audit bool) testutil.ResultGrid {
 	}
 	csv := filepath.Join(os.TempDir(), name)
 
-	// No --ref: cases/_config.yaml names go the leader.
+	// No --ref: the suite block names go the leader.
 	args := []string{"run", "--cases", filepath.Join(dir, "cases"), "--csv", csv}
 	if audit {
 		args = append(args, "--audit")

@@ -117,31 +117,30 @@ func TestCLI_Run_FlagValidation(t *testing.T) {
 		})
 	}
 
-	// A reference language has to come from somewhere: --ref, or the suite's
-	// _config.yaml. Every fixture in this repo declares one, so proving the
+	// A reference language has to come from somewhere: --ref, or the suite
+	// block. Every fixture in this repo declares one, so proving the
 	// no-reference error still fires needs a suite that does not.
 	t.Run("no reference anywhere", func(t *testing.T) {
 		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "t.serify"), []byte("type T = { x: uint32 }\n"), 0644))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "t.yaml"), []byte(
-			"type: T\nformats:\n  - name: binary\n    oracle: bytes\n"+
-				"cases:\n  - name: c1\n    data:\n      x: 1\n"), 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".serify"), []byte(
+			"format binary\ntype T = { x: uint32 }\ntest T {\n  formats: binary(bytes)\n  case c1 = { x: 1 }\n}\n"), 0644))
 		out, code := testutil.RunSerify(t, "run", "--cases", dir, happy.WorkerPaths()[0])
 		require.NotEqual(t, 0, code, "expected non-zero exit, got 0\n%s", out)
 		assert.Contains(t, out, "no reference language", out)
-		assert.Contains(t, out, "_config.yaml", "the error should name the file that could declare it\n%s", out)
+		assert.Contains(t, out, "suite { reference:", "the error should say how to declare it\n%s", out)
 	})
 }
 
-// TestCLI_Run_MalformedCases exercises error paths for bad case files.
+// TestCLI_Run_MalformedCases exercises error paths for a malformed suite.
 func TestCLI_Run_MalformedCases(t *testing.T) {
 	badDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(badDir, "bad.yaml"), []byte("{not yaml!!"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(badDir, ".serify"), []byte("{not serify!!"), 0644))
 	out, code := testutil.RunSerify(t, slices.Concat(
 		[]string{"run", "--ref", lang.Go, "--cases", badDir, "--no-build"},
 		happy.WorkerPaths())...)
-	require.NotEqual(t, 0, code, "expected non-zero exit for bad yaml, got 0\n%s", out)
-	assert.Contains(t, out, "load cases:", "bad yaml error")
+	require.NotEqual(t, 0, code, "expected non-zero exit for a malformed suite, got 0\n%s", out)
+	assert.Contains(t, out, "load cases:", "malformed suite error")
+	assert.Contains(t, out, ".serify:1:12: unexpected character", "the error should point at the file and position")
 
 	out2, code2 := testutil.RunSerify(t, slices.Concat(
 		[]string{"run", "--ref", lang.Go, "--cases", "/nonexistent", "--no-build"},
@@ -174,7 +173,7 @@ func TestCLI_Run_DuplicateLanguage(t *testing.T) {
 	assert.Contains(t, out, "two "+lang.Go+" workers", "error should name the duplicated language")
 }
 
-// TestCLI_Validate tests the `serify validate` subcommand — case file loading
+// TestCLI_Validate tests the `serify validate` subcommand — suite loading
 // and worker detection without running tests.
 func TestCLI_Validate(t *testing.T) {
 	out, code := testutil.RunSerify(t, "validate", "--cases", happy.CasePath())

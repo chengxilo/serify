@@ -1,19 +1,27 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// The two audit meta-test types. Their fields are identical so a worker can
-// reuse one set of wire helpers for both; audit.yaml and audit_model.yaml say
-// what each one is for.
-type Audit = {
-  payload: bytes,
-  tag:     string,
-  value:   uint32,
-  tags:    list<string>,
-}
+// `audit` is a meta-test type: it drives deliberately-broken workers to verify
+// that serify's --audit mode correctly detects 7 unsafe behaviours:
+//   1. Serialize mutation       (mutating format)
+//   2. In-place payload edit    (value-mutating format; Go via a value receiver)
+//   3. Deserialize zero-copy    (zero-copy format)
+//   4. List-string zero-copy    (list-zero-copy format)
+//   5. Serialize instability    (unstable format)
+//   6. Deserialize instability  (deser-unstable format)
+//   7. Input-buffer mutation    (input-mutating format)
+//   8. Output zero-copy         (output-zero-copy format)
+// The clean format serves as a control group — no warnings should be reported.
+// Every other format is marked `fault`: it exists only to inject its fault,
+// so a language that cannot commit the fault does not register it, and that
+// skip needs no declaration.
+test Audit {
+  formats: clean(bytes), mutating(bytes, fault), value-mutating(bytes, fault), zero-copy(bytes, fault), list-zero-copy(bytes, fault), unstable(bytes, fault), deser-unstable(bytes, fault), input-mutating(bytes, fault), output-zero-copy(bytes, fault)
 
-type AuditModel = {
-  payload: bytes,
-  tag:     string,
-  value:   uint32,
-  tags:    list<string>,
+  case basic = {
+    payload: [0xde, 0xad, 0xbe, 0xef],
+    tag: "hello",
+    value: 42,
+    tags: ["alpha", "beta"],
+  }
 }

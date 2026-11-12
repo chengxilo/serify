@@ -15,6 +15,7 @@
 package test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -26,18 +27,18 @@ import (
 	"github.com/chengxilo/serify/internal/testutil"
 )
 
-// TestCLI_KnownFailures verifies that --known-failures turns FAIL into XFAIL
-// for worker-reported protocol errors, and that a fully-known-failing run exits 0.
-// Known-failures apply only to worker-reported protocol errors (StatusError),
-// never to byte-diff or transport failures. An op that succeeds despite its
-// known-failures entry must be reported XPASS, and SKIPs stay SKIPs.
-// The entries live in the checked-in fixture test/cases/wrong/known_failures/.
+// TestCLI_KnownFailures verifies that a suite's known_failures blocks turn FAIL
+// into XFAIL for worker-reported protocol errors, and that a fully-known-failing
+// run exits 0. Known failures apply only to worker-reported protocol errors
+// (StatusError), never to byte-diff or transport failures. An op that succeeds
+// despite its entry must be reported XPASS, and SKIPs stay SKIPs. The blocks
+// live in test/cases/wrong/known_failures.serify, added to a copy of the suite.
 func TestCLI_KnownFailures(t *testing.T) {
 	requireWorkers(t, wrong.langs...)
 
 	errCases := wrong.CasePathNamed("cases_error")
 
-	// Run 1: without --known-failures — must exit 1 with FAILs.
+	// Run 1: without known failures — must exit 1 with FAILs.
 	csv1 := filepath.Join(t.TempDir(), "out1.csv")
 	out, code := testutil.RunSerify(t, wrong.runArgs(lang.Go, errCases, "--csv", csv1)...)
 	require.Equal(t, 1, code, "serify exit = %d, want 1 (errors without known-failures must fail)\n%s", code, out)
@@ -60,11 +61,12 @@ func TestCLI_KnownFailures(t *testing.T) {
 		testutil.AssertCell(t, grid1, "wrong/err_deser/boom", lang, report.OpDeserialize, report.StatusFail, nil)
 	}
 
-	// Run 2: with --known-failures — must exit 0 with XFAILs.
-	kfDir := wrong.CasePathNamed("known_failures")
+	// Run 2: with known failures — must exit 0 with XFAILs.
+	kf, err := os.ReadFile(wrong.CasePathNamed("known_failures.serify"))
+	require.NoError(t, err)
+	withKnown := copySuite(t, errCases, nil, map[string]string{"known_failures.serify": string(kf)})
 	csv2 := filepath.Join(t.TempDir(), "out2.csv")
-	out2, code2 := testutil.RunSerify(t, wrong.runArgs(lang.Go, errCases,
-		"--csv", csv2, "--known-failures", kfDir)...)
+	out2, code2 := testutil.RunSerify(t, wrong.runArgs(lang.Go, withKnown, "--csv", csv2)...)
 	require.Equal(t, 0, code2, "serify exit = %d, want 0 (all failures are known)\n%s", code2, out2)
 	assert.Contains(t, out2, "XFAIL:", "known-failures summary missing XFAIL:\n%s", out2)
 

@@ -1,12 +1,18 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// The four bools are fault-injection directives the worker reads, and they
-// ride in the bytes so the deserializer can read them back (see wrong.yaml).
-type Wrong = {
-  binary_serialize:   bool,
-  binary_deserialize: bool,
-  json_serialize:     bool,
-  json_deserialize:   bool,
-  langs:              list<string>,
+// `wrong` type with error-injection formats.
+// All directive flags are true (inert — they only satisfy the shared model).
+// Fault behaviour comes from the format names themselves (err_ser, err_deser).
+test Wrong {
+  formats: err_ser(bytes), err_deser(bytes)
+
+  /// Serialize error on err_ser, deserialize error on err_deser.
+  case boom = {
+    binary_serialize: true,
+    binary_deserialize: true,
+    json_serialize: true,
+    json_deserialize: true,
+    langs: ["go", "rust"],
+  }
 }

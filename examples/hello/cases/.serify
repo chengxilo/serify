@@ -1,0 +1,18 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// go's bytes are the ones the other workers are compared against, so
+// `serify run` needs no --ref.
+
+suite {
+  reference: go
+}
+
+format binary
+
+// The type every worker in this example must agree on.
+type User = {
+  id:     uint32,
+  name:   string,
+  active: bool,
+}

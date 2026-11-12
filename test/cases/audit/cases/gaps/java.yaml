@@ -1,9 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-# The language can view part of a buffer through ByteBuffer, but the model
-# binding has no such field type yet, so these faults cannot be written here.
-formats:
-  audit/zero-copy: the model binding has no ByteBuffer field to view the input
-  audit/output-zero-copy: the model binding has no ByteBuffer field to view the output
-  audit_model/zero-copy: the model binding has no ByteBuffer field to view the input

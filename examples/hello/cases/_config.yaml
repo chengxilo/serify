@@ -1,6 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-# go's bytes are the ones the other workers are compared against, so
-# `serify run` needs no --ref.
-reference_language: go

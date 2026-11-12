@@ -1,0 +1,65 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// `audit_model` is `audit`'s twin, and the difference is the whole point: the
+// same faults, the same byte layout, registered through each binding's **model**
+// path instead of at the FieldMap boundary.
+//
+// `audit` proves the detections work when a worker's codec takes and returns a
+// FieldMap. Almost no real worker does that — `Format::model` and its
+// equivalents are what every binding's documentation calls the canonical
+// pattern — and the detections did not all survive that path. Eight of nine
+// bindings wrapped a model format as a pure conversion (convert in, call,
+// discard the model) while the run loop's audit probes compared the outer
+// FieldMap, which the model never touched, so a serializer that scribbled on
+// the object it was handed was invisible in all but Go.
+//
+// That is why this type exists, and it is now a regression test rather than an
+// open defect: every binding retains the model instance a call used and
+// re-derives the FieldMap at each probe point, so one that drifts back to a pure
+// conversion goes silent here and its `warn` assertion fails. See "Audit on the
+// model path" in AGENTS.md, and the expectation grid in test/audit_meta_test.go.
+//
+// Its fields mirror `audit` exactly so a worker can reuse its existing wire
+// helpers.
+//
+// Binary layout — little-endian, identical to `audit`:
+//
+//   value    u32
+//   tag      u8 byte length + UTF-8 bytes
+//   payload  u32 byte length + the raw bytes
+//   tags     u8 count, then each tag as a u8-length-prefixed string
+test AuditModel {
+  // Five formats, deliberately few. Each one is here to answer a question the
+  // others cannot:
+  //
+  //   clean          the control. A model worker that does nothing wrong must
+  //                  stay silent, or every finding below is noise.
+  //   mutating       the subject. The serializer zeroes `value` after marshaling,
+  //                  a real mutation of the caller's object. Every binding but
+  //                  Elixir (immutable terms) must report it.
+  //   value-mutating the same, but the payload's bytes edited in place rather than
+  //                  a field reassigned. Caught only if the baseline taken before
+  //                  the call copies them: a model hands its byte arrays to its
+  //                  FieldMap as the same objects, so four bindings once kept a
+  //                  baseline that changed with the model and reported nothing.
+  //   unstable       the positive control, and the reason a silence above is
+  //                  damning rather than ambiguous. Its instability is visible in
+  //                  the returned bytes, so it does NOT depend on the model
+  //                  surviving the call: every language must report it.
+  //   zero-copy      the deserialize side: the model holds a view into the input
+  //                  buffer rather than a copy. Go and Rust view through slices,
+  //                  Node through `subarray`, C++ through a `BytesView` field;
+  //                  every other binding's model holds a copy by construction.
+  //                  Java, C# and Python could view the input but their libraries
+  //                  cannot yet, which .serify declares as gaps; Elixir and PHP cannot at
+  //                  all, and simply skip it.
+  formats: clean(bytes), mutating(bytes, fault), unstable(bytes, fault), value-mutating(bytes, fault), zero-copy(bytes, fault)
+
+  case basic = {
+    payload: [0xde, 0xad, 0xbe, 0xef],
+    tag: "hello",
+    value: 42,
+    tags: ["alpha", "beta"],
+  }
+}

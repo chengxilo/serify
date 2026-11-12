@@ -1,9 +1,26 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// The type every worker in this example must agree on.
-type User = {
-  id:     uint32,
-  name:   string,
-  active: bool,
+// The test data every worker in this example must agree on. The type is in
+// .serify.
+test User {
+  formats: binary(bytes)
+
+  case typical = {
+    id: 42,
+    name: "Ada",
+    active: true,
+  }
+
+  case empty_name = {
+    id: 0,
+    name: "",
+    active: false,
+  }
+
+  case unicode = {
+    id: 4294967295,
+    name: "周树人",
+    active: true,
+  }
 }

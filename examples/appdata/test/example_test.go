@@ -60,8 +60,8 @@ func allWorkersGrid(t *testing.T) testutil.ResultGrid {
 		casesDir := filepath.Join(repoRoot, "examples", "appdata", "cases")
 		csv := filepath.Join(os.TempDir(), "serify-examples-shared.csv")
 
-		// A clean exit is a coverage assertion too: any skip not declared in
-		// cases/gaps/ fails the run.
+		// A clean exit is a coverage assertion too: any skip not declared in a
+		// gaps block fails the run.
 		args := []string{"run", "--ref", lang.Go, "--cases", casesDir, "--csv", csv}
 		for _, lang := range availableLangs {
 			args = append(args, filepath.Join(repoRoot, "examples", "appdata", lang))
@@ -149,7 +149,7 @@ func TestExamples_Signals(t *testing.T) {
 // `uint128`, two differently shaped fixed arrays and a map<string,uint64>.
 //
 // A BEAM float is always finite, so Elixir cannot hold float_nan or float_inf:
-// cases/gaps/elixir.yaml declares both, and they read GAP there. Every other
+// the gaps elixir block in cases/.serify declares both, and they read GAP there. Every other
 // case, -0.0 included, runs in Elixir too.
 func TestExamples_Telemetry(t *testing.T) {
 	if len(availableLangs) == 0 {

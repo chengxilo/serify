@@ -1,0 +1,47 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+known_failures cpp {
+  Wrong.err_ser.boom: "cpp err_ser injects a serialize error"
+  Wrong.err_deser.boom: "cpp err_deser injects a deserialize error"
+}
+
+known_failures csharp {
+  Wrong.err_ser.boom: "csharp err_ser injects a serialize error"
+  Wrong.err_deser.boom: "csharp err_deser injects a deserialize error"
+}
+
+known_failures elixir {
+  Wrong.err_ser.boom: "elixir err_ser injects a serialize error"
+  Wrong.err_deser.boom: "elixir err_deser injects a deserialize error"
+}
+
+known_failures go {
+  Wrong.err_ser.boom: "go err_ser injects a serialize error"
+  Wrong.err_deser.boom: "go err_deser injects a deserialize error"
+}
+
+known_failures java {
+  Wrong.err_ser.boom: "java err_ser injects a serialize error"
+  Wrong.err_deser.boom: "java err_deser injects a deserialize error"
+}
+
+known_failures node {
+  Wrong.err_ser.boom: "node err_ser injects a serialize error"
+  Wrong.err_deser.boom: "node err_deser injects a deserialize error"
+}
+
+known_failures php {
+  Wrong.err_ser.boom: "php err_ser injects a serialize error"
+  Wrong.err_deser.boom: "php err_deser injects a deserialize error"
+}
+
+known_failures python {
+  Wrong.err_ser.boom: "python err_ser injects a serialize error"
+  Wrong.err_deser.boom: "python err_deser injects a deserialize error"
+}
+
+known_failures rust {
+  Wrong.err_ser.boom: "rust err_ser injects a serialize error"
+  Wrong.err_deser.boom: "rust err_deser injects a deserialize error"
+}

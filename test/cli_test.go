@@ -121,7 +121,7 @@ func TestCLI_CasesMustDeclareFormats(t *testing.T) {
 		},
 		invalidSchema.WorkerPaths())...)
 	require.NotEqual(t, 0, code, "expected non-zero exit, got 0\n%s", out)
-	assert.Contains(t, out, "must declare at least one format", "no-formats")
+	assert.Contains(t, out, "has cases but no formats", "no-formats")
 }
 
 // TestCLI_TableMissingFile: `table` on a missing CSV fails cleanly.

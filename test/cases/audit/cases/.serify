@@ -1,0 +1,58 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// Go owns the byte layouts every other worker in this fixture is compared
+// against. Declared here so a manual run needs no --ref; the flag still
+// overrides it.
+
+suite {
+  reference: go
+}
+
+format clean
+format mutating
+format value-mutating
+format zero-copy
+format list-zero-copy
+format unstable
+format deser-unstable
+format input-mutating
+format output-zero-copy
+
+// The two audit meta-test types. Their fields are identical so a worker can
+// reuse one set of wire helpers for both; audit.serify and audit_model.serify
+// say what each one is for.
+type Audit = {
+  payload: bytes,
+  tag:     string,
+  value:   uint32,
+  tags:    list<string>,
+}
+
+type AuditModel = {
+  payload: bytes,
+  tag:     string,
+  value:   uint32,
+  tags:    list<string>,
+}
+
+gaps csharp {
+  // The language can view part of a buffer through Memory<byte>, but the model
+  // binding has no such field type yet, so these faults cannot be written here.
+  format Audit.zero-copy: "the model binding has no Memory<byte> field to view the input"
+  format Audit.output-zero-copy: "the model binding has no Memory<byte> field to view the output"
+  format AuditModel.zero-copy: "the model binding has no Memory<byte> field to view the input"
+}
+
+gaps java {
+  // The language can view part of a buffer through ByteBuffer, but the model
+  // binding has no such field type yet, so these faults cannot be written here.
+  format Audit.zero-copy: "the model binding has no ByteBuffer field to view the input"
+  format Audit.output-zero-copy: "the model binding has no ByteBuffer field to view the output"
+  format AuditModel.zero-copy: "the model binding has no ByteBuffer field to view the input"
+}
+
+gaps python {
+  format Audit.zero-copy: "the deserializer is handed a bytes copy of the input, so nothing it returns can view the buffer serify flips"
+  format AuditModel.zero-copy: "the deserializer is handed a bytes copy of the input, so no model field can view the buffer serify flips"
+}
