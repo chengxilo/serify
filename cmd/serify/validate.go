@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,13 +15,14 @@ import (
 
 	"github.com/chengxilo/serify/internal/builder"
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 )
 
 func newValidateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate [--cases dir] [worker-dirs...]",
-		Short: "Validate case files and worker detection without running tests",
-		Long: `Load and validate case files, and optionally detect worker directories.
+		Short: "Validate a suite and worker detection without running tests",
+		Long: `Load and validate a suite's .serify files, and optionally detect worker directories.
 
 This is a dry-run: no workers are started, no tests are executed.
 Exit code is non-zero on any validation error.
@@ -39,7 +41,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().String("cases", "cases", "Path to the suite directory: its .serify types and the case files that test them")
+	cmd.Flags().String("cases", "cases", "Path to the suite directory: the .serify files declaring its types and tests")
 	return cmd
 }
 
@@ -51,7 +53,7 @@ func runValidate(casesDir string, workerDirs []string) error {
 		info, err := builder.Detect(dir)
 		if err != nil {
 			if looksLikeCasesDir(dir) {
-				return fmt.Errorf("%s holds case files, not a worker: "+
+				return fmt.Errorf("%s is a suite, not a worker: "+
 					"pass it as `--cases %s` (positional arguments are worker directories, as in `serify run`)", dir, dir)
 			}
 			return fmt.Errorf("detect worker in %s: %w", dir, err)
@@ -63,10 +65,10 @@ func runValidate(casesDir string, workerDirs []string) error {
 	if err != nil {
 		return fmt.Errorf("load cases: %w", err)
 	}
-	gaps, err := conf.LoadGaps(casesDir, set)
-	if err != nil {
-		return fmt.Errorf("load gaps: %w", err)
+	if err := conf.CheckReference(set); err != nil {
+		return err
 	}
+	gaps := set.Gaps
 
 	fmt.Printf("Suite: %s\n", casesDir)
 	for _, ty := range set.Types {
@@ -96,18 +98,10 @@ func runValidate(casesDir string, workerDirs []string) error {
 	return nil
 }
 
-// looksLikeCasesDir reports whether dir holds case files. Worker detection has
+// looksLikeCasesDir reports whether dir is a suite. Worker detection has
 // already failed on it, so this only has to separate "you meant --cases" from
 // "this is not a worker directory at all".
 func looksLikeCasesDir(dir string) bool {
-	matches, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return false
-	}
-	for _, m := range matches {
-		if !strings.HasPrefix(filepath.Base(m), "_") {
-			return true
-		}
-	}
-	return false
+	_, err := os.Stat(filepath.Join(dir, idl.SuiteFile))
+	return err == nil
 }

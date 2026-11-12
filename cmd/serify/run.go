@@ -16,6 +16,7 @@ import (
 
 	"github.com/chengxilo/serify/internal/builder"
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/orch"
 	"github.com/chengxilo/serify/internal/report"
 	"github.com/chengxilo/serify/internal/worker"
@@ -44,8 +45,8 @@ Examples:
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&opts.casesFile, "cases", "cases", "Path to the suite directory: its .serify types and the case files that test them")
-	f.StringVar(&opts.refLang, "ref", "", "Reference language to compare against (overrides the suite's reference_language)")
+	f.StringVar(&opts.casesFile, "cases", "cases", "Path to the suite directory: the .serify files declaring its types and tests")
+	f.StringVar(&opts.refLang, "ref", "", "Reference language to compare against (overrides the suite block's reference)")
 	f.BoolVar(&opts.fullMatrix, "full-matrix", false, "Run N×N cross-language deserialization matrix")
 	f.BoolVar(&opts.buildOnly, "build-only", false, "Build workers but do not run tests")
 	f.BoolVar(&opts.noBuild, "no-build", false, "Skip build step")
@@ -54,12 +55,6 @@ Examples:
 		"Timeout in seconds for a worker's start-up ping (separate from --timeout: a cold runtime start is not a slow response)")
 	f.StringVar(&opts.outputFmt, "output", "table", "Output format: table | json | junit")
 	f.StringVar(&opts.csvPath, "csv", "", "Also write the full results to this CSV file")
-	f.StringVar(
-		&opts.knowFDir,
-		"known-failures",
-		"known_failures",
-		"Directory containing <lang>.yaml known failure files",
-	)
 	f.BoolVar(
 		&opts.audit,
 		"audit",
@@ -80,7 +75,6 @@ type runOpts struct {
 	startupTimeoutSec int
 	outputFmt         string
 	csvPath           string
-	knowFDir          string
 	audit             bool
 }
 
@@ -116,12 +110,11 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 		set.ReferenceLanguage = opts.refLang
 	}
 	if set.ReferenceLanguage == "" && !opts.buildOnly {
-		return fmt.Errorf("no reference language: pass --ref, or declare reference_language in %s/%s",
-			opts.casesFile, conf.SuiteConfigFile)
+		return fmt.Errorf("no reference language: pass --ref, or write `suite { reference: <lang> }` in %s/%s",
+			opts.casesFile, idl.SuiteFile)
 	}
-	gaps, err := conf.LoadGaps(opts.casesFile, set)
-	if err != nil {
-		return fmt.Errorf("load gaps: %w", err)
+	if err := conf.CheckReference(set); err != nil {
+		return err
 	}
 
 	workerInfos, err := detectAndBuild(workerDirs, opts.noBuild)
@@ -150,8 +143,6 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 			set.ReferenceLanguage, joinLangs(workers))
 	}
 
-	knownFails := loadKnownFailures(opts.knowFDir, workers)
-
 	langs := orch.OrderedLangs(workers, set.ReferenceLanguage)
 	testIDs := set.TestIDs()
 	rep := report.New(langs, testIDs, opts.outputFmt)
@@ -167,13 +158,13 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	if err := orch.RunSuite(ctx, set, workers, rep, orch.Options{
 		FullMatrix: opts.fullMatrix,
 		TimeoutSec: opts.timeoutSec,
-		KnownFails: knownFails,
-		Gaps:       gaps,
+		KnownFails: set.KnownFails,
+		Gaps:       set.Gaps,
 		Audit:      opts.audit,
 	}); err != nil {
 		return err
 	}
-	orch.CheckGaps(rep, set, gaps)
+	orch.CheckGaps(rep, set, set.Gaps)
 
 	rep.Print()
 
@@ -256,25 +247,6 @@ func startWorkers(
 		workers[info.Language] = w
 	}
 	return workers, nil
-}
-
-func loadKnownFailures(dir string, workers map[string]*worker.Worker) map[string]map[string]string {
-	knownFails := make(map[string]map[string]string)
-	for lang := range workers {
-		kf, err := conf.LoadKnownFailures(dir, lang)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to load known failures for %s: %v\n", lang, err)
-			continue
-		}
-		if len(kf) == 0 {
-			continue
-		}
-		knownFails[lang] = make(map[string]string, len(kf))
-		for _, f := range kf {
-			knownFails[lang][f.TestID] = f.Reason
-		}
-	}
-	return knownFails
 }
 
 func writeCSVFile(path string, recs []report.Record) error {

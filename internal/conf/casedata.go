@@ -4,7 +4,6 @@
 package conf
 
 import (
-	"encoding/hex"
 	"fmt"
 	"math"
 	"math/big"
@@ -13,24 +12,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
-// Case data is decoded schema-directed, not type-guessed: letting yaml.v3 pick
-// Go types degrades an integer literal that overflows uint64 to float64. The
-// raw yaml.Nodes are kept instead and each field is decoded into the type its
-// schema entry demands, 64/128-bit integers through big.Int with a range check.
-
-// rawTestCase mirrors TestCase but keeps the data as a yaml.Node so it can be
-// decoded schema-directed once the type under test is known.
-type rawTestCase struct {
-	Name        string    `yaml:"name"`
-	Description string    `yaml:"description"`
-	Data        yaml.Node `yaml:"data"`
-}
+// A value is read without its type (idl.Value) and decoded here against the
+// type it is checked against: whether `paid` is an arm or `{ k: v }` a record
+// or a map is the type's decision, and an integer is read exactly through
+// big.Int, then range-checked.
 
 // 128-bit integer bounds.
 var (
@@ -39,250 +28,196 @@ var (
 	minInt128  = new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 127))
 )
 
-// decodeRoot decodes one case's data against the type under test. A record's
-// data is its field list; a sum's is written directly and carried under
-// `value`, where the wire's bind schema puts it.
-func decodeRoot(root FieldType, n *yaml.Node) (map[string]any, error) {
-	if n.Kind == 0 {
-		return nil, fmt.Errorf("missing data")
-	}
-	v, err := decodeDataValue(root, n)
+// decodeRoot decodes one case's value against the type under test. A record's
+// value is its fields; a sum's is carried under `value`, where the wire's bind
+// schema puts it.
+func decodeRoot(root FieldType, v *idl.Value) (map[string]any, error) {
+	d, err := decodeValue(root, v)
 	if err != nil {
 		return nil, err
 	}
 	if root.Base == kind.Struct {
-		return v.(map[string]any), nil
+		return d.(map[string]any), nil
 	}
-	return map[string]any{sumValueKey: v}, nil
+	return map[string]any{sumValueKey: d}, nil
 }
 
-// decodeDataValue decodes n as a value of ft and checks it against ft's
+// decodeValue decodes v as a value of ft and checks it against ft's
 // refinements.
-func decodeDataValue(ft FieldType, n *yaml.Node) (any, error) {
-	v, err := decodeShape(ft, n)
+func decodeValue(ft FieldType, v *idl.Value) (any, error) {
+	d, err := decodeShape(ft, v)
 	if err != nil {
 		return nil, err
 	}
-	if v != nil {
-		if err := checkRefinements(ft, v); err != nil {
-			return nil, err
+	if d != nil {
+		if err := checkRefinements(ft, d); err != nil {
+			return nil, valueErr(v, "%v", err)
 		}
 	}
-	return v, nil
+	return d, nil
 }
 
-func decodeShape(ft FieldType, n *yaml.Node) (any, error) {
-	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
-	}
-	if n.Tag == "!!null" {
+func valueErr(v *idl.Value, format string, args ...any) error {
+	return &idl.Error{Pos: v.Pos, Msg: fmt.Sprintf(format, args...)}
+}
+
+func isWord(v *idl.Value, w string) bool { return v.Kind == idl.VWord && !v.Neg && v.Text == w }
+
+func decodeShape(ft FieldType, v *idl.Value) (any, error) {
+	if isWord(v, "null") {
 		if ft.Base != kind.Optional {
-			return nil, fmt.Errorf("null is only allowed for optional<T>, not %s", ft.label())
+			return nil, valueErr(v, "null is only allowed for an option, not %s", ft.label())
 		}
 		return nil, nil
 	}
 
 	switch ft.Base {
-	case kind.Uint8, kind.Uint16, kind.Uint32, kind.Int8, kind.Int16, kind.Int32:
-		b, err := decodeExactInt(n)
-		if err != nil {
-			return nil, err
+	case kind.Uint8, kind.Uint16, kind.Uint32, kind.Int8, kind.Int16, kind.Int32,
+		kind.Uint64, kind.Int64, kind.Uint128, kind.Int128:
+		if v.Kind != idl.VInt {
+			return nil, valueErr(v, "expected an integer for %s, got %s", ft.label(), describe(v))
 		}
-		if err := checkIntRange(ft.Base, b); err != nil {
-			return nil, err
+		if err := checkIntRange(ft.Base, v.Int); err != nil {
+			return nil, valueErr(v, "%v", err)
 		}
-		return int(b.Int64()), nil
+		switch ft.Base {
+		case kind.Uint64:
+			return v.Int.Uint64(), nil
+		case kind.Int64:
+			return v.Int.Int64(), nil
+		case kind.Uint128, kind.Int128:
+			return new(big.Int).Set(v.Int), nil
+		}
+		return int(v.Int.Int64()), nil
 
 	case kind.Float32, kind.Float64:
-		return decodeFloat(ft.Base, n)
+		return decodeFloat(ft.Base, v)
 
 	case kind.Bool:
-		if n.Tag != "!!bool" {
-			return nil, fmt.Errorf("expected true or false, got %s", describe(n))
+		if isWord(v, "true") {
+			return true, nil
 		}
+		if isWord(v, "false") {
+			return false, nil
+		}
+		return nil, valueErr(v, "expected true or false, got %s", describe(v))
 
-	case kind.String, kind.Enum:
-		if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
-			return nil, fmt.Errorf("expected a string, got %s (quote it if it is meant as text)", describe(n))
+	case kind.String:
+		if v.Kind != idl.VString {
+			return nil, valueErr(v, "expected a quoted string, got %s", describe(v))
 		}
-		if ft.Base == kind.Enum && !slices.Contains(ft.Values, n.Value) {
-			return nil, fmt.Errorf("%q is not one of %s [%s]", n.Value, ft.label(), strings.Join(ft.Values, ", "))
+		return v.Str, nil
+
+	case kind.Enum:
+		if v.Kind != idl.VWord || v.Neg {
+			return nil, valueErr(v, "expected an arm of %s (%s), got %s", ft.label(), strings.Join(ft.Values, ", "), describe(v))
 		}
+		if !slices.Contains(ft.Values, v.Text) {
+			return nil, valueErr(v, "%s is not an arm of %s (arms: %s)", v.Text, ft.label(), strings.Join(ft.Values, ", "))
+		}
+		return v.Text, nil
 
 	case kind.Bytes:
-		return decodeBytes(n)
-
-	case kind.Uint64:
-		b, err := decodeExactInt(n)
-		if err != nil {
-			return nil, err
-		}
-		if !b.IsUint64() {
-			return nil, fmt.Errorf("value %s out of range for uint64", b)
-		}
-		return b.Uint64(), nil
-
-	case kind.Int64:
-		b, err := decodeExactInt(n)
-		if err != nil {
-			return nil, err
-		}
-		if !b.IsInt64() {
-			return nil, fmt.Errorf("value %s out of range for int64", b)
-		}
-		return b.Int64(), nil
-
-	case kind.Uint128:
-		b, err := decodeExactInt(n)
-		if err != nil {
-			return nil, err
-		}
-		if b.Sign() < 0 || b.Cmp(maxUint128) > 0 {
-			return nil, fmt.Errorf("value %s out of range for uint128", b)
-		}
-		return b, nil
-
-	case kind.Int128:
-		b, err := decodeExactInt(n)
-		if err != nil {
-			return nil, err
-		}
-		if b.Cmp(minInt128) < 0 || b.Cmp(maxInt128) > 0 {
-			return nil, fmt.Errorf("value %s out of range for int128", b)
-		}
-		return b, nil
+		return decodeBytes(v)
 
 	case kind.Optional:
-		if ft.Elem == nil {
-			break
+		if v.Kind == idl.VCall && v.Text == "some" {
+			return decodeValue(*ft.Elem, v.Arg)
 		}
-		return decodeDataValue(*ft.Elem, n) // null was handled above
+		return decodeValue(*ft.Elem, v) // null was handled above
 
 	case kind.List, kind.Array:
-		if ft.Elem == nil {
-			break
+		if v.Kind != idl.VList {
+			return nil, valueErr(v, "expected a list [...] for %s, got %s", ft.label(), describe(v))
 		}
-		if n.Kind != yaml.SequenceNode {
-			return nil, fmt.Errorf("expected a list, got %s", describe(n))
+		if ft.Base == kind.Array && len(v.Items) != ft.ArrayN {
+			return nil, valueErr(v, "%s needs exactly %d elements, got %d", ft, ft.ArrayN, len(v.Items))
 		}
-		var items []yaml.Node
-		if err := n.Decode(&items); err != nil {
-			return nil, err
-		}
-		if ft.Base == kind.Array && len(items) != ft.ArrayN {
-			return nil, fmt.Errorf("%s needs exactly %d elements, got %d", ft, ft.ArrayN, len(items))
-		}
-		out := make([]any, len(items))
-		for i := range items {
-			v, err := decodeDataValue(*ft.Elem, &items[i])
+		out := make([]any, len(v.Items))
+		for i, item := range v.Items {
+			d, err := decodeValue(*ft.Elem, item)
 			if err != nil {
-				return nil, fmt.Errorf("[%d]: %w", i, err)
+				return nil, err
 			}
-			out[i] = v
+			out[i] = d
 		}
 		return out, nil
 
 	case kind.Map:
-		if ft.Elem == nil {
-			break
+		if v.Kind != idl.VMap {
+			return nil, valueErr(v, "expected { key: value, ... } for %s, got %s", ft.label(), describe(v))
 		}
-		if n.Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("expected a mapping, got %s", describe(n))
-		}
-		var m map[string]yaml.Node
-		if err := n.Decode(&m); err != nil {
-			return nil, err
-		}
-		out := make(map[string]any, len(m))
-		for k := range m {
-			if err := checkMapKey(*ft.Key, k); err != nil {
-				return nil, fmt.Errorf("key %q: %w", k, err)
-			}
-			item := m[k]
-			v, err := decodeDataValue(*ft.Elem, &item)
+		out := make(map[string]any, len(v.Entries))
+		for _, e := range v.Entries {
+			k, err := mapKey(*ft.Key, e.Key)
 			if err != nil {
-				return nil, fmt.Errorf("[%q]: %w", k, err)
+				return nil, err
 			}
-			out[k] = v
+			if _, dup := out[k]; dup {
+				return nil, valueErr(e.Key, "key %s appears twice", k)
+			}
+			d, err := decodeValue(*ft.Elem, e.Val)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = d
 		}
 		return out, nil
 
 	case kind.Struct:
-		if n.Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("expected a mapping, got %s", describe(n))
+		if v.Kind != idl.VMap {
+			return nil, valueErr(v, "expected { field: value, ... } for %s, got %s", ft.label(), describe(v))
 		}
-		var m map[string]yaml.Node
-		if err := n.Decode(&m); err != nil {
-			return nil, err
-		}
-		out := make(map[string]any, len(m))
-		for k := range m {
-			i := slices.IndexFunc(ft.Fields, func(f Field) bool { return f.Name == k })
+		out := make(map[string]any, len(v.Entries))
+		for _, e := range v.Entries {
+			if e.Key.Kind != idl.VWord || e.Key.Neg {
+				return nil, valueErr(e.Key, "expected a field name of %s, got %s", ft.label(), describe(e.Key))
+			}
+			name := e.Key.Text
+			i := slices.IndexFunc(ft.Fields, func(f Field) bool { return f.Name == name })
 			if i < 0 {
 				names := make([]string, len(ft.Fields))
 				for j, f := range ft.Fields {
 					names[j] = f.Name
 				}
-				return nil, fmt.Errorf("field %q is not in %s (fields: %s)", k, ft.label(), strings.Join(names, ", "))
+				return nil, valueErr(e.Key, "field %s is not in %s (fields: %s)", name, ft.label(), strings.Join(names, ", "))
 			}
-			item := m[k]
-			v, err := decodeDataValue(ft.Fields[i].Type, &item)
+			if _, dup := out[name]; dup {
+				return nil, valueErr(e.Key, "field %s appears twice", name)
+			}
+			d, err := decodeValue(ft.Fields[i].Type, e.Val)
 			if err != nil {
-				return nil, fmt.Errorf("field %q: %w", k, err)
+				return nil, err
 			}
-			out[k] = v
+			out[name] = d
 		}
 		return out, nil
 
 	case kind.Sum:
-		// A variant is either a bare tag (unit variant) or a single-key map
-		// {tag: payload}. Canonical in-memory form is always {tag: payload}
-		// (payload nil for unit), so it travels uniformly.
-		if n.Kind == yaml.ScalarNode {
-			var tag string
-			if err := n.Decode(&tag); err != nil {
-				return nil, err
-			}
-			v := findVariant(ft.Variants, tag)
-			if v == nil {
-				return nil, unknownArm(ft, tag)
-			}
-			if v.Type != nil {
-				return nil, fmt.Errorf("arm %q needs a payload {%s: ...}", tag, tag)
-			}
-			return map[string]any{tag: nil}, nil
+		// The in-memory form is always {tag: payload}, payload nil for an arm
+		// that carries nothing, so it travels uniformly.
+		if v.Kind != idl.VWord && v.Kind != idl.VCall || v.Neg {
+			return nil, valueErr(v, "expected an arm of %s, got %s", ft.label(), describe(v))
 		}
-		var m map[string]yaml.Node
-		if err := n.Decode(&m); err != nil {
+		arm := findVariant(ft.Variants, v.Text)
+		if arm == nil {
+			return nil, unknownArm(v, ft, v.Text)
+		}
+		switch {
+		case v.Kind == idl.VWord && arm.Type != nil:
+			return nil, valueErr(v, "arm %s carries a payload: write %s(...)", v.Text, v.Text)
+		case v.Kind == idl.VCall && arm.Type == nil:
+			return nil, valueErr(v, "arm %s carries nothing: write %s alone", v.Text, v.Text)
+		case arm.Type == nil:
+			return map[string]any{v.Text: nil}, nil
+		}
+		payload, err := decodeValue(*arm.Type, v.Arg)
+		if err != nil {
 			return nil, err
 		}
-		if len(m) != 1 {
-			return nil, fmt.Errorf("a %s value names exactly one arm, got %d keys", ft.label(), len(m))
-		}
-		for tag := range m {
-			v := findVariant(ft.Variants, tag)
-			if v == nil {
-				return nil, unknownArm(ft, tag)
-			}
-			if v.Type == nil {
-				return map[string]any{tag: nil}, nil // unit written as {tag: null}
-			}
-			node := m[tag]
-			payload, err := decodeDataValue(*v.Type, &node)
-			if err != nil {
-				return nil, fmt.Errorf("arm %q: %w", tag, err)
-			}
-			return map[string]any{tag: payload}, nil
-		}
+		return map[string]any{v.Text: payload}, nil
 	}
-
-	// bool, string and enum have been shape-checked above; their generic
-	// decoding is already the right Go type.
-	var v any
-	if err := n.Decode(&v); err != nil {
-		return nil, err
-	}
-	return v, nil
+	return nil, valueErr(v, "cannot write a value of %s yet", ft.label())
 }
 
 var smallIntRange = map[string][2]int64{
@@ -294,87 +229,80 @@ var smallIntRange = map[string][2]int64{
 	kind.Int32:  {math.MinInt32, math.MaxInt32},
 }
 
-// decodeFloat accepts a YAML number (.nan/.inf included) or a string
-// strconv.ParseFloat reads. A finite float32 value too large for float32 is
-// rejected rather than left to become infinity on the way to the wire.
-func decodeFloat(base string, n *yaml.Node) (float64, error) {
+// decodeFloat accepts an integer or a decimal float literal, nan, inf and
+// -inf. A finite float32 value too large for float32 is rejected rather than
+// left to become infinity on the way to the wire.
+func decodeFloat(base string, v *idl.Value) (float64, error) {
 	var f float64
 	switch {
-	case n.Kind == yaml.ScalarNode && (n.Tag == "!!int" || n.Tag == "!!float"):
-		if err := n.Decode(&f); err != nil {
-			return 0, err
-		}
-	case n.Kind == yaml.ScalarNode && n.Tag == "!!str":
+	case v.Kind == idl.VInt:
+		f, _ = new(big.Float).SetInt(v.Int).Float64()
+	case v.Kind == idl.VFloat:
 		var err error
-		if f, err = strconv.ParseFloat(n.Value, 64); err != nil {
-			return 0, fmt.Errorf("expected a number, got %s", describe(n))
+		if f, err = strconv.ParseFloat(v.Text, 64); err != nil {
+			return 0, valueErr(v, "malformed number %s", v.Text)
 		}
+	case isWord(v, "nan"):
+		f = math.NaN()
+	case v.Kind == idl.VWord && v.Text == "inf":
+		f = math.Inf(1)
+		if v.Neg {
+			f = math.Inf(-1)
+		}
+	case v.Kind == idl.VCall && v.Text == "ieee":
+		return 0, valueErr(v, "exact float bit patterns are not supported yet")
 	default:
-		return 0, fmt.Errorf("expected a number, got %s", describe(n))
+		return 0, valueErr(v, "expected a number, nan or inf, got %s", describe(v))
 	}
 	if base == kind.Float32 && !math.IsInf(f, 0) && math.IsInf(float64(float32(f)), 0) {
-		return 0, fmt.Errorf("value %v out of range for float32", f)
+		return 0, valueErr(v, "value %v out of range for float32", f)
 	}
 	return f, nil
 }
 
-// decodeBytes accepts the two authored forms the encoder knows: a list of
-// integers 0..255, or a hex string.
-func decodeBytes(n *yaml.Node) (any, error) {
-	switch n.Kind {
-	case yaml.SequenceNode:
-		out := make([]any, len(n.Content))
-		for i, item := range n.Content {
-			v, err := decodeDataValue(FieldType{Base: kind.Uint8}, item)
+// decodeBytes accepts a hex literal, 0x followed by two digits a byte, or a
+// list of integers 0..255.
+func decodeBytes(v *idl.Value) (any, error) {
+	switch v.Kind {
+	case idl.VList:
+		out := make([]any, len(v.Items))
+		for i, item := range v.Items {
+			d, err := decodeValue(FieldType{Base: kind.Uint8}, item)
 			if err != nil {
-				return nil, fmt.Errorf("byte[%d]: %w", i, err)
+				return nil, err
 			}
-			out[i] = v
+			out[i] = d
 		}
 		return out, nil
-	case yaml.ScalarNode:
-		if n.Tag == "!!str" {
-			if _, err := hex.DecodeString(n.Value); err != nil {
-				return nil, fmt.Errorf("bytes string must be hex: %w", err)
-			}
-			return n.Value, nil
+	case idl.VInt:
+		digits, ok := strings.CutPrefix(strings.ToLower(v.Text), "0x")
+		if !ok {
+			return nil, valueErr(v, "bytes are written 0x<hex> or as a list of 0..255, got %s", describe(v))
 		}
+		if len(digits)%2 != 0 {
+			return nil, valueErr(v, "%s has an odd number of hex digits: two make one byte", v.Text)
+		}
+		return digits, nil
 	}
-	return nil, fmt.Errorf("expected a byte list or a hex string, got %s", describe(n))
+	return nil, valueErr(v, "bytes are written 0x<hex> or as a list of 0..255, got %s", describe(v))
 }
 
-// checkMapKey checks a map key's text against the key type. Keys travel as
-// JSON object keys exactly as written, so an integer key must already be in
-// the decimal form a worker parses.
-func checkMapKey(key FieldType, k string) error {
-	var v any = k
-	switch key.Base {
-	case kind.Uint8, kind.Uint16, kind.Uint32, kind.Uint64, kind.Uint128,
-		kind.Int8, kind.Int16, kind.Int32, kind.Int64, kind.Int128:
-		b, ok := new(big.Int).SetString(k, 10)
-		if !ok || b.String() != k {
-			return fmt.Errorf("expected a decimal integer for %s", key.Base)
-		}
-		if err := checkIntRange(key.Base, b); err != nil {
-			return err
-		}
-		v = b
-	case kind.Float32, kind.Float64:
-		f, err := strconv.ParseFloat(k, 64)
-		if err != nil {
-			return fmt.Errorf("expected a number for %s", key.Base)
-		}
-		v = f
-	case kind.Bool:
-		if k != "true" && k != "false" {
-			return fmt.Errorf("expected true or false")
-		}
-	case kind.Enum:
-		if !slices.Contains(key.Values, k) {
-			return fmt.Errorf("not one of %s [%s]", key.label(), strings.Join(key.Values, ", "))
-		}
+// mapKey decodes a map key against the key type and returns the text it
+// travels as: the wire carries a map as a JSON object.
+func mapKey(key FieldType, v *idl.Value) (string, error) {
+	d, err := decodeValue(key, v)
+	if err != nil {
+		return "", err
 	}
-	return checkRefinements(key, v)
+	switch x := d.(type) {
+	case string:
+		return x, nil
+	case bool:
+		return strconv.FormatBool(x), nil
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64), nil
+	}
+	return asBigInt(d).String(), nil
 }
 
 // checkRefinements checks a decoded value against every refinement its type
@@ -469,23 +397,32 @@ func checkIntRange(base string, b *big.Int) error {
 	return nil
 }
 
-// describe names what a YAML node holds, for type-mismatch errors.
-func describe(n *yaml.Node) string {
-	switch n.Kind {
-	case yaml.SequenceNode:
+// describe names what a value literal is, for type-mismatch errors.
+func describe(v *idl.Value) string {
+	switch v.Kind {
+	case idl.VString:
+		return "a string"
+	case idl.VInt, idl.VFloat:
+		return "the number " + v.Text
+	case idl.VList:
 		return "a list"
-	case yaml.MappingNode:
-		return "a mapping"
+	case idl.VMap:
+		return "{ ... }"
+	case idl.VCall:
+		return v.Text + "(...)"
 	}
-	return fmt.Sprintf("%q (%s)", n.Value, strings.TrimPrefix(n.Tag, "!!"))
+	if v.Neg {
+		return "-" + v.Text
+	}
+	return v.Text
 }
 
-func unknownArm(ft FieldType, tag string) error {
+func unknownArm(v *idl.Value, ft FieldType, tag string) error {
 	names := make([]string, len(ft.Variants))
-	for i, v := range ft.Variants {
-		names[i] = v.Name
+	for i, a := range ft.Variants {
+		names[i] = a.Name
 	}
-	return fmt.Errorf("%q is not an arm of %s (arms: %s)", tag, ft.label(), strings.Join(names, ", "))
+	return valueErr(v, "%s is not an arm of %s (arms: %s)", tag, ft.label(), strings.Join(names, ", "))
 }
 
 // findVariant returns the variant with the given tag, or nil.
@@ -496,16 +433,4 @@ func findVariant(vs []Variant, tag string) *Variant {
 		}
 	}
 	return nil
-}
-
-// decodeExactInt parses an integer scalar with full precision via big.Int's
-// text unmarshalling. It accepts a bare integer literal of any size or a
-// quoted decimal string, and rejects float forms (1e3, 1.5) — an integer
-// field must be written as an integer.
-func decodeExactInt(n *yaml.Node) (*big.Int, error) {
-	var b big.Int
-	if err := n.Decode(&b); err != nil {
-		return nil, fmt.Errorf("expected an integer (bare or quoted decimal), got %s", describe(n))
-	}
-	return &b, nil
 }

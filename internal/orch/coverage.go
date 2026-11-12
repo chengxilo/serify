@@ -69,7 +69,7 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 				if !ok {
 					res.Status = report.StatusFail
 					res.Detail = fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): declare it with a reason "+
-						"in gaps/%s.yaml, or this is lost coverage", typeName, format, op, lang, res.Detail, lang)
+						"in a `gaps %s` block, or this is lost coverage", typeName, format, op, lang, res.Detail, lang)
 					settled = append(settled, res)
 					continue
 				}
@@ -120,7 +120,7 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 				Language:  lang,
 				Operation: report.OpSerialize,
 				Status:    report.StatusWarn,
-				Detail:    fmt.Sprintf("stale gap %q in gaps/%s.yaml: nothing was skipped, remove it", entry, lang),
+				Detail:    fmt.Sprintf("stale gap %q in the gaps %s block: nothing was skipped, remove it", entry, lang),
 			})
 		}
 	}

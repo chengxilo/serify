@@ -66,7 +66,7 @@ func TestCheckGaps_UndeclaredFails(t *testing.T) {
 		rep := skipReport(t, skipAt("get_client/binary/client_1", report.OpSerialize))
 		CheckGaps(rep, &conf.CasesSet{}, gaps)
 		assert.False(t, rep.Success(), "%s: an undeclared skip must fail", name)
-		assert.Contains(t, cell(rep, "get_client/binary/client_1", report.OpSerialize).Detail, "gaps/go.yaml")
+		assert.Contains(t, cell(rep, "get_client/binary/client_1", report.OpSerialize).Detail, "`gaps go` block")
 	}
 }
 

@@ -21,7 +21,6 @@ func NewRootCmd(version string) *cobra.Command {
 	root.AddCommand(newRunCmd())
 	root.AddCommand(newTableCmd())
 	root.AddCommand(newValidateCmd())
-	root.AddCommand(newSchemaCmd())
 
 	return root
 }

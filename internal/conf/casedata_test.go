@@ -6,230 +6,141 @@ package conf
 import (
 	"math"
 	"math/big"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// loadOneCase declares `type T = { <fields> }` (plus any extra declarations)
-// and returns the data of a single case of T.
-func loadOneCase(t *testing.T, fields, data string, extra ...string) (map[string]any, error) {
+// loadOneCase loads a suite testing `type T = { fields }` with one case whose
+// value is `{ value }`, plus any extra declarations.
+func loadOneCase(t *testing.T, fields, value string, extra ...string) (map[string]any, error) {
 	t.Helper()
-	dir := t.TempDir()
-	decls := "type T = { " + fields + " }\n"
+	body := "type T = { " + fields + " }\n"
 	for _, e := range extra {
-		decls += e + "\n"
+		body += e + "\n"
 	}
-	mustWrite(t, filepath.Join(dir, "t.serify"), decls)
-	mustWrite(t, filepath.Join(dir, "t.yaml"),
-		"type: T\nformats:\n  - name: binary\n    oracle: bytes\ncases:\n  - name: c\n    data:\n"+data)
-	cf, err := LoadCases(filepath.Join(dir, "t.yaml"))
+	body += "test T {\n  formats: binary(bytes)\n  case c1 = { " + value + " }\n}\n"
+	set, err := load(t, body)
 	if err != nil {
 		return nil, err
 	}
-	return cf.Cases[0].Data, nil
+	return set.Types[0].Cases[0].Data, nil
 }
 
-func TestCaseData_BareBigIntsDecodeExactly(t *testing.T) {
-	// yaml.v3's type guessing degrades an unquoted 128-bit literal to float64;
-	// schema-directed decoding must keep them exact.
+// An integer is read exactly through big.Int, never through a float64.
+func TestCaseData_IntegersDecodeExactly(t *testing.T) {
 	data, err := loadOneCase(t,
-		"amount: uint128, debit: int128, count: uint64, ts: int64",
-		"      amount: 340282366920938463463374607431768211455\n"+
-			"      debit: -170141183460469231731687303715884105728\n"+
-			"      count: 18446744073709551615\n"+
-			"      ts: -9223372036854775808\n")
+		"a: uint64, b: int64, c: uint128, d: int128, e: uint8, f: uint64",
+		"a: 18446744073709551615, b: -2^63, c: 2^128-1, d: -170141183460469231731687303715884105728, e: 0xff, f: 2^53+1")
 	require.NoError(t, err)
-
-	assert.Equal(t, "340282366920938463463374607431768211455", data["amount"].(*big.Int).String())
-	assert.Equal(t, "-170141183460469231731687303715884105728", data["debit"].(*big.Int).String())
-	assert.Equal(t, uint64(18446744073709551615), data["count"].(uint64))
-	assert.Equal(t, int64(-9223372036854775808), data["ts"].(int64))
+	assert.Equal(t, uint64(math.MaxUint64), data["a"])
+	assert.Equal(t, int64(math.MinInt64), data["b"])
+	maxU128, _ := new(big.Int).SetString("340282366920938463463374607431768211455", 10)
+	assert.Equal(t, maxU128, data["c"])
+	assert.Equal(t, "-170141183460469231731687303715884105728", data["d"].(*big.Int).String())
+	assert.Equal(t, 255, data["e"])
+	assert.Equal(t, uint64(1<<53+1), data["f"], "2^53+1 survives: no float64 on the way")
 }
 
-func TestCaseData_QuotedStringsStillAccepted(t *testing.T) {
-	data, err := loadOneCase(t, "amount: uint128, count: uint64",
-		"      amount: \"1180591620717411303424\"\n      count: \"42\"\n")
-	require.NoError(t, err)
-	assert.Equal(t, "1180591620717411303424", data["amount"].(*big.Int).String())
-	assert.Equal(t, uint64(42), data["count"].(uint64))
-}
-
-func TestCaseData_FloatFormsRejectedForIntFields(t *testing.T) {
-	for _, bad := range []string{"1e3", "1.5"} {
-		_, err := loadOneCase(t, "count: uint64", "      count: "+bad+"\n")
-		if assert.Error(t, err, "%s into uint64 should be rejected", bad) {
-			assert.Contains(t, err.Error(), "expected an integer", bad)
-		}
-	}
-}
-
-func TestCaseData_OutOfRangeRejected(t *testing.T) {
-	// 2^64 into uint64: yaml.v3's own decode silently produces a wrapped
-	// float-derived value here — the schema-directed path must error.
-	tests := []struct{ fields, value string }{
-		{"count: uint64", "      count: 18446744073709551616\n"},
-		{"ts: int64", "      ts: 9223372036854775808\n"},
-		{"amount: uint128", "      amount: -1\n"},
-		{"amount: uint128", "      amount: 340282366920938463463374607431768211456\n"},
-		{"debit: int128", "      debit: 170141183460469231731687303715884105728\n"},
-	}
-	for _, tc := range tests {
-		_, err := loadOneCase(t, tc.fields, tc.value)
-		if assert.Error(t, err, "%s = %s", tc.fields, tc.value) {
-			assert.Contains(t, err.Error(), "out of range", "%s = %s", tc.fields, tc.value)
-		}
-	}
-}
-
-func TestCaseData_ContainersRecurse(t *testing.T) {
+func TestCaseData_ValueForms(t *testing.T) {
 	data, err := loadOneCase(t,
-		"ids: list<uint128>, balances: map<string, int128>, memo: option<uint64>",
-		"      ids: [1180591620717411303424, \"7\"]\n"+
-			"      balances: { a: -1180591620717411303424 }\n"+
-			"      memo: 18446744073709551615\n")
+		"f: float64, g: float32, h: float64, i: float64, j: float64, ok: bool, s: string, "+
+			"raw: bytes, list: bytes, empty: bytes, o: option<uint8>, p: option<uint8>, q: option<uint8>, "+
+			"st: Status, ch: Channel, m: map<string, uint8>, n: map<uint8, bool>, e: map<Status, bool>, xs: list<uint8>[2]",
+		`f: 1.5e3, g: -0.0, h: nan, i: -inf, j: 7, ok: true, s: "a\"b\u{1F600}", `+
+			`raw: 0x00ff, list: [0xde, 173], empty: [], o: null, p: 3, q: some(4), `+
+			`st: busy, ch: sms("hi"), m: { "web": 1 }, n: { 1: true }, e: { idle: false }, xs: [1, 2]`,
+		"type Status = idle | busy", "type Channel = silent | sms(string)")
 	require.NoError(t, err)
-
-	ids := data["ids"].([]any)
-	assert.Equal(t, "1180591620717411303424", ids[0].(*big.Int).String())
-	assert.Equal(t, "7", ids[1].(*big.Int).String())
-	assert.Equal(t, "-1180591620717411303424", data["balances"].(map[string]any)["a"].(*big.Int).String())
-	assert.Equal(t, uint64(18446744073709551615), data["memo"].(uint64))
+	assert.Equal(t, 1500.0, data["f"])
+	assert.True(t, math.Signbit(data["g"].(float64)), "-0.0 keeps its sign")
+	assert.True(t, math.IsNaN(data["h"].(float64)))
+	assert.True(t, math.IsInf(data["i"].(float64), -1))
+	assert.Equal(t, 7.0, data["j"], "an integer literal is a valid float")
+	assert.Equal(t, true, data["ok"])
+	assert.Equal(t, "a\"b😀", data["s"])
+	assert.Equal(t, "00ff", data["raw"], "a hex literal keeps its leading zeros")
+	assert.Equal(t, []any{0xde, 173}, data["list"])
+	assert.Equal(t, []any{}, data["empty"])
+	assert.Nil(t, data["o"])
+	assert.Equal(t, 3, data["p"])
+	assert.Equal(t, 4, data["q"])
+	assert.Equal(t, "busy", data["st"])
+	assert.Equal(t, map[string]any{"sms": "hi"}, data["ch"])
+	assert.Equal(t, map[string]any{"web": 1}, data["m"])
+	assert.Equal(t, map[string]any{"1": true}, data["n"], "a map key travels as text")
+	assert.Equal(t, map[string]any{"idle": false}, data["e"])
+	assert.Equal(t, []any{1, 2}, data["xs"])
 }
 
-func TestCaseData_StructFieldsRecurse(t *testing.T) {
-	data, err := loadOneCase(t, "w: Wallet", "      w: { balance: 1180591620717411303424 }\n",
-		"type Wallet = { balance: int128 }")
-	require.NoError(t, err)
-	w := data["w"].(map[string]any)
-	assert.Equal(t, "1180591620717411303424", w["balance"].(*big.Int).String())
-}
-
-func TestCaseData_NullAndOtherKindsUnchanged(t *testing.T) {
-	data, err := loadOneCase(t,
-		"memo: option<uint64>, score: float64, raw: bytes, name: string, pin: list<uint8>[2]",
-		"      memo: null\n      score: .nan\n      raw: [0xde, 0xad]\n      name: \"x\"\n      pin: [1, 2]\n")
-	require.NoError(t, err)
-	v, present := data["memo"]
-	assert.True(t, present)
-	assert.Nil(t, v)
-	f, ok := data["score"].(float64)
-	assert.True(t, ok && math.IsNaN(f), "float64 .nan lost: %v", data["score"])
-	_, ok = data["raw"].([]any)
-	assert.True(t, ok, "bytes array form changed type: %T", data["raw"])
-	assert.Equal(t, "x", data["name"])
-}
-
-func TestCaseData_WrongShapesRejected(t *testing.T) {
-	// Each of these used to load cleanly and only fail at run time, inside
-	// the workers, where it reads as a conformance failure.
-	ab := "type AB = a | b"
+func TestCaseData_Rejected(t *testing.T) {
 	tests := []struct{ fields, value, want string }{
-		{"id: uint32", "      id: [5]\n", "expected an integer"},
-		{"id: uint32", "      id: null\n", "null is only allowed for optional"},
-		{"name: string", "      name: null\n", "null is only allowed for optional"},
-		{"xs: list<uint8>", "      xs: [1, null]\n", "null is only allowed for optional"},
-		{"id: uint8", "      id: 256\n", "out of range for uint8"},
-		{"id: int16", "      id: -32769\n", "out of range for int16"},
-		{"name: string", "      name: 123\n", "expected a string"},
-		{"ok: bool", "      ok: \"yes\"\n", "expected true or false"},
-		{"x: float64", "      x: [1.5]\n", "expected a number"},
-		{"x: float64", "      x: abc\n", "expected a number"},
-		{"x: float32", "      x: 1e39\n", "out of range for float32"},
-		{"raw: bytes", "      raw: xyz\n", "must be hex"},
-		{"raw: bytes", "      raw: [256]\n", "out of range for uint8"},
-		{"xs: list<uint8>", "      xs: 1\n", "expected a list"},
-		{"pin: list<uint8>[2]", "      pin: [1, 2, 3]\n", "needs exactly 2 elements"},
-		{"m: map<string, uint8>", "      m: [1]\n", "expected a mapping"},
-		{"m: map<uint32, string>", "      m: {0x10: a}\n", "expected a decimal integer"},
-		{"m: map<uint8, string>", "      m: {300: a}\n", "out of range for uint8"},
-		{"m: map<bool, string>", "      m: {maybe: a}\n", "expected true or false"},
-		{"m: map<AB, string>", "      m: {c: x}\n", "not one of AB [a, b]"},
-		{"x: uint8", "      x: 1\n      y: 2\n", `field "y" is not in T (fields: x)`},
+		{"a: uint8", "a: 256", "value 256 out of range for uint8"},
+		{"a: uint64", "a: -1", "out of range for uint64"},
+		{"a: uint64", "a: 1.5", "expected an integer for uint64, got the number 1.5"},
+		{"a: uint32", `a: "7"`, "expected an integer for uint32, got a string"},
+		{"a: float32", "a: 1e39", "out of range for float32"},
+		{"a: float64", "a: ieee(0x7ff8000000000001)", "exact float bit patterns are not supported yet"},
+		{"a: string", "a: hello", "expected a quoted string, got hello"},
+		{"a: bool", "a: 1", "expected true or false"},
+		{"a: bytes", "a: 0xabc", "odd number of hex digits"},
+		{"a: bytes", "a: 12", "bytes are written 0x<hex>"},
+		{"a: bytes", "a: [256]", "value 256 out of range for uint8"},
+		{"a: uint8", "a: null", "null is only allowed for an option"},
+		{"a: list<uint8>[2]", "a: [1]", "needs exactly 2 elements, got 1"},
+		{"a: Status", "a: paused", "paused is not an arm of Status (arms: idle, busy)"},
+		{"a: Channel", "a: sms", "arm sms carries a payload: write sms(...)"},
+		{"a: Channel", `a: silent("x")`, "arm silent carries nothing"},
+		{"a: map<string, uint8>", `a: { "k": 1, "k": 2 }`, "key k appears twice"},
+		{"a: map<string, uint8>", "a: { k: 1 }", "expected a quoted string, got k"},
+		{"a: P", "a: { x: 1, y: 2 }", "field y is not in P (fields: x)"},
+		{"a: P", "a: { x: 1, x: 2 }", "field x appears twice"},
+		{"a: uint8", "a: 1, a: 2", "field a appears twice"},
 	}
 	for _, tc := range tests {
-		_, err := loadOneCase(t, tc.fields, tc.value, ab)
+		_, err := loadOneCase(t, tc.fields, tc.value,
+			"type Status = idle | busy", "type Channel = silent | sms(string)", "type P = { x: uint8 }")
 		if assert.Error(t, err, "%s = %s", tc.fields, tc.value) {
 			assert.Contains(t, err.Error(), tc.want, "%s = %s", tc.fields, tc.value)
 		}
 	}
 }
 
-func TestCaseData_ValidFormsStillAccepted(t *testing.T) {
-	data, err := loadOneCase(t,
-		"id: uint32, small: int8, x: float32, y: float64, raw: bytes, m: map<uint64, string>, flags: map<bool, uint8>",
-		"      id: \"4294967295\"\n      small: -128\n      x: 1\n      y: \"-0.0\"\n      raw: deadbeef\n"+
-			"      m: {18446744073709551615: max}\n      flags: {true: 1}\n")
-	require.NoError(t, err)
-	assert.Equal(t, 4294967295, data["id"])
-	assert.Equal(t, -128, data["small"])
-	assert.Equal(t, 1.0, data["x"])
-	assert.True(t, math.Signbit(data["y"].(float64)), "-0.0 lost its sign: %v", data["y"])
-	assert.Equal(t, "deadbeef", data["raw"])
-}
-
-func TestCaseData_UnknownNestedFieldRejected(t *testing.T) {
-	// The encoder walks the schema's fields, so a misspelled nested key was
-	// dropped without a word.
-	_, err := loadOneCase(t, "w: Wallet", "      w: { balanse: 1 }\n", "type Wallet = { balance: int128 }")
-	if assert.Error(t, err) {
-		assert.Contains(t, err.Error(), `field "balanse" is not in Wallet (fields: balance)`)
-	}
-}
-
-// Enum membership used to be checked for top-level fields only; one nested in
-// a record, a list or a sum's payload went to the workers as written.
-func TestCaseData_EnumCheckedAtAnyDepth(t *testing.T) {
-	extra := []string{"type Status = idle | busy", "type Job = { status: Status }", "type Event = started(Job) | stopped"}
-	for _, tc := range []struct{ fields, value string }{
-		{"j: Job", "      j: { status: bussy }\n"},
-		{"js: list<Status>", "      js: [idle, bussy]\n"},
-		{"e: Event", "      e: { started: { status: bussy } }\n"},
-	} {
-		_, err := loadOneCase(t, tc.fields, tc.value, extra...)
-		if assert.Error(t, err, tc.fields) {
-			assert.Contains(t, err.Error(), `"bussy" is not one of Status [idle, busy]`, tc.fields)
-		}
-	}
-}
-
-func TestCaseData_UnknownArm(t *testing.T) {
-	_, err := loadOneCase(t, "e: Event", "      e: { paused: 1 }\n", "type Event = started(uint8) | stopped")
-	if assert.Error(t, err) {
-		assert.Contains(t, err.Error(), `"paused" is not an arm of Event (arms: started, stopped)`)
-	}
+// Errors point at the value, not at the case.
+func TestCaseData_ErrorsHavePositions(t *testing.T) {
+	_, err := loadOneCase(t, "a: uint8, b: uint8", "a: 1, b: 300")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".serify:7:24: value 300 out of range for uint8")
 }
 
 func TestCaseData_RefinementsHold(t *testing.T) {
 	data, err := loadOneCase(t,
 		"pct: uint8[0..100], code: string[3] ~ /[A-Z]+/, id: bytes[2], tags: list<string>[..2], "+
 			"m: map<string[1..2], uint8>, ratio: float64[finite], big: uint128[1..2^100], char: uint32[0..0xD7FF, 0xE000..0x10FFFF]",
-		"      pct: 100\n      code: USD\n      id: [1, 2]\n      tags: [a]\n      m: {ab: 1}\n"+
-			"      ratio: -0.5\n      big: 1267650600228229401496703205376\n      char: 0xE000\n")
+		`pct: 100, code: "USD", id: [1, 2], tags: ["a"], m: { "ab": 1 }, ratio: -0.5, big: 2^100, char: 0xE000`)
 	require.NoError(t, err)
 	assert.Equal(t, 100, data["pct"])
 }
 
 func TestCaseData_RefinementsRejected(t *testing.T) {
 	tests := []struct{ fields, value, want string }{
-		{"pct: uint8[0..100]", "      pct: 101\n", "value 101 is outside uint8[0..100]"},
-		{"char: uint32[0..0xD7FF, 0xE000..0x10FFFF]", "      char: 0xD800\n", "value 55296 is outside uint32[0..0xD7FF, 0xE000..0x10FFFF]"},
-		{"big: uint128[..2^64]", "      big: 18446744073709551617\n", "value 18446744073709551617 is outside uint128[..2^64]"},
-		{"code: string[3]", "      code: \"周树\"\n", `"周树" has length 2, outside string[3]`},
-		{"code: string ~ /[A-Z]+/", "      code: usd\n", `"usd" does not match string ~ /[A-Z]+/`},
-		{"id: bytes[2]", "      id: \"aabbcc\"\n", "3 bytes, outside bytes[2]"},
-		{"id: bytes[2]", "      id: [1]\n", "1 bytes, outside bytes[2]"},
-		{"tags: list<string>[..2]", "      tags: [a, b, c]\n", "3 elements, outside list<string>[..2]"},
-		{"m: map<string, uint8>[1..]", "      m: {}\n", "0 entries, outside map<string,uint8>[1..]"},
-		{"m: map<string[1..2], uint8>", "      m: {abc: 1}\n", `"abc" has length 3, outside string[1..2]`},
-		{"m: map<uint8[1..9], bool>", "      m: {10: true}\n", "value 10 is outside uint8[1..9]"},
-		{"ratio: float64[finite]", "      ratio: .inf\n", "value +Inf is not finite"},
-		{"xs: list<uint8[0..9]>", "      xs: [1, 10]\n", "[1]: value 10 is outside uint8[0..9]"},
-		{"o: option<uint8[1..9]>", "      o: 0\n", "value 0 is outside uint8[1..9]"},
-		{"p: Pct[0..50]", "      p: 60\n", "value 60 is outside uint8[0..50]"},
-		{"p: Pct", "      p: 101\n", "value 101 is outside uint8[0..100]"},
+		{"pct: uint8[0..100]", "pct: 101", "value 101 is outside uint8[0..100]"},
+		{"char: uint32[0..0xD7FF, 0xE000..0x10FFFF]", "char: 0xD800", "value 55296 is outside uint32[0..0xD7FF, 0xE000..0x10FFFF]"},
+		{"big: uint128[..2^64]", "big: 2^64+1", "value 18446744073709551617 is outside uint128[..2^64]"},
+		{"code: string[3]", `code: "周树"`, `"周树" has length 2, outside string[3]`},
+		{"code: string ~ /[A-Z]+/", `code: "usd"`, `"usd" does not match string ~ /[A-Z]+/`},
+		{"id: bytes[2]", "id: 0xaabbcc", "3 bytes, outside bytes[2]"},
+		{"id: bytes[2]", "id: [1]", "1 bytes, outside bytes[2]"},
+		{"tags: list<string>[..2]", `tags: ["a", "b", "c"]`, "3 elements, outside list<string>[..2]"},
+		{"m: map<string, uint8>[1..]", "m: {}", "0 entries, outside map<string,uint8>[1..]"},
+		{"m: map<string[1..2], uint8>", `m: { "abc": 1 }`, `"abc" has length 3, outside string[1..2]`},
+		{"m: map<uint8[1..9], bool>", "m: { 10: true }", "value 10 is outside uint8[1..9]"},
+		{"ratio: float64[finite]", "ratio: inf", "value +Inf is not finite"},
+		{"xs: list<uint8[0..9]>", "xs: [1, 10]", "value 10 is outside uint8[0..9]"},
+		{"o: option<uint8[1..9]>", "o: 0", "value 0 is outside uint8[1..9]"},
+		{"p: Pct[0..50]", "p: 60", "value 60 is outside uint8[0..50]"},
+		{"p: Pct", "p: 101", "value 101 is outside uint8[0..100]"},
 	}
 	for _, tc := range tests {
 		_, err := loadOneCase(t, tc.fields, tc.value, "type Pct = uint8[0..100]")

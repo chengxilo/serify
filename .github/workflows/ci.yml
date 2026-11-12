@@ -47,10 +47,8 @@ jobs:
             echo "gofmt needed on:"; echo "$unformatted"; exit 1
           fi
           go vet ./...
-      - name: Generated schemas in sync
-        run: scripts/gen-schemas.sh --check
-      # ./cmd/... is included deliberately: cmd/serify has tests (schema_test.go)
-      # that this job used to miss entirely.
+      # ./cmd/... is included deliberately: cmd/serify has tests that this job
+      # used to miss entirely.
       - name: Runner + worker-lib unit tests
         run: go test ./lib/... ./internal/... ./cmd/...
 
