@@ -5,33 +5,48 @@ package conf
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
-// A suite declares its types in .serify files (see internal/idl) and tests
-// them from YAML case files that name one with `type:`. lower turns an IDL type
-// into the FieldType the wire carries: named types are inlined, a sum whose
-// arms carry nothing becomes an enum, and list<T>[n] becomes array<T,n>.
-// Refinements ride along on the FieldType so the loader can check case data
-// against them; the wire never sees them.
+// A suite is a directory of .serify files (see internal/idl): .serify itself,
+// which makes the directory a suite, and any others beside it, all in one
+// scope. lower turns an IDL type into the FieldType the wire carries: named
+// types are inlined, a sum whose arms carry nothing becomes an enum, and
+// list<T>[n] becomes array<T,n>. Refinements ride along on the FieldType so the
+// loader can check case values against them; the wire never sees them.
 
 const extSerify = ".serify"
 
 // loadSchema reads every .serify file in dir. All of them share one scope.
 func loadSchema(dir string) (*idl.Schema, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*"+extSerify))
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s: a suite is a directory holding .serify files", dir)
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	if len(paths) == 0 {
-		return nil, fmt.Errorf("%s: no .serify files; a suite declares its types in .serify files beside its case files", dir)
+	var paths []string
+	suite := false
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), extSerify) {
+			paths = append(paths, filepath.Join(dir, e.Name()))
+			suite = suite || e.Name() == idl.SuiteFile
+		}
+	}
+	if !suite {
+		return nil, fmt.Errorf("%s: %w: a suite directory holds a file named %s, with the suite block, "+
+			"and any number of other .serify files", dir, ErrNoSuite, idl.SuiteFile)
 	}
 	return idl.ParseFiles(paths...)
 }
@@ -98,35 +113,3 @@ func lowerDecl(s *idl.Schema, d *idl.Decl) FieldType {
 // data writes the sum directly; the worker libraries' model bindings hardcode
 // the same name.
 const sumValueKey = "value"
-
-// caseFileKeys are the top-level keys a case file may have. YAML decoding drops
-// unrecognised keys silently, so a misspelled `cases:` would read as a type
-// with nothing to test. Keys starting with "_" are scratch space (YAML anchors).
-var caseFileKeys = []string{"cases", "formats", "type"}
-
-// typeSections are the keys a case file used before types moved to .serify
-// files. Naming them gets an error that says where the type went.
-var typeSections = []string{"fields", "import", "transparent", "variants"}
-
-func checkKeys(path string, raw []byte) error {
-	var top map[string]yaml.Node
-	if err := yaml.Unmarshal(raw, &top); err != nil {
-		return nil // the typed decode reports the real parse error
-	}
-	var unknown []string
-	for k := range top {
-		if slices.Contains(typeSections, k) {
-			return fmt.Errorf("%s: `%s:` is not a case-file key: declare the type in a .serify file "+
-				"in the suite directory and name it here with `type:`", path, k)
-		}
-		if !strings.HasPrefix(k, "_") && !slices.Contains(caseFileKeys, k) {
-			unknown = append(unknown, k)
-		}
-	}
-	if len(unknown) == 0 {
-		return nil
-	}
-	slices.Sort(unknown)
-	return fmt.Errorf("%s: unknown key %s (allowed: %s)",
-		path, strings.Join(unknown, ", "), strings.Join(caseFileKeys, ", "))
-}

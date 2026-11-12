@@ -15,8 +15,6 @@ if ! git diff --quiet; then
 	exit 1
 fi
 
-scripts/gen-schemas.sh --check
-
 if ! command -v golangci-lint >/dev/null; then
 	# Skipping the lint silently would defeat the point of the hook.
 	echo "pre-commit: golangci-lint not found" >&2

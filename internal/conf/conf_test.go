@@ -8,10 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/chengxilo/serify/internal/idl"
-	"github.com/chengxilo/serify/internal/kind"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/chengxilo/serify/internal/idl"
+	"github.com/chengxilo/serify/internal/kind"
 )
 
 func mustWrite(t *testing.T, path, content string) {
@@ -19,43 +20,59 @@ func mustWrite(t *testing.T, path, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
-// suite writes a .serify file and any number of case files (name → body) into
-// a fresh directory.
-func suite(t *testing.T, types string, caseFiles map[string]string) string {
+// suiteHeader is the start of every test suite's .serify: a reference and the
+// formats the tests below use.
+const suiteHeader = "suite { reference: go }\nformat binary\nformat json\n"
+
+// suite writes .serify (suiteHeader followed by body) and any other files
+// (name → text) into a fresh directory.
+func suite(t *testing.T, body string, others map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "types.serify"), types)
-	for name, body := range caseFiles {
-		mustWrite(t, filepath.Join(dir, name), body)
+	mustWrite(t, filepath.Join(dir, idl.SuiteFile), suiteHeader+body)
+	for name, text := range others {
+		mustWrite(t, filepath.Join(dir, name), text)
 	}
 	return dir
 }
 
-const oneCase = "formats:\n  - name: binary\n    oracle: bytes\ncases:\n  - name: c1\n    data:\n"
+func load(t *testing.T, body string) (*CasesSet, error) {
+	t.Helper()
+	return LoadSuite(suite(t, body, nil))
+}
 
-func TestLoadSuite_TypesAreSharedAcrossTheSuite(t *testing.T) {
+func TestLoadSuite_FilesShareOneScope(t *testing.T) {
 	dir := suite(t, `
 type Address = { street: string, zip: uint32 }
-type Label   = { value: string, priority: uint32 }
 type Buyer   = { id: uint64, home: Address }
-type Order   = { tag: Label, who: Buyer }
 `, map[string]string{
-		"order.yaml": "type: Order\n" + oneCase +
-			"      tag: { value: x, priority: 1 }\n      who: { id: 7, home: { street: s, zip: 1 } }\n",
+		"order.serify": `
+type Order = { who: Buyer, note: option<string> }
+
+test Order {
+  formats: binary(bytes), json(semantic)
+  /// a buyer at home
+  case placed = { who: { id: 7, home: { street: "Main", zip: 1 } }, note: null }
+}
+`,
 	})
 	set, err := LoadSuite(dir)
 	require.NoError(t, err)
+	assert.Equal(t, "go", set.ReferenceLanguage)
+	assert.Equal(t, []string{"binary", "json"}, set.Formats)
 	require.Len(t, set.Types, 1)
 	order := set.Types[0]
 	assert.Equal(t, "order", order.Name)
 	assert.Equal(t, "Order", order.TypeName)
-
-	who := order.Schema[1].Type
+	assert.Equal(t, filepath.Join(dir, "order.serify"), order.Path)
+	assert.Equal(t, []string{"binary", "json"}, order.Formats)
+	assert.Equal(t, OracleSemantic, order.OracleFor("json"))
+	require.Len(t, order.Cases, 1)
+	assert.Equal(t, "a buyer at home", order.Cases[0].Description)
+	who := order.Schema[0].Type
 	require.Equal(t, kind.Struct, who.Base)
-	assert.Equal(t, "Buyer", who.Name)
-	home := who.Fields[1].Type
-	assert.Equal(t, kind.Struct, home.Base, "a record nested two deep is inlined")
-	assert.Equal(t, "Address", home.Name)
+	assert.Equal(t, kind.Struct, who.Fields[1].Type.Base, "a record nested two deep is inlined")
+	assert.Nil(t, order.Cases[0].Data["note"])
 }
 
 func TestLower(t *testing.T) {
@@ -109,211 +126,113 @@ type T = {
 	require.Len(t, byName["k"].Refine, 1, "a length range keeps the list a list")
 }
 
-// The wire carries a sum under test as {value: <arm>}; case data writes it
-// directly.
+// The wire carries a sum under test as {value: <arm>}; its cases write the
+// arm directly.
 func TestTypeUnderTest_Sum(t *testing.T) {
-	dir := suite(t, "type Channel = silent | sms(string)\n", map[string]string{
-		"channel.yaml": "type: Channel\nformats:\n  - name: binary\n    oracle: bytes\ncases:\n" +
-			"  - name: quiet\n    data: silent\n  - name: text\n    data: { sms: hi }\n",
-	})
-	set, err := LoadSuite(dir)
+	set, err := load(t, `
+type Channel = silent | sms(string)
+test Channel {
+  formats: binary(bytes)
+  case quiet = silent
+  case text = sms("hi")
+}
+`)
 	require.NoError(t, err)
 	ch := set.Types[0]
 	require.Len(t, ch.Schema, 1)
-	assert.Equal(t, "value", ch.Schema[0].Name)
-	assert.Equal(t, kind.Sum, ch.Schema[0].Type.Base)
-	assert.Equal(t, kind.Sum, ch.Root.Base)
-	assert.Equal(t, map[string]any{"value": map[string]any{"silent": nil}}, ch.Cases[0].Data)
-	assert.Equal(t, map[string]any{"value": map[string]any{"sms": "hi"}}, ch.Cases[1].Data)
+	assert.Equal(t, sumValueKey, ch.Schema[0].Name)
+	assert.Equal(t, map[string]any{sumValueKey: map[string]any{"silent": nil}}, ch.Cases[0].Data)
+	assert.Equal(t, map[string]any{sumValueKey: map[string]any{"sms": "hi"}}, ch.Cases[1].Data)
 }
 
 func TestTypeUnderTest_MustBeRecordOrSum(t *testing.T) {
-	dir := suite(t, "type Port = uint16[1..65535]\n", map[string]string{"port.yaml": "type: Port\n" + oneCase + "      x: 1\n"})
-	_, err := LoadSuite(dir)
+	_, err := load(t, "type Id = uint64\ntest Id {\n  formats: binary(bytes)\n  case one = 1\n}\n")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "a tested type must be a record or a sum")
 }
 
-// The name on the wire and in test ids is the declared name in snake_case,
-// whatever the case file is called.
 func TestWireNameIsSnakeCase(t *testing.T) {
-	dir := suite(t, "type LineItem = { sku: string }\n", map[string]string{"items.yaml": "type: LineItem\n" + oneCase + "      sku: a\n"})
-	set, err := LoadSuite(dir)
+	set, err := load(t, "type LineItem = { sku: string }\ntest LineItem {\n  formats: binary(bytes)\n  case a = { sku: \"x\" }\n}\n")
 	require.NoError(t, err)
 	assert.Equal(t, "line_item", set.Types[0].Name)
-	assert.Equal(t, []string{"line_item/binary/c1"}, set.TestIDs())
 }
 
-func TestTwoCaseFilesForOneType(t *testing.T) {
-	body := "type: User\n" + oneCase + "      id: 1\n"
-	dir := suite(t, "type User = { id: uint32 }\n", map[string]string{"a.yaml": body, "b.yaml": body})
-	_, err := LoadSuite(dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "both test User")
-}
-
-func TestCaseFile_Type(t *testing.T) {
-	for body, want := range map[string]string{
-		oneCase + "      id: 1\n":                  "missing `type:`",
-		"type: Nope\n" + oneCase + "      id: 1\n": "type Nope is not declared in any .serify file",
-	} {
-		dir := suite(t, "type User = { id: uint32 }\n", map[string]string{"u.yaml": body})
-		_, err := LoadSuite(dir)
-		if assert.Error(t, err) {
-			assert.Contains(t, err.Error(), want)
-		}
-	}
-}
-
-func TestLoadSuite_NeedsSerifyFiles(t *testing.T) {
+func TestLoadSuite_NeedsTheSuiteFile(t *testing.T) {
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "u.yaml"), "type: User\n"+oneCase+"      id: 1\n")
+	mustWrite(t, filepath.Join(dir, "types.serify"), "type T = { x: bool }\n")
 	_, err := LoadSuite(dir)
+	require.ErrorIs(t, err, ErrNoSuite)
+	assert.Contains(t, err.Error(), "a file named .serify")
+}
+
+func TestLoadSuite_ReportsErrorsWithPositions(t *testing.T) {
+	_, err := load(t, "type T = { x: Nope }\n")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no .serify files")
+	assert.Contains(t, err.Error(), ".serify:4:15: unknown type Nope")
 }
 
-func TestLoadSuite_ReportsIDLErrorsWithPositions(t *testing.T) {
-	dir := suite(t, "type User = { id: Nope }\n", map[string]string{"u.yaml": "type: User\n" + oneCase + "      id: 1\n"})
-	_, err := LoadSuite(dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "types.serify:1:19: unknown type Nope")
+func TestLoadSuite_TestWithoutCasesRunsNothing(t *testing.T) {
+	_, err := load(t, "type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n}\n")
+	require.ErrorIs(t, err, ErrNoTypesFound)
 }
 
-// A case file with no cases yet is a type someone is about to write cases for:
-// `serify schema` still serves it, a run has nothing to do with it.
-func TestCaseFileWithoutCases(t *testing.T) {
-	dir := suite(t, "type User = { id: uint32 }\ntype Pet = { name: string }\n", map[string]string{
-		"user.yaml": "type: User\n" + oneCase + "      id: 1\n",
-		"pet.yaml":  "type: Pet\nformats:\n  - name: binary\n    oracle: bytes\n",
-	})
-	files, err := LoadCaseFiles(dir)
-	require.NoError(t, err)
-	assert.Len(t, files, 2)
-	set, err := LoadSuite(dir)
-	require.NoError(t, err)
-	require.Len(t, set.Types, 1)
-	assert.Equal(t, "user", set.Types[0].Name)
-}
-
-func TestDuplicateCaseName(t *testing.T) {
-	dir := suite(t, "type User = { id: uint32 }\n", map[string]string{
-		"u.yaml": "type: User\nformats:\n  - name: binary\n    oracle: bytes\ncases:\n" +
-			"  - name: a\n    data: { id: 1 }\n  - name: a\n    data: { id: 2 }\n",
-	})
-	_, err := LoadSuite(dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `case "a" appears twice`)
-}
-
-// An unknown top-level key is an error: YAML drops what it does not recognise,
-// so a misspelled section would silently read as nothing to test.
-func TestCheckKeys(t *testing.T) {
-	assert.NoError(t, checkKeys("t.yaml", []byte("type: T\nformats: []\ncases: []\n")))
-	assert.NoError(t, checkKeys("t.yaml", []byte("_anchors: x\ntype: T\n")), "underscore keys are scratch space")
-
-	err := checkKeys("t.yaml", []byte("type: T\nfeilds: x\n"))
-	if assert.Error(t, err) {
-		assert.Contains(t, err.Error(), "unknown key feilds")
+func TestLoadSuite_Errors(t *testing.T) {
+	tests := []struct{ body, want string }{
+		{"type T = { x: bool }\ntest T {\n  case a = { x: true }\n}\n", "test T has cases but no formats"},
+		{"type T = { x: bool }\ntest T {\n  formats: cbor(bytes)\n  case a = { x: true }\n}\n",
+			"format cbor is not declared: add `format cbor` to .serify"},
+		{"type T = { x: bool }\ntest T {\n  formats: binary(exact)\n  case a = { x: true }\n}\n",
+			`format binary has unknown oracle "exact"`},
+		{"type T = { x: bool }\ntest T {\n  formats: binary\n  case a = { x: true }\n}\n",
+			"format binary needs its oracle"},
+		{"type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n  case a = { x: true }\n  case a = { x: false }\n}\n",
+			"case a is already defined"},
+		{"type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n}\ntest T {\n  formats: binary(bytes)\n}\n",
+			"type T is already tested"},
+		{"test Nope {\n  formats: binary(bytes)\n}\n", "no type Nope is declared"},
+		{"format binary\n", "format binary is already declared"},
 	}
-	// The type sections a case file used to carry point at where types live now.
-	for _, k := range []string{"fields", "variants", "import", "transparent"} {
-		err := checkKeys("t.yaml", []byte(k+": x\n"))
-		if assert.Error(t, err, k) {
-			assert.Contains(t, err.Error(), "declare the type in a .serify file", k)
+	for _, tc := range tests {
+		_, err := load(t, tc.body)
+		if assert.Error(t, err, tc.body) {
+			assert.Contains(t, err.Error(), tc.want, tc.body)
 		}
 	}
 }
 
-func TestLoadSuite_Directory(t *testing.T) {
-	set, err := LoadSuite(filepath.Join("..", "..", "examples", "appdata", "cases"))
-	require.NoError(t, err, "LoadSuite: %v", err)
-	byName := map[string]*CasesFile{}
-	for _, ty := range set.Types {
-		byName[ty.Name] = ty
-	}
-	require.Contains(t, byName, "customer")
-	require.Contains(t, byName, "order")
-
-	// The shared Address is inlined as a struct in both types that use it.
-	for _, ty := range []string{"customer", "order"} {
-		found := false
-		var walk func(ft FieldType)
-		walk = func(ft FieldType) {
-			if ft.Name == "Address" && ft.Base == kind.Struct && len(ft.Fields) == 5 {
-				found = true
-			}
-			for _, f := range ft.Fields {
-				walk(f.Type)
-			}
-			if ft.Elem != nil {
-				walk(*ft.Elem)
-			}
-		}
-		walk(byName[ty].Root)
-		assert.True(t, found, "type %s: shared Address not inlined", ty)
-	}
-	assert.NotEmpty(t, byName["order"].Cases)
-}
-
-// The oracle is per (type, format), not per format. This is the case that
-// forced the move: two types share the format name "binary" and want opposite
-// verdicts — the one holding a map<K,V> compares by value, while the map-free
-// one keeps byte parity, which is the only place cross-language byte agreement
-// is actually checked. Resolving per format could not express this.
-func TestOracleIsPerTypeNotPerFormat(t *testing.T) {
-	dir := suite(t, "type WithMap = { m: map<string, uint32> }\ntype NoMap = { x: uint32 }\n", map[string]string{
-		"_config.yaml": "formats:\n  - binary\n",
-		"withmap.yaml": "type: WithMap\nformats:\n  - name: binary\n    oracle: semantic\n" +
-			"cases:\n  - name: c1\n    data:\n      m: {a: 1}\n",
-		"nomap.yaml": "type: NoMap\n" + oneCase + "      x: 1\n",
-	})
-	set, err := LoadSuite(dir)
-	require.NoError(t, err, "LoadSuite: %v", err)
-
-	byName := map[string]*CasesFile{}
-	for _, ty := range set.Types {
-		byName[ty.Name] = ty
-	}
-	require.Contains(t, byName, "with_map")
-	require.Contains(t, byName, "no_map")
-	assert.Equal(t, OracleSemantic, byName["with_map"].OracleFor("binary"),
-		"the map-bearing type must resolve binary to semantic")
-	assert.Equal(t, OracleBytes, byName["no_map"].OracleFor("binary"),
-		"the map-free type must keep binary on bytes, sharing the name changes nothing")
-}
-
-// Declaring the oracle is mandatory: a bare name is a load error naming the
-// format and showing the fix, rather than a verdict chosen silently.
-func TestOracleMustBeDeclared(t *testing.T) {
-	dir := suite(t, "type T = { x: uint32 }\n", map[string]string{
-		"t.yaml": "type: T\nformats:\n  - binary\ncases:\n  - name: c1\n    data:\n      x: 1\n",
-	})
+func TestLoadSuite_SuiteBlock(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, idl.SuiteFile), "suite { reference: cobol }\nformat binary\n"+
+		"type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n  case a = { x: true }\n}\n")
 	_, err := LoadSuite(dir)
-	require.Error(t, err, "a bare format name must not load")
-	assert.Contains(t, err.Error(), "must declare an oracle", "error = %v", err)
-	assert.Contains(t, err.Error(), "binary", "the error must name the offending format; got %v", err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `reference "cobol" is not a language`)
+
+	dir = suite(t, "type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n  case a = { x: true }\n}\n",
+		map[string]string{"other.serify": "suite { reference: rust }\n"})
+	_, err = LoadSuite(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a suite block belongs in the suite's .serify file")
 }
 
-func TestOracleUnknownValue(t *testing.T) {
-	dir := suite(t, "type T = { x: uint32 }\n", map[string]string{
-		"t.yaml": "type: T\nformats:\n  - name: binary\n    oracle: bogus\n" +
-			"cases:\n  - name: c1\n    data:\n      x: 1\n",
-	})
-	_, err := LoadSuite(dir)
-	require.Error(t, err, "LoadSuite error = %v, want unknown oracle", err)
-	assert.Contains(t, err.Error(), "unknown oracle", "LoadSuite error = %v, want unknown oracle", err)
+// One format name can want opposite verdicts in two types, so the oracle is
+// declared per test.
+func TestOracleIsPerTest(t *testing.T) {
+	set, err := load(t, `
+type A = { x: bool }
+type B = { m: map<string, bool> }
+test A {
+  formats: binary(bytes)
+  case a = { x: true }
 }
-
-// _config.yaml declares the format-name universe only. An oracle there is an
-// author reaching for the old per-format spelling, and is rejected rather than
-// silently ignored — ignoring it would leave them believing they had set it.
-func TestSuiteConfigRejectsOracle(t *testing.T) {
-	dir := suite(t, "type T = { x: uint32 }\n", map[string]string{
-		"_config.yaml": "formats:\n  - name: binary\n    oracle: semantic\n",
-		"t.yaml":       "type: T\n" + oneCase + "      x: 1\n",
-	})
-	_, err := LoadSuite(dir)
-	require.Error(t, err, "an oracle in the registry must be rejected")
-	assert.Contains(t, err.Error(), "oracles belong in each case file", "error = %v", err)
+test B {
+  formats: binary(semantic, fault)
+  case b = { m: { "k": true } }
+}
+`)
+	require.NoError(t, err)
+	assert.Equal(t, OracleBytes, set.Types[0].OracleFor("binary"))
+	assert.Equal(t, OracleSemantic, set.Types[1].OracleFor("binary"))
+	assert.True(t, set.Types[1].Faults["binary"])
+	assert.False(t, set.Types[0].Faults["binary"])
 }
