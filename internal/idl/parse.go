@@ -101,29 +101,423 @@ func (p *parser) expect(punct string) (token, error) {
 	return t, nil
 }
 
-func parseFile(file string, src []byte) ([]*Decl, error) {
-	toks, err := lex(file, src)
+// file is everything one .serify file declares.
+type file struct {
+	decls         []*Decl
+	suites        []*Suite
+	formats       []*FormatDecl
+	tests         []*Test
+	gaps          []*GapsDecl
+	knownFailures []*KnownFailuresDecl
+}
+
+func parseFile(name string, src []byte) (*file, error) {
+	toks, err := lex(name, src)
 	if err != nil {
 		return nil, err
 	}
 	p := &parser{src: src, toks: toks}
-	var decls []*Decl
+	f := &file{}
 	for p.peek().kind != tokEOF {
 		t := p.next()
-		switch {
-		case t.kind == tokIdent && t.text == "type":
+		if t.kind != tokIdent {
+			return nil, errorf(t.pos, "expected a declaration (type, test, format, suite, gaps, known_failures), got %s", t)
+		}
+		switch t.text {
+		case "type":
 			d, err := p.decl()
 			if err != nil {
 				return nil, err
 			}
-			decls = append(decls, d)
-		case t.kind == tokIdent && t.text == "import":
+			f.decls = append(f.decls, d)
+		case "test":
+			tb, err := p.test(t)
+			if err != nil {
+				return nil, err
+			}
+			f.tests = append(f.tests, tb)
+		case "format":
+			n, err := p.formatName()
+			if err != nil {
+				return nil, err
+			}
+			f.formats = append(f.formats, &FormatDecl{Pos: t.pos, Name: n})
+		case "suite":
+			su, err := p.suite(t)
+			if err != nil {
+				return nil, err
+			}
+			f.suites = append(f.suites, su)
+		case "gaps":
+			g, err := p.gaps(t)
+			if err != nil {
+				return nil, err
+			}
+			f.gaps = append(f.gaps, g)
+		case "known_failures":
+			k, err := p.knownFailures(t)
+			if err != nil {
+				return nil, err
+			}
+			f.knownFailures = append(f.knownFailures, k)
+		case "import":
 			return nil, errorf(t.pos, "`import` is not supported: every .serify file in the suite directory is already in scope")
 		default:
-			return nil, errorf(t.pos, "expected a `type` declaration, got %s", t)
+			return nil, errorf(t.pos, "expected a declaration (type, test, format, suite, gaps, known_failures), got %s", t)
 		}
 	}
-	return decls, nil
+	return f, nil
+}
+
+// ident reads an identifier of any case.
+func (p *parser) ident(what string) (token, error) {
+	t := p.next()
+	if t.kind != tokIdent {
+		return t, errorf(t.pos, "expected %s, got %s", what, t)
+	}
+	return t, nil
+}
+
+// typeName reads a declared type's name.
+func (p *parser) typeName() (token, error) {
+	t := p.next()
+	if t.kind != tokIdent || !isUpper(t.text[0]) {
+		return t, errorf(t.pos, "expected a type name starting with an uppercase letter, got %s", t)
+	}
+	return t, nil
+}
+
+// formatName reads a format's name. Unlike other names it may contain `-`,
+// as in `zero-copy`, provided nothing separates the parts.
+func (p *parser) formatName() (string, error) {
+	t, err := p.ident("a format name")
+	if err != nil {
+		return "", err
+	}
+	name, end := t.text, t.end
+	for p.peek().is("-") && p.peek().off == end && p.peekAt(1).kind == tokIdent && p.peekAt(1).off == end+1 {
+		p.next()
+		part := p.next()
+		name += "-" + part.text
+		end = part.end
+	}
+	return name, nil
+}
+
+// reason reads `: "text"`, the reason a gaps or known_failures line carries.
+func (p *parser) reason() (string, error) {
+	if _, err := p.expect(":"); err != nil {
+		return "", err
+	}
+	t := p.next()
+	if t.kind != tokString {
+		return "", errorf(t.pos, "expected the reason, as a quoted string, got %s", t)
+	}
+	return t.text, nil
+}
+
+func (p *parser) suite(kw token) (*Suite, error) {
+	if _, err := p.expect("{"); err != nil {
+		return nil, err
+	}
+	su := &Suite{Pos: kw.pos}
+	for !p.peek().is("}") {
+		key, err := p.ident("a suite setting")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(":"); err != nil {
+			return nil, err
+		}
+		switch key.text {
+		case "reference":
+			v, err := p.ident("a language")
+			if err != nil {
+				return nil, err
+			}
+			su.Reference = v.text
+		default:
+			return nil, errorf(key.pos, "unknown suite setting %q (settings: reference)", key.text)
+		}
+		if p.peek().is(",") {
+			p.next()
+		}
+	}
+	p.next()
+	return su, nil
+}
+
+func (p *parser) test(kw token) (*Test, error) {
+	name, err := p.typeName()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect("{"); err != nil {
+		return nil, err
+	}
+	tb := &Test{Pos: kw.pos, Type: name.text}
+	sawFormats := false
+	for !p.peek().is("}") {
+		t := p.next()
+		switch {
+		case t.kind == tokIdent && t.text == "formats":
+			if sawFormats {
+				return nil, errorf(t.pos, "test %s already has a formats: line", tb.Type)
+			}
+			sawFormats = true
+			if _, err := p.expect(":"); err != nil {
+				return nil, err
+			}
+			for {
+				fu, err := p.formatUse()
+				if err != nil {
+					return nil, err
+				}
+				tb.Formats = append(tb.Formats, fu)
+				if !p.peek().is(",") {
+					break
+				}
+				p.next()
+			}
+		case t.kind == tokIdent && t.text == "case":
+			c, err := p.testCase(t)
+			if err != nil {
+				return nil, err
+			}
+			tb.Cases = append(tb.Cases, c)
+		default:
+			return nil, errorf(t.pos, "expected `formats:` or `case` in test %s, got %s", tb.Type, t)
+		}
+	}
+	p.next()
+	return tb, nil
+}
+
+// formatUse reads `name(oracle[, fault])`.
+func (p *parser) formatUse() (*FormatUse, error) {
+	pos := p.peek().pos
+	name, err := p.formatName()
+	if err != nil {
+		return nil, err
+	}
+	if !p.peek().is("(") {
+		return nil, errorf(p.peek().pos, "format %s needs its oracle: %s(bytes) or %s(semantic)", name, name, name)
+	}
+	p.next()
+	oracle, err := p.ident("an oracle (bytes or semantic)")
+	if err != nil {
+		return nil, err
+	}
+	fu := &FormatUse{Pos: pos, Name: name, Oracle: oracle.text}
+	for p.peek().is(",") {
+		p.next()
+		flag, err := p.ident("a format flag")
+		if err != nil {
+			return nil, err
+		}
+		if flag.text != "fault" {
+			return nil, errorf(flag.pos, "unknown format flag %q (flags: fault)", flag.text)
+		}
+		fu.Fault = true
+	}
+	if _, err := p.expect(")"); err != nil {
+		return nil, err
+	}
+	return fu, nil
+}
+
+func (p *parser) testCase(kw token) (*Case, error) {
+	name, err := p.ident("a case name")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect("="); err != nil {
+		return nil, err
+	}
+	v, err := p.value()
+	if err != nil {
+		return nil, err
+	}
+	return &Case{Pos: name.pos, Name: name.text, Doc: kw.doc, Value: v}, nil
+}
+
+func (p *parser) gaps(kw token) (*GapsDecl, error) {
+	lang, err := p.ident("a language")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect("{"); err != nil {
+		return nil, err
+	}
+	g := &GapsDecl{Pos: kw.pos, Lang: lang.text}
+	for !p.peek().is("}") {
+		k, err := p.ident("type, format, case, serialize or deserialize")
+		if err != nil {
+			return nil, err
+		}
+		e := &GapEntry{Pos: k.pos, Kind: k.text}
+		ty, err := p.typeName()
+		if err != nil {
+			return nil, err
+		}
+		e.Type = ty.text
+		switch k.text {
+		case "type", "serialize", "deserialize":
+		case "format", "case":
+			if _, err := p.expect("."); err != nil {
+				return nil, err
+			}
+			if k.text == "format" {
+				e.Member, err = p.formatName()
+			} else {
+				var c token
+				c, err = p.ident("a case name")
+				e.Member = c.text
+			}
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return nil, errorf(k.pos, "unknown gap %q (gaps: type, format, case, serialize, deserialize)", k.text)
+		}
+		if e.Reason, err = p.reason(); err != nil {
+			return nil, err
+		}
+		g.Entries = append(g.Entries, e)
+	}
+	p.next()
+	return g, nil
+}
+
+func (p *parser) knownFailures(kw token) (*KnownFailuresDecl, error) {
+	lang, err := p.ident("a language")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect("{"); err != nil {
+		return nil, err
+	}
+	k := &KnownFailuresDecl{Pos: kw.pos, Lang: lang.text}
+	for !p.peek().is("}") {
+		ty, err := p.typeName()
+		if err != nil {
+			return nil, err
+		}
+		e := &KnownFailure{Pos: ty.pos, Type: ty.text}
+		if _, err := p.expect("."); err != nil {
+			return nil, err
+		}
+		if e.Format, err = p.formatName(); err != nil {
+			return nil, err
+		}
+		if _, err := p.expect("."); err != nil {
+			return nil, err
+		}
+		c, err := p.ident("a case name")
+		if err != nil {
+			return nil, err
+		}
+		e.Case = c.text
+		if e.Reason, err = p.reason(); err != nil {
+			return nil, err
+		}
+		k.Entries = append(k.Entries, e)
+	}
+	p.next()
+	return k, nil
+}
+
+// value reads a value literal. Its meaning waits for the type it is checked
+// against: see conf.decodeValue.
+func (p *parser) value() (*Value, error) {
+	t := p.peek()
+	switch {
+	case t.is("{"):
+		p.next()
+		v := &Value{Pos: t.pos, Kind: VMap}
+		for !p.peek().is("}") {
+			k, err := p.value()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(":"); err != nil {
+				return nil, err
+			}
+			val, err := p.value()
+			if err != nil {
+				return nil, err
+			}
+			v.Entries = append(v.Entries, &Entry{Key: k, Val: val})
+			if !p.peek().is(",") {
+				break
+			}
+			p.next()
+		}
+		if _, err := p.expect("}"); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case t.is("["):
+		p.next()
+		v := &Value{Pos: t.pos, Kind: VList}
+		for !p.peek().is("]") {
+			item, err := p.value()
+			if err != nil {
+				return nil, err
+			}
+			v.Items = append(v.Items, item)
+			if !p.peek().is(",") {
+				break
+			}
+			p.next()
+		}
+		if _, err := p.expect("]"); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case t.kind == tokString:
+		p.next()
+		return &Value{Pos: t.pos, Kind: VString, Str: t.text}, nil
+	case t.kind == tokFloat:
+		p.next()
+		return &Value{Pos: t.pos, Kind: VFloat, Text: t.text}, nil
+	case t.is("-") && p.peekAt(1).kind == tokFloat:
+		p.next()
+		f := p.next()
+		return &Value{Pos: t.pos, Kind: VFloat, Text: "-" + f.text}, nil
+	case t.is("-") && p.peekAt(1).kind == tokIdent:
+		p.next()
+		w := p.next()
+		return &Value{Pos: t.pos, Kind: VWord, Text: w.text, Neg: true}, nil
+	case t.kind == tokInt || t.is("-"):
+		start := p.i
+		n, err := p.bound()
+		if err != nil {
+			return nil, err
+		}
+		v := &Value{Pos: t.pos, Kind: VInt, Int: n}
+		if p.i == start+1 {
+			v.Text = t.text
+		} else if p.i == start+2 && t.is("-") {
+			v.Text = "-" + p.toks[start+1].text
+		}
+		return v, nil
+	case t.kind == tokIdent:
+		p.next()
+		if !p.peek().is("(") {
+			return &Value{Pos: t.pos, Kind: VWord, Text: t.text}, nil
+		}
+		p.next()
+		arg, err := p.value()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(")"); err != nil {
+			return nil, err
+		}
+		return &Value{Pos: t.pos, Kind: VCall, Text: t.text, Arg: arg}, nil
+	}
+	return nil, errorf(t.pos, "expected a value, got %s", t)
 }
 
 func (p *parser) decl() (*Decl, error) {

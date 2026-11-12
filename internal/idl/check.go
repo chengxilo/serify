@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -38,29 +39,165 @@ type srcFile struct {
 	src  []byte
 }
 
+// SuiteFile is the name of the file that makes a directory a suite: it holds
+// the `suite` block, and may hold everything else too.
+const SuiteFile = ".serify"
+
 func build(files []srcFile) (*Schema, error) {
 	s := &Schema{decls: map[string]*Decl{}}
 	for _, f := range files {
-		decls, err := parseFile(f.name, f.src)
+		pf, err := parseFile(f.name, f.src)
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range decls {
+		for _, d := range pf.decls {
 			if prev := s.decls[d.Name]; prev != nil {
 				return nil, errorf(d.Pos, "type %s is already declared at %s", d.Name, prev.Pos)
 			}
 			s.decls[d.Name] = d
 			s.order = append(s.order, d)
 		}
+		for _, su := range pf.suites {
+			if filepath.Base(f.name) != SuiteFile {
+				return nil, errorf(su.Pos, "a suite block belongs in the suite's %s file", SuiteFile)
+			}
+			if s.Suite != nil {
+				return nil, errorf(su.Pos, "the suite block is already written at %s", s.Suite.Pos)
+			}
+			s.Suite = su
+		}
+		s.Formats = append(s.Formats, pf.formats...)
+		s.Tests = append(s.Tests, pf.tests...)
+		s.Gaps = append(s.Gaps, pf.gaps...)
+		s.KnownFailures = append(s.KnownFailures, pf.knownFailures...)
 	}
 	// Names first, then cycles, then everything that follows aliases: the
 	// later checks walk alias chains, which only end once both hold.
-	for _, check := range []func() error{s.checkNames, s.checkCycles, s.checkShapes} {
+	for _, check := range []func() error{
+		s.checkNames, s.checkCycles, s.checkShapes,
+		s.checkFormats, s.checkTests, s.checkGaps, s.checkKnownFailures,
+	} {
 		if err := check(); err != nil {
 			return nil, err
 		}
 	}
 	return s, nil
+}
+
+func (s *Schema) checkFormats() error {
+	seen := map[string]Pos{}
+	for _, f := range s.Formats {
+		if prev, ok := seen[f.Name]; ok {
+			return errorf(f.Pos, "format %s is already declared at %s", f.Name, prev)
+		}
+		seen[f.Name] = f.Pos
+	}
+	return nil
+}
+
+func (s *Schema) declaredFormat(name string) bool {
+	return slices.ContainsFunc(s.Formats, func(f *FormatDecl) bool { return f.Name == name })
+}
+
+func (s *Schema) checkTests() error {
+	tested := map[string]Pos{}
+	for _, t := range s.Tests {
+		if s.decls[t.Type] == nil {
+			if slices.Contains(preludeTypes, t.Type) {
+				return errorf(t.Pos, "test %s: it is a prelude type, which is not available yet (stage 3)", t.Type)
+			}
+			return errorf(t.Pos, "test %s: no type %s is declared in this suite", t.Type, t.Type)
+		}
+		if prev, ok := tested[t.Type]; ok {
+			return errorf(t.Pos, "type %s is already tested at %s", t.Type, prev)
+		}
+		tested[t.Type] = t.Pos
+		used := map[string]bool{}
+		for _, f := range t.Formats {
+			if !s.declaredFormat(f.Name) {
+				return errorf(f.Pos, "format %s is not declared: add `format %s` to %s", f.Name, f.Name, SuiteFile)
+			}
+			if used[f.Name] {
+				return errorf(f.Pos, "format %s appears twice in test %s", f.Name, t.Type)
+			}
+			used[f.Name] = true
+			if f.Oracle != "bytes" && f.Oracle != "semantic" {
+				return errorf(f.Pos, "format %s has unknown oracle %q (oracles: bytes, semantic)", f.Name, f.Oracle)
+			}
+		}
+		if len(t.Cases) > 0 && len(t.Formats) == 0 {
+			return errorf(t.Pos, "test %s has cases but no formats: add a line such as `formats: binary(bytes)`", t.Type)
+		}
+		names := map[string]Pos{}
+		for _, c := range t.Cases {
+			if prev, ok := names[c.Name]; ok {
+				return errorf(c.Pos, "case %s is already defined at %s, and a test id must name one case", c.Name, prev)
+			}
+			names[c.Name] = c.Pos
+		}
+	}
+	return nil
+}
+
+// member finds the test of typeName and checks that it has the format or case
+// a gaps or known_failures line names.
+func (s *Schema) member(pos Pos, typeName, format, caseName string) error {
+	t := s.TestOf(typeName)
+	if t == nil {
+		return errorf(pos, "%s is not tested in this suite", typeName)
+	}
+	if format != "" && !slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == format }) {
+		return errorf(pos, "%s is not tested in format %s", typeName, format)
+	}
+	if caseName != "" && !slices.ContainsFunc(t.Cases, func(c *Case) bool { return c.Name == caseName }) {
+		return errorf(pos, "%s has no case %s", typeName, caseName)
+	}
+	return nil
+}
+
+func (s *Schema) checkGaps() error {
+	langs := map[string]Pos{}
+	for _, g := range s.Gaps {
+		if prev, ok := langs[g.Lang]; ok {
+			return errorf(g.Pos, "gaps for %s are already declared at %s", g.Lang, prev)
+		}
+		langs[g.Lang] = g.Pos
+		seen := map[string]bool{}
+		for _, e := range g.Entries {
+			key := e.Kind + " " + e.Type + "." + e.Member
+			if seen[key] {
+				return errorf(e.Pos, "this gap is already declared for %s", g.Lang)
+			}
+			seen[key] = true
+			var err error
+			switch e.Kind {
+			case "format":
+				err = s.member(e.Pos, e.Type, e.Member, "")
+			case "case":
+				err = s.member(e.Pos, e.Type, "", e.Member)
+			default:
+				err = s.member(e.Pos, e.Type, "", "")
+			}
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(e.Reason) == "" {
+				return errorf(e.Pos, "a gap needs a reason")
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Schema) checkKnownFailures() error {
+	for _, k := range s.KnownFailures {
+		for _, e := range k.Entries {
+			if err := s.member(e.Pos, e.Type, e.Format, e.Case); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // types visits every type expression of d, outermost first.

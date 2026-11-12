@@ -182,7 +182,7 @@ func TestParse_Errors(t *testing.T) {
 		{"type T = { x: uint8[0x] }", `malformed number "0x"`},
 		{"type T = { x: uint8[12ab] }", `malformed number "12ab"`},
 		{"type T = { x: uint8[2^5000] }", "exponent 5000 is larger than 1024"},
-		{"typo T = { x: bool }", "expected a `type` declaration"},
+		{"typo T = { x: bool }", "expected a declaration (type, test, format, suite, gaps, known_failures)"},
 		{"type T = Paid | Shipped", "a sum's arms are named in lowercase; Paid is a type"},
 		{"type T = { at: Instant }", "unknown type Instant: it is a prelude type, which is not available yet"},
 		{"type Decimal = { x: bool }", "Decimal is the name of a prelude type"},
@@ -202,4 +202,139 @@ func TestParse_PositionsCountRunes(t *testing.T) {
 	_, err := Parse("t.serify", []byte("type T = { s: string ~ /周/, x: Nope }"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "t.serify:1:32: unknown type Nope")
+}
+
+func TestParse_Suite(t *testing.T) {
+	s, err := Parse(SuiteFile, []byte(`
+suite { reference: go }
+format binary
+format zero-copy
+type Status = idle | busy
+type T = { n: uint64, s: Status }
+
+test T {
+  formats: binary(bytes), zero-copy(semantic, fault)
+
+  /// the first case
+  /// on two lines
+  case first = { n: 2^64-1, s: idle }
+  case second = { n: 0x10, s: busy }
+}
+
+gaps elixir {
+  case T.first: "a reason"
+  format T.zero-copy: "another"
+  deserialize T: "a third"
+}
+
+known_failures rust {
+  T.binary.second: "why"
+}
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "go", s.Suite.Reference)
+	require.Len(t, s.Formats, 2)
+	assert.Equal(t, "zero-copy", s.Formats[1].Name, "a format name may hold a -")
+
+	tb := s.TestOf("T")
+	require.NotNil(t, tb)
+	require.Len(t, tb.Formats, 2)
+	assert.Equal(t, FormatUse{Pos: tb.Formats[1].Pos, Name: "zero-copy", Oracle: "semantic", Fault: true}, *tb.Formats[1])
+	require.Len(t, tb.Cases, 2)
+	assert.Equal(t, "the first case\non two lines", tb.Cases[0].Doc)
+	assert.Empty(t, tb.Cases[1].Doc)
+
+	n := tb.Cases[0].Value.Entries[0].Val
+	assert.Equal(t, VInt, n.Kind)
+	assert.Equal(t, "18446744073709551615", n.Int.String())
+	assert.Equal(t, "0x10", tb.Cases[1].Value.Entries[0].Val.Text, "a plain hex literal keeps its spelling")
+
+	require.Len(t, s.Gaps, 1)
+	g := s.Gaps[0].Entries
+	assert.Equal(t, []string{"case", "format", "deserialize"}, []string{g[0].Kind, g[1].Kind, g[2].Kind})
+	assert.Equal(t, "zero-copy", g[1].Member)
+
+	k := s.KnownFailures[0].Entries[0]
+	assert.Equal(t, []string{"T", "binary", "second", "why"}, []string{k.Type, k.Format, k.Case, k.Reason})
+}
+
+func TestParse_Values(t *testing.T) {
+	s := parseSuite(t, `{ a: 1.5e-3, b: -0.0, c: -inf, d: "q\"\\\n\u{263A}", e: [1, -2^63], f: sms(some(null)), g: { 1: x } }`)
+	v := s.Entries
+	assert.Equal(t, VFloat, v[0].Val.Kind)
+	assert.Equal(t, "1.5e-3", v[0].Val.Text)
+	assert.Equal(t, "-0.0", v[1].Val.Text)
+	assert.True(t, v[2].Val.Neg)
+	assert.Equal(t, "inf", v[2].Val.Text)
+	assert.Equal(t, "q\"\\\n☺", v[3].Val.Str)
+	assert.Equal(t, "-9223372036854775808", v[4].Val.Items[1].Int.String())
+	assert.Equal(t, VCall, v[5].Val.Kind)
+	assert.Equal(t, "some", v[5].Val.Arg.Text)
+	assert.Equal(t, VInt, v[6].Val.Entries[0].Key.Kind, "a map key may be any value")
+}
+
+// parseSuite parses a one-case suite and returns the case's value.
+func parseSuite(t *testing.T, value string) *Value {
+	t.Helper()
+	s, err := Parse(SuiteFile, []byte("format b\ntype T = { x: bool }\ntest T {\n  formats: b(bytes)\n  case c = "+value+"\n}\n"))
+	require.NoError(t, err)
+	return s.Tests[0].Cases[0].Value
+}
+
+func TestParse_SuiteErrors(t *testing.T) {
+	tests := []struct{ src, want string }{
+		{`format b
+type T = { x: bool }
+test T {
+  case c = { x: "unterminated }
+}`, "unterminated string"},
+		{`type T = { x: bool }
+test T {
+  case c = { x: "\q" }
+}`, `unknown escape \q`},
+		{`type T = { x: bool }
+test T {
+  case c = { x: "\u{D800}" }
+}`, "not a Unicode scalar value"},
+		{`type T = { x: bool }
+test T {
+  case c = { x: 1.5x }
+}`, `malformed number "1.5x"`},
+		{`type T = { x: bool }
+test T {
+  formats: b(bytes, slow)
+}`, `unknown format flag "slow"`},
+		{`type T = { x: bool }
+test T {
+  formats: b(bytes)
+  formats: b(bytes)
+}`, "already has a formats: line"},
+		{`type T = { x: bool }
+test T {
+  when c = { x: true }
+}`, "expected `formats:` or `case` in test T"},
+		{`suite { reference: go, timeout: 3 }`, `unknown suite setting "timeout"`},
+		{`suite { reference: go }
+suite { reference: go }`, "the suite block is already written"},
+		{`test lower {
+}`, "expected a type name starting with an uppercase letter"},
+		{`type T = { x: bool }
+test T {
+  case c = { x: }
+}`, "expected a value"},
+	}
+	for _, tc := range tests {
+		_, err := Parse(SuiteFile, []byte(tc.src))
+		if assert.Error(t, err, tc.src) {
+			assert.Contains(t, err.Error(), tc.want, tc.src)
+		}
+	}
+}
+
+// A range is not a float, and a doc comment is not a value.
+func TestLex_RangeAndFloat(t *testing.T) {
+	s := parse(t, "type T = { x: uint8[0..9], y: uint8[1..] }")
+	r := s.Lookup("T").Fields[0].Type.Refine
+	assert.True(t, r.ContainsInt(big.NewInt(9)))
+	assert.False(t, r.ContainsInt(big.NewInt(10)))
 }
