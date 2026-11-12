@@ -5,7 +5,7 @@ package api
 
 import "fmt"
 
-// Result is what the server answers with — the `Result` sum in cases/taskstore.serify.
+// Result is what the server answers with — the `Result` sum in cases/.serify.
 //
 // The arms are named for the outcome rather than the operation, because several
 // operations share one: create, read and update all answer Found.
@@ -23,7 +23,7 @@ func (Found) isResult()    {}
 func (Listing) isResult()  {}
 func (Failed) isResult()   {}
 
-// Tag ordinals for Result, in the declaration order of `Result` in cases/taskstore.serify.
+// Tag ordinals for Result, in the declaration order of `Result` in cases/.serify.
 const (
 	resultAccepted uint8 = iota
 	resultFound

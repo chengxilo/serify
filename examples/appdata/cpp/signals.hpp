@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+// SignalCapture mirrors Signals in examples/appdata/cases/.serify,
 // which uses every scalar the schema allows as a list element.
 //
 // C++ has a distinct vector type per element width, so each field names its kind
@@ -152,7 +152,7 @@ inline std::vector<uint8_t> signals_marshal(const SignalCapture& s) {
         put_le<uint32_t>(out, *s.dropped_frames, 4);
     }
 
-    // enum: a u8 ordinal, the variant's position in the case file.
+    // enum: a u8 ordinal, the arm's position in its declaration.
     for (size_t i = 0; i < SIGNAL_MODES.size(); ++i) {
         if (SIGNAL_MODES[i] == s.mode) { out.push_back(static_cast<uint8_t>(i)); break; }
     }

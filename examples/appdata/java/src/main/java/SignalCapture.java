@@ -11,7 +11,7 @@ import java.util.List;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors Signals in examples/appdata/cases/appdata.serify, which uses every
+ * Mirrors Signals in examples/appdata/cases/.serify, which uses every
  * scalar the schema allows as a list element.
  *
  * <p>Java has no unsigned primitives, so a uint8 rides in a {@code Byte} and a
@@ -139,7 +139,7 @@ public final class SignalCapture {
             out.writeBytes(le(4).putInt(droppedFrames).array());
         }
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         out.write(java.util.Arrays.asList(MODES).indexOf(mode));
 
         return out.toByteArray();

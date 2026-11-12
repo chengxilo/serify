@@ -3,7 +3,7 @@
 
 defmodule SignalCapture do
   @moduledoc """
-  Mirrors Signals in examples/appdata/cases/appdata.serify, which uses every
+  Mirrors Signals in examples/appdata/cases/.serify, which uses every
   scalar the schema allows as a list element.
 
   Elixir needs no per-width handling: integers are arbitrary-precision and the
@@ -72,7 +72,7 @@ defmodule SignalCapture do
         nil -> <<0>>
         v -> <<1, v::little-32>>
       end,
-      # enum: a u8 ordinal, the variant's position in the case file.
+      # enum: a u8 ordinal, the arm's position in its declaration.
       <<Enum.find_index(@signal_modes, &(&1 == s.mode))::little-8>>
     ])
   end

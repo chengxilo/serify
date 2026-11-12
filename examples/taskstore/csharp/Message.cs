@@ -14,7 +14,7 @@ using System;
 using System.IO;
 using Serify;
 
-/// <summary>The operation a request asks for: the `Op` sum in cases/taskstore.serify.</summary>
+/// <summary>The operation a request asks for: the `Op` sum in cases/.serify.</summary>
 internal abstract record Op
 {
     internal sealed record ListAll : Op;                 // arity 0 — a unit variant
@@ -26,7 +26,7 @@ internal abstract record Op
     private Op() { }   // only the nested records above can derive
 }
 
-/// <summary>What the server answers with: the `Result` sum in cases/taskstore.serify.</summary>
+/// <summary>What the server answers with: the `Result` sum in cases/.serify.</summary>
 internal abstract record ApiResult
 {
     internal sealed record Accepted : ApiResult;
@@ -37,7 +37,7 @@ internal abstract record ApiResult
     private ApiResult() { }
 }
 
-/// <summary>One request frame: `Request` in cases/taskstore.serify.</summary>
+/// <summary>One request frame: `Request` in cases/.serify.</summary>
 [SerifyModel]
 internal sealed class Request
 {
@@ -49,7 +49,7 @@ internal sealed class Request
         using var ms = new MemoryStream();
         Wire.PutU32(ms, RequestId);
 
-        // The tag ordinal is the arm's position in the case file's sum, which is
+        // The tag ordinal is the arm's position in the sum's declaration, which is
         // the declaration order above.
         switch (Op)
         {
@@ -96,7 +96,7 @@ internal sealed class Request
 }
 
 /// <summary>
-/// One response frame: `Response` in cases/taskstore.serify. RequestId echoes the request's, so a
+/// One response frame: `Response` in cases/.serify. RequestId echoes the request's, so a
 /// client with several in flight can tell them apart.
 /// </summary>
 [SerifyModel]

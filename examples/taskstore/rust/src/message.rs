@@ -9,14 +9,14 @@ use crate::op::Op;
 use crate::result::ApiResult;
 use crate::wire::Reader;
 
-/// One request frame: `Request` in cases/taskstore.serify.
+/// One request frame: `Request` in cases/.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct Request {
     pub request_id: u32,
     pub op: Op,
 }
 
-/// One response frame: `Response` in cases/taskstore.serify. `request_id` echoes the request's,
+/// One response frame: `Response` in cases/.serify. `request_id` echoes the request's,
 /// so a client with several in flight can tell them apart.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct Response {

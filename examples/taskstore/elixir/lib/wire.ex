@@ -15,10 +15,10 @@ defmodule Wire do
   @priorities ["low", "normal", "high"]
   @error_codes ["not_found", "invalid", "conflict"]
 
-  @doc "Declaration order of `Priority` in cases/taskstore.serify."
+  @doc "Declaration order of `Priority` in cases/.serify."
   def priorities, do: @priorities
 
-  @doc "Declaration order of `ErrorCode` in cases/taskstore.serify."
+  @doc "Declaration order of `ErrorCode` in cases/.serify."
   def error_codes, do: @error_codes
 
   @doc "A u32 byte length followed by the bytes themselves."
@@ -33,7 +33,7 @@ defmodule Wire do
   An enum as the ordinal of its position in `variants`.
 
   The ordinal is this codec's own byte-layout choice — an enum travels through
-  serify as its *name* — so the list has to match the case file's declaration
+  serify as its *name* — so the list has to match the declaration
   order.
   """
   def enum(variants, name) do

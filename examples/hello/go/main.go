@@ -10,7 +10,7 @@ import (
 	"github.com/chengxilo/serify/lib/go/serify"
 )
 
-// User is the type under test. Each tag names a field of User in ../cases/user.serify.
+// User is the type under test. Each tag names a field of User in ../cases/.serify.
 type User struct {
 	ID     uint32 `serify:"id"`
 	Name   string `serify:"name"`

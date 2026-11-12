@@ -53,7 +53,7 @@ and builds each one before running it.
 ## The contract
 
 Two types cross the socket, and both are records wrapping a sum. From
-`cases/taskstore.serify`:
+`cases/.serify`:
 
 ```
 type Request = {
@@ -80,10 +80,12 @@ The response is the same shape over `Result` — `accepted`, `found`,
 `listing`, or `failed`. Note that a failure is one of the four: an error is a
 value the client decodes, not an exception beside the protocol.
 
-`cases/_config.yaml` names Go the leader:
+The suite block in `cases/.serify` names Go the leader:
 
-```yaml
-reference_language: go
+```
+suite {
+  reference: go
+}
 ```
 
 That is where a reference belongs, because it is a property of the cases rather
@@ -176,7 +178,7 @@ $ serify run --cases examples/taskstore/cases examples/taskstore/*/
 FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  GAP: 0  WARN: 0  PASSED: 198  (exit code 0)
 ```
 
-Every type here declares `oracle: bytes`, so those PASSes mean the nine workers
+Every test here uses the `bytes` oracle, so those PASSes mean the nine workers
 produced *identical bytes*, not merely equivalent values. Nothing in this schema
 is a map, so there is no wire freedom to grant — and for a format nine programs
 have to hold a conversation over, byte-for-byte is the right bar.

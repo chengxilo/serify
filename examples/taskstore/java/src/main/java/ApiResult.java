@@ -3,7 +3,7 @@
 
 
 /**
- * What the server answers with: the {@code Result} sum in cases/taskstore.serify.
+ * What the server answers with: the {@code Result} sum in cases/.serify.
  *
  * <p>The arms are named for the outcome rather than the operation, because
  * several operations share one: create, read and update all answer Found.

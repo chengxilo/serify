@@ -1,9 +1,9 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// CustomerRecord mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
+// CustomerRecord mirrors Customer in examples/appdata/cases/.serify — a store account.
 //
-// Address mirrors its declaration in appdata.serify; Money lives in
+// Address mirrors its declaration in .serify; Money lives in
 // money.hpp, which notification.hpp already needed. order.hpp will reuse both,
 // as the Go worker does.
 //

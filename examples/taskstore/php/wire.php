@@ -16,10 +16,10 @@
 
 declare(strict_types=1);
 
-/** Declaration order of `Priority` in cases/taskstore.serify. */
+/** Declaration order of `Priority` in cases/.serify. */
 const PRIORITIES = ['low', 'normal', 'high'];
 
-/** Declaration order of `ErrorCode` in cases/taskstore.serify. */
+/** Declaration order of `ErrorCode` in cases/.serify. */
 const ERROR_CODES = ['not_found', 'invalid', 'conflict'];
 
 /** A cursor over one message's bytes. */

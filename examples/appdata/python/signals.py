@@ -1,7 +1,7 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
-"""`SignalCapture` mirrors Signals in examples/appdata/cases/appdata.serify, which uses every scalar
+"""`SignalCapture` mirrors Signals in examples/appdata/cases/.serify, which uses every scalar
 the schema allows as a list element.
 
 Python's annotations cannot distinguish the integer widths — `list[int]` covers
@@ -114,7 +114,7 @@ class SignalCapture:
         else:
             buf += struct.pack('<BI', 1, self.dropped_frames)
 
-        # enum: a u8 ordinal, the variant's position in the case file.
+        # enum: a u8 ordinal, the arm's position in its declaration.
         buf += struct.pack('<B', _SIGNAL_MODES.index(self.mode))
 
         return bytes(buf)

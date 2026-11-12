@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-// Op is the operation a request asks for — the `Op` sum in cases/taskstore.serify.
+// Op is the operation a request asks for — the `Op` sum in cases/.serify.
 //
 // Go has no sum type, so the idiomatic encoding is a sealed interface: the
 // unexported marker method means only the five types below can be an Op. With a
@@ -34,7 +34,7 @@ func (Read) isOp()    {}
 func (Update) isOp()  {}
 func (Delete) isOp()  {}
 
-// Tag ordinals for Op, in the declaration order of `Op` in cases/taskstore.serify.
+// Tag ordinals for Op, in the declaration order of `Op` in cases/.serify.
 const (
 	opListAll uint8 = iota
 	opCreate

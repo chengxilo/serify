@@ -3,7 +3,7 @@
 
 defmodule Address do
   @moduledoc """
-  Mirrors Address in examples/appdata/cases/appdata.serify, nested in customer and
+  Mirrors Address in examples/appdata/cases/.serify, nested in customer and
   order.
 
   A struct is its fields back to back in schema order — nothing frames it — so
@@ -65,7 +65,7 @@ defmodule Address do
 end
 
 defmodule Money do
-  @moduledoc "Mirrors Money in examples/appdata/cases/appdata.serify, nested in customer and order."
+  @moduledoc "Mirrors Money in examples/appdata/cases/.serify, nested in customer and order."
   use WorkerLib.Serify.Model
 
   defstruct currency: "", amount_minor: 0
@@ -115,7 +115,7 @@ end
 
 defmodule CustomerRecord do
   @moduledoc """
-  Mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
+  Mirrors Customer in examples/appdata/cases/.serify — a store account.
 
   The suite's only type with two formats: `binary` is a layout written
   by hand below, `json` goes through OTP 27's `:json`. Both declare

@@ -602,8 +602,8 @@ export namespace Serify {
    * Property decorator: marks a property as a `sum`, naming its arms.
    *
    * TypeScript erases the union type, so unlike every other serify binding the
-   * arms cannot be discovered and must be listed here — in the case file's
-   * declaration order.
+   * arms cannot be discovered and must be listed here, in their declaration
+   * order.
    */
   export function sum(arms: Ctor[], opts?: FieldOptions): PropertyDecorator {
     return function (target: Object, propertyKey: string | symbol) {

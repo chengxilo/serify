@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! The records the server stores and sends. Each mirrors the case file of the
+//! The records the server stores and sends. Each mirrors the declaration of the
 //! same name and owns its own byte layout.
 //!
 //! `#[derive(SerifyModel)]` is the whole schema binding — it reads the field
@@ -13,14 +13,14 @@ use serify::SerifyModel;
 
 use crate::wire::{put_enum, put_optional_i64, put_str, put_tags, Reader};
 
-/// Declaration order of `Priority` in cases/taskstore.serify.
+/// Declaration order of `Priority` in cases/.serify.
 /// Position is the ordinal on the wire.
 pub const PRIORITIES: [&str; 3] = ["low", "normal", "high"];
 
-/// Declaration order of `ErrorCode` in cases/taskstore.serify.
+/// Declaration order of `ErrorCode` in cases/.serify.
 pub const ERROR_CODES: [&str; 3] = ["not_found", "invalid", "conflict"];
 
-/// A stored task: `Task` in cases/taskstore.serify.
+/// A stored task: `Task` in cases/.serify.
 ///
 /// An enum needs nothing from the derive — it travels as its variant *name*, so
 /// `priority` is a plain String and PRIORITIES above fixes the ordinal this
@@ -35,7 +35,7 @@ pub struct Task {
     pub due_at: Option<i64>,
 }
 
-/// A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
+/// A task the server has not assigned an id to yet: `Draft` in cases/.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct Draft {
     pub title: String,
@@ -44,14 +44,14 @@ pub struct Draft {
     pub due_at: Option<i64>,
 }
 
-/// The body of a list response: `TaskPage` in cases/taskstore.serify.
+/// The body of a list response: `TaskPage` in cases/.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct TaskPage {
     pub items: Vec<Task>,
     pub total: u32,
 }
 
-/// A failed request: `ApiError` in cases/taskstore.serify.
+/// A failed request: `ApiError` in cases/.serify.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
 pub struct ApiError {
     pub code: String,

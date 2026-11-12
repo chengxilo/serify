@@ -16,7 +16,7 @@ import { Serify } from '@chengxilo/serify';
 import { ApiError, Draft, Task, TaskPage } from './model';
 import { Reader, putU32, putU64 } from './wire';
 
-// --- the operation: the Op sum in cases/taskstore.serify ---------------------
+// --- the operation: the Op sum in cases/.serify ---------------------
 
 /** arity 0 — a unit variant, no payload */
 export class ListAll {}
@@ -42,10 +42,10 @@ export class Delete {
 
 export type Op = ListAll | Create | Read | Update | Delete;
 
-/** Tag ordinals, in the declaration order of `Op` in cases/taskstore.serify. */
+/** Tag ordinals, in the declaration order of `Op` in cases/.serify. */
 const OP_ARMS = [ListAll, Create, Read, Update, Delete];
 
-// --- the outcome: the Result sum in cases/taskstore.serify -------------------
+// --- the outcome: the Result sum in cases/.serify -------------------
 
 /** a delete that worked: nothing to send back */
 export class Accepted {}
@@ -64,7 +64,7 @@ export class Failed {
 
 export type ApiResult = Accepted | Found | Listing | Failed;
 
-/** Tag ordinals, in the declaration order of `Result` in cases/taskstore.serify. */
+/** Tag ordinals, in the declaration order of `Result` in cases/.serify. */
 const RESULT_ARMS = [Accepted, Found, Listing, Failed];
 
 function tagOf(arms: Function[], v: object): Buffer {
@@ -110,7 +110,7 @@ function unpackResult(r: Reader): ApiResult {
   }
 }
 
-/** One request frame: `Request` in cases/taskstore.serify. */
+/** One request frame: `Request` in cases/.serify. */
 @Serify.Model()
 export class Request {
   @Serify.field() request_id = 0;
@@ -130,7 +130,7 @@ export class Request {
 }
 
 /**
- * One response frame: `Response` in cases/taskstore.serify. `request_id` echoes the request's,
+ * One response frame: `Response` in cases/.serify. `request_id` echoes the request's,
  * so a client with several in flight can tell them apart.
  */
 @Serify.Model()

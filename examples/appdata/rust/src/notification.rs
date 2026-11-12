@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `NotificationRecord` mirrors Notification in examples/appdata/cases/appdata.serify, whose
+//! `NotificationRecord` mirrors Notification in examples/appdata/cases/.serify, whose
 //! `channel` field is a `sum`.
 
 use serify::SerifyModel;
@@ -9,7 +9,7 @@ use serify::SerifyModel;
 use crate::common::Money;
 use crate::wire::{append_len_str, read_len_str};
 
-/// Channel is the `sum` from the case file. Rust has a native sum type, so it
+/// Channel is the `sum` declared in .serify. Rust has a native sum type, so it
 /// maps straight onto an enum — and because a sum type is exactly what `sum`
 /// describes, the same derive handles it. Variant names become schema tags in
 /// snake_case; no converter, no marker trait, and no way to build a notification
@@ -34,7 +34,7 @@ impl NotificationRecord {
         let mut buf = Vec::new();
         buf.extend_from_slice(&self.notification_id.to_le_bytes());
 
-        // The tag ordinal is the variant's position in the case file's sum,
+        // The tag ordinal is the arm's position in the sum's declaration,
         // which is this enum's declaration order.
         match &self.channel {
             Channel::Silent => buf.push(0), // a unit variant is nothing but its tag

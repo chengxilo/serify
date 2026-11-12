@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * LedgerEntry mirrors Ledger in examples/appdata/cases/appdata.serify.
+ * LedgerEntry mirrors Ledger in examples/appdata/cases/.serify.
  *
  * The attributes are the entire schema binding — nothing here calls a get/set
  * accessor. Everything else is the byte layout, which is the part a conformance

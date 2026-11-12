@@ -58,8 +58,8 @@ agreement by hand.
   - [Declaring types](#declaring-types)
   - [Field types](#field-types)
   - [Refinements](#refinements)
-  - [Writing a case file](#writing-a-case-file)
-  - [Writing test data](#writing-test-data)
+  - [Writing a test](#writing-a-test)
+  - [Writing values](#writing-values)
   - [Testing formats](#testing-formats)
   - [Sum types](#sum-types)
 - [Audit mode](#audit-mode)
@@ -103,7 +103,7 @@ git clone https://github.com/chengxilo/serify && cd serify
 go install ./cmd/serify
 
 # The smallest example: one type, three workers. --cases is the suite directory
-# (.serify types and their case files); the rest are worker directories.
+# (its .serify files); the rest are worker directories.
 serify run --cases examples/hello/cases examples/hello/go examples/hello/python examples/hello/rust
 ```
 
@@ -538,37 +538,45 @@ See [`examples/appdata/php/`](examples/appdata/php/) for the full worker.
 
 ## Case definition syntax
 
-A suite is a **directory**: `.serify` files declare the types, and YAML case
-files test them. A type describes the *logical* shape of your data — the actual
+A suite is a **directory of `.serify` files**: they declare the suite's
+settings, its types, the tests that give those types values, and the gaps its
+workers declare. A type describes the *logical* shape of your data — the actual
 byte layout is decided by each worker's serializer, which is exactly what serify
-tests.
+tests. Syntax highlighting for VS Code is in [`editors/vscode/`](editors/vscode/).
 
 ### Directory layout
 
 ```text
 cases/
-  _config.yaml      # reference_language, and the format names the suite uses
-  shop.serify       # type declarations; one file may hold many
-  user.yaml         # tests User
-  order.yaml        # tests Order
+  .serify           # makes the directory a suite: settings, formats, shared types
+  user.serify       # a type and its test
+  order.serify
 ```
 
-- Every type declared in any `.serify` file of the directory is in scope in all
-  of them; there is no `import`.
-- Each non-`_`-prefixed `*.yaml` is a case file: it names the type it tests with
-  `type:`, the formats to test it in, and its cases. A type needs a case file
-  only to be **tested** — one that is only ever nested in others (an `Address`)
-  needs none.
+- A directory is a suite when it holds a file named `.serify`. Every `.serify`
+  file in it is read, and everything declared in any of them is in scope in all
+  of them; there is no `import`. A small suite can be `.serify` alone.
+- A type needs a test only to be **tested**: one that is only ever nested in
+  others (an `Address`) needs none.
 - On the wire and in test ids a type goes by its declared name in snake_case:
   `LineItem` → `line_item`.
-- The reference language is declared by the suite, in `_config.yaml`
-  (`reference_language: go`). `--ref` overrides it, and is required only for a
-  suite that declares none.
+- The suite declares its reference language and its formats in `.serify`:
+
+  ```
+  suite {
+    reference: go       // the worker every other worker is compared against
+  }
+  format binary
+  format json
+  ```
+
+  `--ref` overrides the reference, and is required only for a suite that
+  declares none.
 
 ### Declaring types
 
 ```
-// cases/shop.serify
+// cases/user.serify
 type Address = {
   street: string,
   zip:    uint32,
@@ -613,7 +621,7 @@ Containers nest freely: `map<string, list<uint32>>`, `option<Address>`,
 
 ### Refinements
 
-A type can be narrowed with `[…]` and `~ /…/`. Case data outside it is a load
+A type can be narrowed with `[…]` and `~ /…/`. A case value outside it is a load
 error, reported before any worker runs; refinements constrain the cases and
 never reach the workers.
 
@@ -633,84 +641,95 @@ The constructs that need a newer protocol — recursive types, `set`, unbounded
 `int`, tuples, map keys that are not a scalar or an enum, nested options, empty
 records — are rejected by name rather than reported as unknown.
 
-### Writing a case file
+### Writing a test
 
-```yaml
-# cases/user.yaml
-type: User                # the .serify type this file tests
-formats:                  # serialization formats to test it with
-  - name: binary          # every format must name its comparison oracle:
-    oracle: bytes         #   bytes    — compared byte-for-byte
-  - name: json
-    oracle: semantic      #   semantic — compared by decoded value
-
-cases:
-  - name: basic
-    data:
-      user_id: 42
-      username: "Alice"
-      score: 3.14
-      tags: ["admin", "user"]
-      address: { street: "Main St", zip: 10001 }
-      nickname: null
-      status: active
+```
+// cases/user.serify, below the types
+test User {
+  formats: binary(bytes), json(semantic)   // each format names its comparison oracle:
+                                           //   bytes    — compared byte-for-byte
+                                           //   semantic — compared by decoded value
+  /// an ordinary account
+  case basic = {
+    user_id:  42,
+    username: "Alice",
+    score:    3.14,
+    tags:     ["admin", "user"],
+    address:  { street: "Main St", zip: 10001 },
+    nickname: null,
+    status:   active,
+  }
+}
 ```
 
-### Writing test data
+A `///` comment above a case is its description. Each case has a name, and its
+**global id is `type/format/case`** (e.g. `user/binary/basic`) — the format is
+part of it because the same case runs once per format. That id is what appears
+in the report and is sent to the workers as the request `id`.
 
-In `data:`, write each field's value in YAML according to its type:
+### Writing values
+
+A value is read against its type, so the type decides what a bare word means:
 
 | Type                       | How to write it           |             Example                                 |
 |----------------------------|---------------------------|-----------------------------------------------------|
-| integers (any width)       | a number (quoted decimal string also accepted) | `amount: 170141183460469231731687303715884105727` |
-| `float32` / `float64`      | a number                  | `score: 3.14`                                       |
+| integers (any width)       | decimal, `0x` hex, or a power | `amount: 170141183460469231731687303715884105727`, `max: 2^64-1`, `mask: 0xff` |
+| `float32` / `float64`      | a number, `nan`, `inf`, `-inf` | `score: 3.14`, `zero: -0.0`                     |
 | `bool`                     | `true` / `false`          | `active: true`                                      |
-| `string`                   | a string                  | `username: "Alice"`                                 |
-| `bytes`                    | a byte array or hex string | `metadata: [0xde, 0xad]` or `metadata: "dead"` (empty = `[]` or `""`) |
-| `list<T>` / `list<T>[N]`   | a sequence                | `counts: [1, 2, 3, 4]`                              |
+| `string`                   | `"…"` (escapes `\"` `\\` `\n` `\t` `\u{263A}`) | `username: "Alice"`             |
+| `bytes`                    | `0x` and two hex digits a byte, or a list of 0..255 | `digest: 0x00ff`, `pin: [0xde, 173]`, empty `[]` |
+| `list<T>` / `list<T>[N]`   | `[…]`                     | `counts: [1, 2, 3, 4]`                              |
 | `option<T>`                | the value, or `null`      | `nickname: null`                                    |
-| record                     | a mapping                 | `address: { street: "x", zip: 1 }`                  |
-| `map<K, V>`                | a mapping                 | `scores: { math: 95 }`                              |
+| record                     | `{ field: value, … }`     | `address: { street: "x", zip: 1 }`                  |
+| `map<K, V>`                | `{ key: value, … }`, keys written as values of `K` | `scores: { "math": 95 }`, `seen: { 7: true }` |
 | an arm that carries nothing | the arm's name           | `status: active`                                    |
-| an arm with a payload      | a one-key mapping         | `channel: { sms: "hi" }`                            |
+| an arm with a payload      | `arm(value)`              | `channel: sms("hi")`                                |
 
-Each case has a `name`, and its **global id is `type/format/case`** (e.g.
-`user/binary/basic`) — the format is part of it because the same case runs once
-per declared format. That id is what appears in the report and is sent to the
-workers as the request `id`.
+A mistake is reported with its position: `cases/user.serify:14:15: value 300 out
+of range for uint8`.
 
 ### Testing formats
 
-Every case file **must declare its `formats:`** explicitly (there is no implicit
-default — a type with `cases:` but no `formats:` is rejected at load time), and
-**every format must name its `oracle:`** — `bytes` to compare the serialized
-bytes, `semantic` to compare the decoded value. That is mandatory too, and for
+Every test **must name its formats** explicitly (there is no implicit default —
+a test with cases but no `formats:` line is rejected at load time), each must be
+declared with `format` in `.serify`, and **every format must name its oracle** —
+`bytes` to compare the serialized bytes, `semantic` to compare the decoded
+value. That is mandatory too, and for
 the same reason: it decides whether a disagreement between two workers is a
 failure or is allowed wire freedom, which is not something to leave implicit.
 
 Each worker is re-bound once per format and its cases run again under that
 format, so a single run compares every language for each format. A worker that
 doesn't implement a type or format reports it as skipped, and that **fails the
-run** unless the suite declares the gap, with a reason, in
-`cases/gaps/<lang>.yaml`. A declared gap reads `GAP` in the table and is listed
-apart from the passes:
+run** unless the suite declares the gap, with a reason, in a `gaps` block. A
+declared gap reads `GAP` in the table and is listed apart from the passes:
 
-```yaml
-# cases/gaps/elixir.yaml
-cases:            # never sent to this worker
-  telemetry/float_nan: a BEAM float is always finite, so NaN cannot be held
-formats:          # also: types, and operations (one direction of a type)
-  audit/zero-copy: a BEAM binary cannot be written to
+```
+gaps elixir {
+  case Telemetry.float_nan: "a BEAM float is always finite"   // never sent to this worker
+  format Customer.json: "no JSON library in this worker yet"
+  type Ledger: "…"                // every format, both directions
+  deserialize Order: "…"          // one direction of a type
+}
+```
+
+A worker that is expected to fail some tests lists them in a `known_failures`
+block; each becomes XFAIL, and one that passes after all becomes XPASS:
+
+```
+known_failures python {
+  Order.json.max_id: "json loses precision above 2^53; fix tracked in #12"
+}
 ```
 
 The reference worker cannot declare gaps: every other worker is compared
 against it.
 
 Note that byte-for-byte parity across languages only holds for formats with a
-fully-specified wire layout — that is what `oracle: bytes` asserts. Text formats
+fully-specified wire layout — that is what the `bytes` oracle asserts. Text formats
 like JSON often differ between implementations (float formatting, whitespace), and
 any type holding a `map<K,V>` differs by construction, since a map is unordered
-and workers do not sort it. Those want `oracle: semantic`, which compares the
+and workers do not sort it. Those want the `semantic` oracle, which compares the
 decoded value instead. See `docs/protocol.md` § Comparison oracles.
 
 ### Sum types
@@ -732,15 +751,14 @@ Referenced from a record, a sum **is** the field's type — there is no wrapping
 struct, and the arm sits directly at `channel`. A sum whose arms all carry
 nothing is an enum: it travels as the arm's name.
 
-A sum can be tested on its own (`type: Channel`), and its data is then the sum
-itself:
+A sum can be tested on its own, and its cases are then arms:
 
-```yaml
-cases:
-  - name: pushed
-    data: { push: 12345 }
-  - name: quiet
-    data: silent          # an arm with no payload is written bare
+```
+test Channel {
+  formats: binary(bytes)
+  case pushed = push(12345)
+  case quiet = silent          // an arm with no payload is written bare
+}
 ```
 
 On the wire the bind schema's top level is a list of named fields, so serify
@@ -865,7 +883,7 @@ serify validate --cases examples/appdata/cases # validate a named directory
 serify validate --cases examples/appdata/cases examples/appdata/go   # also detect a worker
 ```
 
-Checks a suite without running workers: the `.serify` declarations (names, refinements, what the protocol can carry), every case file's `type:` and `formats:`, and every case's data against its type and refinements. Useful as a pre-commit check.
+Checks a suite without running workers: its `.serify` declarations (names, refinements, what the protocol can carry), every test's formats, every case's value against its type and refinements, and its gaps and known failures. Useful as a pre-commit check.
 
 Positional arguments are **worker directories**, exactly as in `serify run`; the case directory is named with `--cases`. Passing a case directory positionally is rejected with a message pointing at the flag.
 

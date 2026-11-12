@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `CustomerRecord` mirrors Customer in examples/appdata/cases/appdata.serify — the only type
+//! `CustomerRecord` mirrors Customer in examples/appdata/cases/.serify — the only type
 //! in the suite carrying two formats.
 //!
 //! `#[derive(SerifyModel)]` covers the whole shape; both layouts below are

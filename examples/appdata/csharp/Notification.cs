@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel`
+// NotificationRecord mirrors Notification in examples/appdata/cases/.serify, whose `channel`
 // field is a `sum`.
 //
 // C# has no discriminated union keyword, but an abstract record with a private
@@ -16,7 +16,7 @@ using System.Buffers.Binary;
 using System.IO;
 using Serify;
 
-/// <summary>The `sum` from the case file.</summary>
+/// <summary>The `sum` declared in .serify.</summary>
 internal abstract record Channel
 {
     internal sealed record Silent : Channel;                            // arity 0 — a unit variant
@@ -43,7 +43,7 @@ internal sealed class NotificationRecord
         BinaryPrimitives.WriteUInt32LittleEndian(buf, NotificationId);
         ms.Write(buf[..4]);
 
-        // The tag ordinal is the variant's position in the case file's sum,
+        // The tag ordinal is the arm's position in the sum's declaration,
         // which is the declaration order of the four arms above.
         switch (Channel)
         {

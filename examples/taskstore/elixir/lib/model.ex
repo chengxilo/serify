@@ -3,7 +3,7 @@
 
 defmodule TaskItem do
   @moduledoc """
-  A stored task: `Task` in cases/taskstore.serify.
+  A stored task: `Task` in cases/.serify.
 
   Named `TaskItem` rather than `Task` because Elixir already has a `Task`
   module, and shadowing it breaks mix itself — `Task.async/1` is what the
@@ -55,7 +55,7 @@ defmodule TaskItem do
 end
 
 defmodule Draft do
-  @moduledoc "A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify."
+  @moduledoc "A task the server has not assigned an id to yet: `Draft` in cases/.serify."
   use WorkerLib.Serify.Model
 
   defstruct title: "", priority: "normal", tags: [], due_at: nil
@@ -83,7 +83,7 @@ defmodule Draft do
 end
 
 defmodule TaskPage do
-  @moduledoc "The body of a list response: `TaskPage` in cases/taskstore.serify."
+  @moduledoc "The body of a list response: `TaskPage` in cases/.serify."
   use WorkerLib.Serify.Model
 
   defstruct items: [], total: 0
@@ -105,7 +105,7 @@ defmodule TaskPage do
 end
 
 defmodule ApiError do
-  @moduledoc "A failed request: `ApiError` in cases/taskstore.serify."
+  @moduledoc "A failed request: `ApiError` in cases/.serify."
   use WorkerLib.Serify.Model
 
   defstruct code: "not_found", message: ""

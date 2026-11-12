@@ -16,7 +16,7 @@ test/
   faults_test.go     — error/timeout/crash/known-failures coverage
   wrong_meta_test.go — byte-diff detection via the `wrong` fixture
   audit_meta_test.go — audit warning detection via the `audit` fixture
-  coverage_meta_test.go — gaps/<lang>.yaml end-to-end (undeclared / declared / case / stale / bad)
+  coverage_meta_test.go — gaps blocks end-to-end (undeclared / declared / case / stale / bad)
   cases/             — fixture worker directories
 ```
 
@@ -45,35 +45,37 @@ The `wrong` worker registers four formats beyond `binary` and `json`:
 | `crash` | Serializer calls `os.Exit(3)` / `std::process::exit(3)` |
 
 Corresponding case directories (`cases_error/`, `cases_hang/`, `cases_crash/`)
-each contain a `wrong.yaml` that uses only those formats, and their own copy of
-`wrong.serify` (a suite sees only the `.serify` files in its own directory).
-They live outside the main `cases/` dir because `conf.LoadSuite` loads every
-case file in the `--cases` directory, and mixing fault formats into a normal run would cause spurious errors.
+each contain a `wrong.serify` test that uses only those formats, and their own
+copy of the `Wrong` type in `.serify` (a suite sees only the `.serify` files in
+its own directory). They live outside the main `cases/` dir because
+`conf.LoadSuite` loads every `.serify` file in the `--cases` directory, and
+mixing fault formats into a normal run would cause spurious errors.
 
-`known_failures/` holds the checked-in `--known-failures` fixture for the
-`cases_error` suite (one `<lang>.yaml` per worker). `TestCLI_KnownFailures`
-runs the suite with and without it, asserting FAIL→XFAIL, exit-code 0, XPASS
-for the op that succeeds despite its entry, and that SKIPs are untouched.
-It is not listed in `scripts/gen-schemas.sh` because it is not a case suite.
+`known_failures.serify` holds a `known_failures` block per worker for the
+`cases_error` suite. It sits outside that suite, so the suite runs without it;
+`TestCLI_KnownFailures` runs it as it is, then with the file added to a copy,
+asserting FAIL→XFAIL, exit-code 0, XPASS for the op that succeeds despite its
+entry, and that SKIPs are untouched.
 
-## Coverage enforcement (`gaps/<lang>.yaml`)
+## Coverage enforcement (gaps blocks)
 
 `TestCLI_Gaps` drives the `audit` fixture with go and python. python's worker
 does not register three formats, so it reports six genuine (non-cascade)
 skips while go reports none: the smallest real subject in the repo.
 
-Each subtest copies the fixture's suite into `t.TempDir()` and writes its own
-gaps directory, because the outcomes need different states, one of them "no
-gaps directory at all". It also takes the fixture's `fault: true` marks off, so
+Each subtest copies the fixture's suite into `t.TempDir()`, without its gaps
+blocks, and adds its own, because the outcomes need different states, one of
+them "no gaps at all". It also takes the fixture's `fault` marks off, so
 python's skips are ordinary ones the check must catch.
 
-Every format in the audit fixture but `clean` is marked `fault: true`: it exists
+Every format in the audit fixture but `clean` is marked `fault`: it exists
 only to inject its fault. A language that cannot commit the fault at all (any
 mutation in Elixir, anything that views a PHP string, a decoded string viewing
 its input in Node, Java, C# or Python) does not register the format, and that
 plain SKIP needs no declaration. A fault the language could commit but its
 library cannot yet express (Java and C# have no view-typed fields, Python's
-deserializer gets a `bytes` copy) is declared in `cases/gaps/` and reads GAP.
+deserializer gets a `bytes` copy) is declared in a gaps block in `cases/.serify`
+and reads GAP.
 `audit_meta_test.go` asserts both.
 
 ## Toolchain gating

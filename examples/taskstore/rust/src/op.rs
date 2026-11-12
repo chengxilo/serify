@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! The operation a request asks for: the `Op` sum in cases/taskstore.serify.
+//! The operation a request asks for: the `Op` sum in cases/.serify.
 
 use serify::SerifyModel;
 
@@ -26,7 +26,7 @@ pub enum Op {
 
 impl Op {
     pub fn put(&self, buf: &mut Vec<u8>) -> Result<(), String> {
-        // The tag ordinal is the variant's position in the case file's sum,
+        // The tag ordinal is the arm's position in the sum's declaration,
         // which is this enum's declaration order. `match` is exhaustive, so a
         // sixth operation is a compile error here rather than a runtime
         // surprise — the one thing Go's sealed interface cannot give.

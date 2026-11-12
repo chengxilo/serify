@@ -15,7 +15,7 @@ import (
 // owns, each carrying its own schema binding and byte layout.
 //
 // This is the --ref worker, so it registers every type in the suite. A type a
-// worker does not register fails the run unless examples/appdata/cases/gaps/
+// worker does not register fails the run unless examples/appdata/cases/.serify
 // declares it.
 func main() {
 	serify.Run(serify.Suite{

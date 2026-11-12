@@ -27,7 +27,7 @@ type Money struct {
 	AmountMinor int64  `json:"amount_minor" serify:"amount_minor"`
 }
 
-// CustomerRecord mirrors Customer in examples/appdata/cases/appdata.serify. Every field carries an
+// CustomerRecord mirrors Customer in examples/appdata/cases/.serify. Every field carries an
 // explicit serify tag rather than relying on the snake_case fallback, so the
 // mapping stays obvious for names like AvatarSHA256 that do not round-trip
 // through a naming convention cleanly.

@@ -12,7 +12,7 @@ import java.util.Map;
 import io.serify.WorkerLib;
 
 /**
- * Mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+ * Mirrors Order in examples/appdata/cases/.serify — a placed order.
  *
  * <p>Between them the fields cover the four composite types nothing else in the
  * suite exercises end to end: an {@code enum}, a {@code list<struct>}, a
@@ -23,7 +23,7 @@ import io.serify.WorkerLib;
  *
  * <p>An enum needs nothing from the binding: it travels as its variant *name*,
  * so the field is a plain {@code String}. The u8 ordinal in the layout is this
- * worker's own choice, which is why STATUSES has to match the case file's
+ * worker's own choice, which is why STATUSES has to match the declaration's
  * declaration order.
  *
  * <p>Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
@@ -31,7 +31,7 @@ import io.serify.WorkerLib;
 @WorkerLib.SerifyModel
 public final class OrderRecord {
 
-    /** Declaration order of {@code OrderStatus} in examples/appdata/cases/appdata.serify. */
+    /** Declaration order of {@code OrderStatus} in examples/appdata/cases/.serify. */
     private static final List<String> STATUSES =
             List.of("pending", "paid", "shipped", "delivered", "cancelled");
 
@@ -58,7 +58,7 @@ public final class OrderRecord {
         head.putLong(orderId).putLong(customerId).putLong(createdAt);
         out.writeBytes(head.array());
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         int ord = STATUSES.indexOf(status);
         if (ord < 0) throw new IllegalStateException("unknown order status \"" + status + "\"");
         out.write(ord);

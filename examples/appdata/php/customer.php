@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `CustomerRecord` mirrors Customer in examples/appdata/cases/appdata.serify — a store account.
+ * `CustomerRecord` mirrors Customer in examples/appdata/cases/.serify — a store account.
  *
- * `Address` and `Money` mirror their declarations in appdata.serify;
+ * `Address` and `Money` mirror their declarations in .serify;
  * order.php reuses both.
  *
  * PHP's int is 64-bit *signed*, so a uint64 does not fit and `$customerId`

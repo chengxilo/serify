@@ -11,7 +11,7 @@ import (
 	"slices"
 )
 
-// SignalCapture mirrors Signals in examples/appdata/cases/appdata.serify,
+// SignalCapture mirrors Signals in examples/appdata/cases/.serify,
 // which uses every scalar the schema allows as a list element. Go is the --ref
 // language, so the bytes below are the layout the other eight workers have to
 // reproduce.
@@ -44,9 +44,9 @@ type SignalCapture struct {
 	Mode          string     `serify:"mode"`
 }
 
-// signalModes is the declaration order of the `mode` enum in signals.yaml. An
+// signalModes is the declaration order of the `mode` enum in .serify. An
 // enum travels as its variant name; the ordinal below is this worker's own
-// byte-layout choice, so the list must match the case file's order.
+// byte-layout choice, so the list must match the declaration order.
 var signalModes = []string{"idle", "active", "fault", "calibrating"}
 
 // appendCount writes a list's u32 element count. Every list carries one, even
@@ -158,7 +158,7 @@ func (s *SignalCapture) MarshalBinary() ([]byte, error) {
 		buf = binary.LittleEndian.AppendUint32(buf, *s.DroppedFrames)
 	}
 
-	// enum: a u8 ordinal, the variant's position in the case file.
+	// enum: a u8 ordinal, the arm's position in its declaration.
 	ord := slices.Index(signalModes, s.Mode)
 	if ord < 0 {
 		return nil, fmt.Errorf("unknown signal mode %q", s.Mode)

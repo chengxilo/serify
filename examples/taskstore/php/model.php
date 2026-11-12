@@ -4,7 +4,7 @@
 
 
 /**
- * The records the server stores and sends. Each mirrors the case file of the
+ * The records the server stores and sends. Each mirrors the declaration of the
  * same name and owns its own byte layout.
  *
  * `#[SerifyModel]` plus one `#[SerifyField]` per property is the entire schema
@@ -18,7 +18,7 @@ declare(strict_types=1);
 use Serify\Attributes\SerifyField;
 use Serify\Attributes\SerifyModel;
 
-/** A stored task: `Task` in cases/taskstore.serify. */
+/** A stored task: `Task` in cases/.serify. */
 #[SerifyModel]
 class Task
 {
@@ -53,7 +53,7 @@ class Task
     }
 }
 
-/** A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify. */
+/** A task the server has not assigned an id to yet: `Draft` in cases/.serify. */
 #[SerifyModel]
 class Draft
 {
@@ -82,7 +82,7 @@ class Draft
     }
 }
 
-/** The body of a list response: `TaskPage` in cases/taskstore.serify. */
+/** The body of a list response: `TaskPage` in cases/.serify. */
 #[SerifyModel]
 class TaskPage
 {
@@ -111,7 +111,7 @@ class TaskPage
     }
 }
 
-/** A failed request: `ApiError` in cases/taskstore.serify. */
+/** A failed request: `ApiError` in cases/.serify. */
 #[SerifyModel]
 class ApiError
 {

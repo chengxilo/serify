@@ -3,13 +3,13 @@
 
 defmodule TelemetryFrame do
   @moduledoc """
-  Mirrors Telemetry in examples/appdata/cases/appdata.serify: one reading from a
+  Mirrors Telemetry in examples/appdata/cases/.serify: one reading from a
   field device.
 
   A BEAM float is always finite: arithmetic that would produce NaN or ±Inf
   raises, and a float segment refuses those bit patterns. The two cases that
   carry them, float_nan and float_inf, are declared in
-  examples/appdata/cases/gaps/elixir.yaml and never sent here; every other case,
+  the gaps elixir block in examples/appdata/cases/.serify and never sent here; every other case,
   -0.0 included, runs. A float32 field is a double here: the `float-32` segment
   narrows on the way out and widens on the way back.
 

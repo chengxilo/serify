@@ -10,7 +10,7 @@ import (
 	"github.com/chengxilo/serify/lib/go/serify"
 )
 
-// Channel is the `Channel` sum in examples/appdata/cases/appdata.serify. Go has no sum
+// Channel is the `Channel` sum in examples/appdata/cases/.serify. Go has no sum
 // type, so the idiomatic encoding is a sealed interface: the unexported marker
 // method means only the four types below can be a Channel — with a bare `any`,
 // `n.Channel = 42` would compile.
@@ -35,14 +35,14 @@ func (SMS) isChannel()     {}
 func (Push) isChannel()    {}
 func (Invoice) isChannel() {}
 
-// NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify.
+// NotificationRecord mirrors Notification in examples/appdata/cases/.serify.
 type NotificationRecord struct {
 	NotificationID uint32  `serify:"notification_id"`
 	Channel        Channel `serify:"channel"`
 	Urgent         bool    `serify:"urgent"`
 }
 
-// channelConverter maps each Channel type to its variant tag in the case file.
+// channelConverter maps each Channel type to its arm name in .serify.
 var channelConverter = serify.NewConverter(
 	func(v *serify.Variant) (Channel, error) {
 		switch v.Tag {
@@ -103,7 +103,7 @@ func (n *NotificationRecord) MarshalBinary() ([]byte, error) {
 	}
 	buf := binary.LittleEndian.AppendUint32(nil, n.NotificationID)
 
-	// The tag ordinal is the variant's position in the case file's sum, which
+	// The tag ordinal is the arm's position in the sum's declaration, which
 	// is the declaration order of the four types above.
 	switch ch := n.Channel.(type) {
 	case Silent:

@@ -9,7 +9,7 @@ import (
 	"slices"
 )
 
-// LineItem mirrors its declaration in examples/appdata/cases/appdata.serify, nested in order.
+// LineItem mirrors its declaration in examples/appdata/cases/.serify, nested in order.
 type LineItem struct {
 	SKU         string `serify:"sku"`
 	ProductName string `serify:"product_name"`
@@ -20,13 +20,13 @@ type LineItem struct {
 }
 
 // orderStatuses is the declaration order of `OrderStatus` in
-// examples/appdata/cases/appdata.serify. An enum travels as its variant *name*;
+// examples/appdata/cases/.serify. An enum travels as its variant *name*;
 // the ordinal below is this worker's own byte-layout choice, so the list has to
 // match the declaration's order — serify.EnumVariants(type) exposes it for a
 // worker that would rather derive it than restate it.
 var orderStatuses = []string{"pending", "paid", "shipped", "delivered", "cancelled"}
 
-// OrderRecord mirrors Order in examples/appdata/cases/appdata.serify. Between them its fields cover
+// OrderRecord mirrors Order in examples/appdata/cases/.serify. Between them its fields cover
 // the composite types nothing else in the suite exercises end to end: an enum, a
 // list of structs, a map of structs, and an optional struct.
 type OrderRecord struct {
@@ -67,7 +67,7 @@ func (o *OrderRecord) MarshalBinary() ([]byte, error) {
 	buf = binary.LittleEndian.AppendUint64(buf, o.CustomerID)
 	buf = binary.LittleEndian.AppendUint64(buf, uint64(o.CreatedAt))
 
-	// enum: a u8 ordinal, the variant's position in the case file.
+	// enum: a u8 ordinal, the arm's position in its declaration.
 	ord := slices.Index(orderStatuses, o.Status)
 	if ord < 0 {
 		return nil, fmt.Errorf("unknown order status %q", o.Status)

@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! What the server answers with: the `Result` sum in cases/taskstore.serify.
+//! What the server answers with: the `Result` sum in cases/.serify.
 
 use serify::SerifyModel;
 

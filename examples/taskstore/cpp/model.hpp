@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 
-// The records the server stores and sends. Each mirrors the case file of the
+// The records the server stores and sends. Each mirrors the declaration of the
 // same name and owns its own byte layout.
 //
 // SERIFY_TO / SERIFY_FROM are the schema binding: C++ has no reflection, so the
@@ -23,13 +23,13 @@
 
 namespace taskstore {
 
-/// Declaration order of `Priority` in cases/taskstore.serify.
+/// Declaration order of `Priority` in cases/.serify.
 inline const std::vector<std::string> PRIORITIES = {"low", "normal", "high"};
 
-/// Declaration order of `ErrorCode` in cases/taskstore.serify.
+/// Declaration order of `ErrorCode` in cases/.serify.
 inline const std::vector<std::string> ERROR_CODES = {"not_found", "invalid", "conflict"};
 
-/// A stored task: `Task` in cases/taskstore.serify.
+/// A stored task: `Task` in cases/.serify.
 struct Task {
     uint64_t                 id{};
     std::string              title;
@@ -39,7 +39,7 @@ struct Task {
     std::optional<int64_t>   due_at;
 };
 
-/// A task the server has not assigned an id to yet: `Draft` in cases/taskstore.serify.
+/// A task the server has not assigned an id to yet: `Draft` in cases/.serify.
 struct Draft {
     std::string              title;
     std::string              priority = "normal";
@@ -47,13 +47,13 @@ struct Draft {
     std::optional<int64_t>   due_at;
 };
 
-/// The body of a list response: `TaskPage` in cases/taskstore.serify.
+/// The body of a list response: `TaskPage` in cases/.serify.
 struct TaskPage {
     std::vector<Task> items;
     uint32_t          total{};
 };
 
-/// A failed request: `ApiError` in cases/taskstore.serify.
+/// A failed request: `ApiError` in cases/.serify.
 struct ApiError {
     std::string code = "not_found";
     std::string message;

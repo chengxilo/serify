@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../../lib/python'
 from serify import Format, Type, run_suite, serify_model  # noqa: E402
 
 
-# Each attribute names a field of User in ../cases/user.serify.
+# Each attribute names a field of User in ../cases/.serify.
 @serify_model
 @dataclass
 class User:

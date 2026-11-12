@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-//! `SignalCapture` mirrors Signals in examples/appdata/cases/appdata.serify,
+//! `SignalCapture` mirrors Signals in examples/appdata/cases/.serify,
 //! which uses every scalar the schema allows as a list element. Rust needs no special handling for any
 //! of them: each field is the obvious `Vec<T>`, and `#[derive(SerifyModel)]`
 //! maps it. `list<uint8>` and `bytes` are both `Vec<u8>` here, which is why the
@@ -14,7 +14,7 @@ use serify::SerifyModel;
 
 use crate::wire::{append_len_str, read_bytes, read_len_str};
 
-/// The `mode` enum from signals.yaml. An enum travels as its variant *name*, so
+/// The `mode` enum in .serify. An enum travels as its variant *name*, so
 /// the field is a `String` and marshal/unmarshal map it to a u8 ordinal by hand.
 /// A Rust `enum` is reserved for a `sum` — see notification.rs.
 const MODE_VARIANTS: [&str; 4] = ["idle", "active", "fault", "calibrating"];
@@ -152,7 +152,7 @@ impl SignalCapture {
             }
         }
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         buf.push(mode_ordinal(&self.mode)?);
 
         Ok(buf)

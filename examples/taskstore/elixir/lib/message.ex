@@ -3,7 +3,7 @@
 
 defmodule Request do
   @moduledoc """
-  One request frame: `Request` in cases/taskstore.serify.
+  One request frame: `Request` in cases/.serify.
 
   Elixir has no sum type to declare, and needs none — a tagged tuple already
   *is* a tag and a payload, so `serify_field(:op, :sum)` is the whole binding.
@@ -28,7 +28,7 @@ defmodule Request do
   serify_field(:op, :sum)
 
   def marshal(%__MODULE__{} = req) do
-    # The tag ordinal is the arm's position in the case file's sum.
+    # The tag ordinal is the arm's position in the sum's declaration.
     tagged =
       case req.op do
         :list_all -> <<0>>
@@ -74,7 +74,7 @@ end
 
 defmodule Response do
   @moduledoc """
-  One response frame: `Response` in cases/taskstore.serify. `request_id` echoes the request's, so
+  One response frame: `Response` in cases/.serify. `request_id` echoes the request's, so
   a client with several in flight can tell them apart.
 
   The arms are named for the outcome rather than the operation, because several

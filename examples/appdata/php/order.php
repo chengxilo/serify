@@ -3,14 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+ * `OrderRecord` mirrors Order in examples/appdata/cases/.serify — a placed order.
  *
- * `LineItem` mirrors its declaration in appdata.serify, and itself nests
+ * `LineItem` mirrors its declaration in .serify, and itself nests
  * money. `Address` and `Money` come from customer.php.
  *
  * An enum travels as its variant *name*, so the property is a plain string. The
  * u8 ordinal in the layout is this worker's own choice, which is why STATUSES
- * has to match the case file's declaration order.
+ * has to match the declaration order.
  *
  * PHP's int is 64-bit *signed*, so the two u64 ids travel as decimal strings
  * through ext-gmp, as the other models here do.
@@ -23,7 +23,7 @@ declare(strict_types=1);
 use Serify\Attributes\SerifyField;
 use Serify\Attributes\SerifyModel;
 
-/** Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify. */
+/** Declaration order of `OrderStatus` in examples/appdata/cases/.serify. */
 const ORDER_STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
 
 #[SerifyModel]
@@ -94,7 +94,7 @@ class OrderRecord
             . encodeInt($this->customerId, 8)
             . encodeInt($this->createdAt, 8);
 
-        // enum: a u8 ordinal, the variant's position in the case file.
+        // enum: a u8 ordinal, the arm's position in its declaration.
         $ord = array_search($this->status, ORDER_STATUSES, true);
         if ($ord === false) {
             throw new RuntimeException("unknown order status \"{$this->status}\"");

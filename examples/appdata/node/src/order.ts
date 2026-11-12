@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `OrderRecord` mirrors Order in examples/appdata/cases/appdata.serify — a placed order.
+ * `OrderRecord` mirrors Order in examples/appdata/cases/.serify — a placed order.
  *
- * `LineItem` mirrors its declaration in appdata.serify, and itself nests
+ * `LineItem` mirrors its declaration in .serify, and itself nests
  * money — so any type using it exercises struct-inside-struct. `Address`,
  * `Money` and the buffer cursor come from customer.ts, as they do in the Go
  * worker.
@@ -17,7 +17,7 @@
  *
  * An enum needs nothing from the binding: it travels as its variant *name*, so
  * the property is a plain string. The u8 ordinal in the layout is this worker's
- * own choice, which is why STATUSES has to match the case file's declaration
+ * own choice, which is why STATUSES has to match the declaration
  * order.
  *
  * Go is the --ref language and owns the layout; see examples/appdata/go/wire.go.
@@ -28,7 +28,7 @@ import { Serify } from '@chengxilo/serify';
 import { Address, Money, Reader } from './customer';
 import { lenPrefixedStr } from './wire';
 
-/** Declaration order of `OrderStatus` in examples/appdata/cases/appdata.serify. */
+/** Declaration order of `OrderStatus` in examples/appdata/cases/.serify. */
 const STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
 
 @Serify.Model()
@@ -84,7 +84,7 @@ export class OrderRecord {
     head.writeBigUInt64LE(this.customer_id, 8);
     head.writeBigInt64LE(this.created_at, 16);
 
-    // enum: a u8 ordinal, the variant's position in the case file.
+    // enum: a u8 ordinal, the arm's position in its declaration.
     const ord = STATUSES.indexOf(this.status);
     if (ord < 0) throw new Error(`unknown order status "${this.status}"`);
     head.writeUInt8(ord, 24);

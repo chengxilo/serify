@@ -9,7 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The body of a list response: {@code TaskPage} in cases/taskstore.serify. */
+/** The body of a list response: {@code TaskPage} in cases/.serify. */
 @WorkerLib.SerifyModel
 public final class TaskPage {
     @SerifyField public List<Task> items = List.of();

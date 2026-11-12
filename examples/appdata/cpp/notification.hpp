@@ -1,7 +1,7 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// NotificationRecord mirrors Notification in examples/appdata/cases/appdata.serify, whose `channel`
+// NotificationRecord mirrors Notification in examples/appdata/cases/.serify, whose `channel`
 // field is a `sum`.
 //
 // std::variant is C++'s sum type, and it supplies the arms. The one thing it
@@ -57,7 +57,7 @@ inline std::vector<uint8_t> notification_marshal(const NotificationRecord& n) {
     std::vector<uint8_t> out;
     put_le<uint32_t>(out, n.notification_id, 4);
 
-    // The tag ordinal is the alternative's position in the case file's sum,
+    // The tag ordinal is the arm's position in the sum's declaration,
     // which is its index in the variant above — so it needs no lookup table.
     out.push_back(static_cast<uint8_t>(n.channel.index()));
     switch (n.channel.index()) {

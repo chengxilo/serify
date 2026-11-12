@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `NotificationRecord` mirrors Notification in examples/appdata/cases/appdata.serify, whose
+ * `NotificationRecord` mirrors Notification in examples/appdata/cases/.serify, whose
  * `channel` field is a `sum`.
  *
  * TypeScript's union type is erased before the code runs, so unlike Rust, Java,
@@ -49,7 +49,7 @@ export class NotificationRecord {
     id.writeUInt32LE(this.notification_id, 0);
     const parts: Buffer[] = [id];
 
-    // The tag ordinal is the arm's position in the case file's sum, which is
+    // The tag ordinal is the arm's position in the sum's declaration, which is
     // the declaration order of the four classes above. The schema tag *names*
     // are the binding's business, and never appear here.
     if (this.channel instanceof Silent) {
