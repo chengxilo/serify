@@ -770,6 +770,8 @@ Six unsafe behaviours are detected:
 
 All 9 worker libraries (Go, Rust, Python, Node, C#, C++, Java, Elixir, PHP) implement these. Output zero-copy is the one exception: it only applies where a model field can view part of the output buffer, so Elixir and PHP omit it (their binaries and strings cannot), and C++ reports it through a `BytesView` or `std::string_view` model field.
 
+Elixir and PHP carry none of these risks: a BEAM term is immutable and a PHP string is a value, so a serializer cannot edit its caller's data and a decoded field cannot keep viewing the input. Audit runs on them too and has nothing to find.
+
 ### A worked example
 
 [`examples/audit/`](examples/audit/) is what this looks like on plausible code

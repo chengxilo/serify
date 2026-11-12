@@ -26,7 +26,7 @@ $ serify run --cases examples/audit/cases examples/audit/go examples/audit/rust
 │                  │         │ deserialize │ PASS │ PASS │
 │ …                                                      │
 ╰──────────────────┴─────────┴─────────────┴──────┴──────╯
-FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  WARN: 0  PASSED: 48  (exit code 0)
+FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  GAP: 0  WARN: 0  PASSED: 48  (exit code 0)
 ```
 
 Now the same suite, the same workers, the same bytes — with one flag added:
@@ -56,7 +56,7 @@ WARNINGS:
 [frame/handoff/typical / go / audit-stability]
   serializer produced different output on repeat call
 
-FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  WARN: 12  PASSED: 48  (exit code 0)
+FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  GAP: 0  WARN: 12  PASSED: 48  (exit code 0)
 ```
 
 Same forty-eight passes. Twelve findings. **Exit code 0 either way** — a warning is a

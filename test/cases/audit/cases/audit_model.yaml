@@ -52,19 +52,25 @@ type: AuditModel
 #   zero-copy      the deserialize side: the model holds a view into the input
 #                  buffer rather than a copy. Go and Rust view through slices,
 #                  Node through `subarray`, C++ through a `BytesView` field;
-#                  every other binding's model holds a copy by construction, so
-#                  it declines the format and declares the gap in gaps/.
+#                  every other binding's model holds a copy by construction.
+#                  Java, C# and Python could view the input but their libraries
+#                  cannot yet, which gaps/ declares; Elixir and PHP cannot at
+#                  all, and simply skip it.
 formats:
   - name: clean
     oracle: bytes
   - name: mutating
     oracle: bytes
+    fault: true
   - name: unstable
     oracle: bytes
+    fault: true
   - name: value-mutating
     oracle: bytes
+    fault: true
   - name: zero-copy
     oracle: bytes
+    fault: true
 
 cases:
   - name: basic

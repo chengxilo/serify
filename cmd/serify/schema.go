@@ -233,6 +233,7 @@ func formatsSchema(formats []string) J {
 		"properties", obj(
 			"name", name,
 			"oracle", obj("enum", []any{conf.OracleBytes, conf.OracleSemantic}),
+			"fault", obj("type", "boolean"),
 		),
 	)
 	return obj("type", "array", "minItems", 1, "items", entry)

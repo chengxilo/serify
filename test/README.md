@@ -64,9 +64,17 @@ skips while go reports none: the smallest real subject in the repo.
 
 Each subtest copies the fixture's suite into `t.TempDir()` and writes its own
 gaps directory, because the outcomes need different states, one of them "no
-gaps directory at all". The fixture's own `cases/gaps/` declares every format a
-language cannot express, with the reason; `audit_meta_test.go` asserts those
-cells read GAP.
+gaps directory at all". It also takes the fixture's `fault: true` marks off, so
+python's skips are ordinary ones the check must catch.
+
+Every format in the audit fixture but `clean` is marked `fault: true`: it exists
+only to inject its fault. A language that cannot commit the fault at all (any
+mutation in Elixir, anything that views a PHP string, a decoded string viewing
+its input in Node, Java, C# or Python) does not register the format, and that
+plain SKIP needs no declaration. A fault the language could commit but its
+library cannot yet express (Java and C# have no view-typed fields, Python's
+deserializer gets a `bytes` copy) is declared in `cases/gaps/` and reads GAP.
+`audit_meta_test.go` asserts both.
 
 ## Toolchain gating
 

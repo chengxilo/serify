@@ -173,7 +173,7 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	}); err != nil {
 		return err
 	}
-	orch.CheckGaps(rep, gaps)
+	orch.CheckGaps(rep, set, gaps)
 
 	rep.Print()
 

@@ -13,6 +13,9 @@
 #   7. Input-buffer mutation    (input-mutating format)
 #   8. Output zero-copy         (output-zero-copy format)
 # The clean format serves as a control group — no warnings should be reported.
+# Every other format carries `fault: true`: it exists only to inject its fault,
+# so a language that cannot commit the fault does not register it, and that
+# skip needs no declaration.
 
 type: Audit
 
@@ -21,20 +24,28 @@ formats:
     oracle: bytes
   - name: mutating
     oracle: bytes
+    fault: true
   - name: value-mutating
     oracle: bytes
+    fault: true
   - name: zero-copy
     oracle: bytes
+    fault: true
   - name: list-zero-copy
     oracle: bytes
+    fault: true
   - name: unstable
     oracle: bytes
+    fault: true
   - name: deser-unstable
     oracle: bytes
+    fault: true
   - name: input-mutating
     oracle: bytes
+    fault: true
   - name: output-zero-copy
     oracle: bytes
+    fault: true
 
 cases:
   - name: basic

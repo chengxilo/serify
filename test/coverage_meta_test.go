@@ -6,6 +6,7 @@ package test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,10 +24,12 @@ import (
 // and settling every skip afterwards. A break there would fail open, and look
 // exactly like a passing run.
 //
-// The fixture is the audit suite driven by go and python. python's worker does
-// not register three formats, two under `audit` and one under `audit_model`,
-// so it reports six skips (three formats x two directions) while go reports
-// none. They are coverage skips, not the cascade kind CheckGaps exempts.
+// The fixture is the audit suite driven by go and python, with `fault: true`
+// taken off its formats so that they count as ordinary ones. python's worker
+// does not register three formats, two under `audit` and one under
+// `audit_model`, so it reports six skips (three formats x two directions)
+// while go reports none. They are coverage skips, not the cascade kind
+// CheckGaps exempts.
 
 const coverageSkipper = lang.Python
 
@@ -44,10 +47,11 @@ const pythonGaps = `formats:
   audit_model/zero-copy: a bytes copy of the input
 `
 
-// coverageSuite copies the audit fixture's suite, without its gaps, into a
-// fresh directory and writes one gaps file per entry (language → body). An
-// empty map leaves no gaps directory at all.
-func coverageSuite(t *testing.T, files map[string]string) string {
+// coverageSuite copies the audit fixture's suite, without its gaps and, unless
+// keepFaults, without its `fault: true` marks, into a fresh directory, and
+// writes one gaps file per entry (language → body). An empty map leaves no
+// gaps directory at all.
+func coverageSuite(t *testing.T, files map[string]string, keepFaults ...bool) string {
 	t.Helper()
 	src := audit.CasePath()
 	dir := t.TempDir()
@@ -59,6 +63,9 @@ func coverageSuite(t *testing.T, files map[string]string) string {
 		}
 		raw, err := os.ReadFile(filepath.Join(src, e.Name()))
 		require.NoError(t, err)
+		if len(keepFaults) == 0 || !keepFaults[0] {
+			raw = []byte(strings.ReplaceAll(string(raw), "    fault: true\n", ""))
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o600))
 	}
 	if len(files) > 0 {
@@ -128,6 +135,16 @@ func TestCLI_Gaps(t *testing.T) {
 		}
 		testutil.AssertCell(t, grid, "audit_model/clean/basic", coverageSkipper,
 			report.OpSerialize, report.StatusPass, nil)
+	})
+
+	// A format that exists only to inject a fault may be skipped by a language
+	// that cannot commit it, with nothing declared.
+	t.Run("fault format skip needs no declaration", func(t *testing.T) {
+		out, code, grid := run(t, coverageSuite(t, nil, true))
+		require.Equal(t, 0, code, "serify exit = %d, want 0 (fault formats may be skipped)\n%s", code, out)
+		for _, id := range coverageSkipIDs {
+			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusSkip, nil)
+		}
 	})
 
 	// The other direction of drift: a worker gains coverage and its declaration

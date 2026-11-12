@@ -173,7 +173,7 @@ $ serify run --cases examples/taskstore/cases examples/taskstore/*/
 │ response/boundary      │ binary │ serialize   │ PASS │ PASS │  PASS  │  PASS  │ PASS │ PASS │ PASS │  PASS  │ PASS │
 │                        │        │ deserialize │ PASS │ PASS │  PASS  │  PASS  │ PASS │ PASS │ PASS │  PASS  │ PASS │
 ╰────────────────────────┴────────┴─────────────┴──────┴──────┴────────┴────────┴──────┴──────┴──────┴────────┴──────╯
-FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  WARN: 0  PASSED: 198  (exit code 0)
+FAIL: 0  XFAIL: 0  XPASS: 0  SKIPPED: 0  GAP: 0  WARN: 0  PASSED: 198  (exit code 0)
 ```
 
 Every type here declares `oracle: bytes`, so those PASSes mean the nine workers
