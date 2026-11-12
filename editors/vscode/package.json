@@ -1,0 +1,43 @@
+{
+  "name": "serify",
+  "displayName": "Serify",
+  "description": "Syntax highlighting for serify suites (.serify files)",
+  "version": "0.1.0",
+  "publisher": "chengxilo",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chengxilo/serify"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "serify",
+        "aliases": [
+          "Serify",
+          "serify"
+        ],
+        "extensions": [
+          ".serify"
+        ],
+        "filenames": [
+          ".serify"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "serify",
+        "scopeName": "source.serify",
+        "path": "./syntaxes/serify.tmLanguage.json"
+      }
+    ]
+  }
+}
