@@ -40,7 +40,7 @@ serify is a cross-language serialization conformance harness. A suite declares t
 - **License headers:** every source file starts with `Copyright 2026 Chengxi Luo` and `SPDX-License-Identifier: Apache-2.0` in its comment syntax — not the full boilerplate.
 - **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path).
 - **Published 0.x API.** Breaking changes are allowed but must ride a release. No compatibility shims.
-- **No fallback code. Fail fast** to prevent hiding broken functionality: an unexpected input, a missing value or an unresolved case is an error, never a silent default.
+- **No fallback code. Fail fast** to prevent hiding broken functionality.
 - Go code follows the [Google Go Style Guide](https://google.github.io/styleguide/go/).
 - The Go tree is `gofmt`-clean (CI checks `gofmt -l .`). Non-Go example workers are hand-aligned and deliberately outside any formatter.
 
