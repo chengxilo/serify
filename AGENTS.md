@@ -43,6 +43,29 @@ serify is a cross-language serialization conformance harness. A suite declares t
 - **No fallback code. Fail fast** to prevent hiding broken functionality.
 - Go code follows the [Google Go Style Guide](https://google.github.io/styleguide/go/).
 - The Go tree is `gofmt`-clean (CI checks `gofmt -l .`). Non-Go example workers are hand-aligned and deliberately outside any formatter.
+- **No Unrequested Fallbacks**: Never implement fallback logic, dummy data, mock returns, or empty `try/except`/`try/catch` blocks unless explicitly requested.
+- **Fail Fast**: If a required parameter, environment variable, or dependency is missing, throw an immediate, descriptive error rather than masking it with a default value.
+- **Direct Implementation**: Write the direct, primary path first. Do not hedge against edge cases that were not specified in the task.
+
+## Comments
+
+Write self-explanatory code instead of comments. Use clear, descriptive names
+and structure code so its intent is obvious.
+
+**Never write comments that:**
+- Restate what the code does (`// increment counter`, `// loop through users`)
+- Describe your changes or the history of the code (`// added validation`,
+  `// fixed bug`, `// updated to use new API`). That belongs in commit
+  messages.
+
+**A comment is allowed only when it explains *why* and the code can't
+express it:**
+- A non-obvious workaround (link the issue or bug when possible)
+- A business rule or external constraint that isn't visible in the code
+- A complex algorithm that can't be simplified further
+
+If you're tempted to explain *what* the code does, rename or extract a
+function instead. Limit such refactors to code you're already changing.
 
 ## How a run works
 
