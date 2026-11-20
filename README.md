@@ -64,7 +64,6 @@ agreement by hand.
   - [Sum types](#sum-types)
 - [Audit mode](#audit-mode)
   - [A worked example](#a-worked-example)
-- [Model binding](#model-binding)
 - [`serify validate`](#serify-validate)
 - [Protocol](#protocol)
 - [Local CI](#local-ci)
@@ -771,6 +770,19 @@ Do **not** model a sum as a `kind` tag plus flat payload fields: every inactive
 field then needs a default on the round-trip, and nothing stops a case from
 setting a payload that does not belong to the declared tag.
 
+A `sum` binds onto whatever sum type the language already has, so six of the
+nine need **nothing declared** — the binding reads the arms off the type itself:
+a Rust `enum`, a Java `sealed interface`, a Python union of dataclasses, a PHP
+property union type, a C# `abstract record` hierarchy, an Elixir tagged tuple.
+The three that cannot be introspected name their arms instead: C++
+`SERIFY_SUM(T, "a", "b")` (no reflection), Node `@Serify.sum([A, B])` (union
+types are erased at runtime), Go a `serify.Converter` (implementations of an
+interface cannot be enumerated).
+
+All nine share one arity rule: **0 fields → unit variant, 1 field → that value is
+the payload, N fields → the payload is a struct**; tags are the arm's type name
+in snake_case. See `examples/appdata/*/notification.*` for a worked example per language.
+
 ## Audit mode
 
 Pass `--audit` to `serify run` to enable unsafe-behaviour detection inside every worker. The runner sends `"audit": true` in the bind message; each worker library then runs additional checks and reports findings as **warnings** (not failures — they appear in the report with status `WARN` and do not cause a non-zero exit).
@@ -812,68 +824,6 @@ unsafe code is silent on some cases and not others.
 
 The Go worker there registers an ordinary struct with ordinary methods: audit
 does not require you to drop down to a `FieldMap` to be checked.
-
-## Model binding
-
-Each library provides an idiomatic way to map native structs/classes to FieldMap, avoiding manual `set_*`/`get_*` calls:
-
-| Language | Mechanism | Key features |
-|----------|-----------|-------------|
-| **Go** | Struct tags | `serify:"field_name"` on struct fields; reflection-based `reflectFill`/`reflectExtract` |
-| **Rust** | Derive macro | `#[derive(SerifyModel)]` + `#[serify(rename = "key")]`; compile-time codegen |
-| **Python** | Decorator | `@serify_model` on `@dataclass`; field names → schema keys; `metadata={"serify": "key"}` for renames |
-| **Node/TS** | Decorator | `@Serify.Model()` class + `@Serify.field({rename: "key"})` property decorators |
-| **C#** | Attribute | `[SerifyModel]` class + `[SerifyField("key")]` property attributes |
-| **C++** | Macro | `SERIFY_TO(Type, ...)` / `SERIFY_FROM(Type, ...)` blocks with `SERIFY_FIELD(name, kind)` |
-| **Java** | Annotation | `@SerifyModel` class + `@SerifyField("key")` field annotations |
-| **Elixir** | `use` macro | `use WorkerLib.Serify.Model` + `serify_field :name, :type, key: "key"` |
-| **PHP** | Attributes | `#[SerifyModel]` class + `#[SerifyField('key')]` property attributes |
-
-### Python — `@serify_model`
-
-```python
-from dataclasses import dataclass, field
-from serify import serify_model
-
-@serify_model
-@dataclass
-class User:
-    user_id: int
-    name: str
-    email: str = field(default="", metadata={"serify": "email_addr"})
-```
-
-Generates `to_field_map()` and `from_field_map(fm)` class methods.
-
-### `sum` fields
-
-A `sum` binds onto whatever sum type the language already has, so six of the
-nine need **nothing declared** — the binding reads the arms off the type itself:
-a Rust `enum`, a Java `sealed interface`, a Python union of dataclasses, a PHP
-property union type, a C# `abstract record` hierarchy, an Elixir tagged tuple.
-The three that cannot be introspected name their arms instead: C++
-`SERIFY_SUM(T, "a", "b")` (no reflection), Node `@Serify.sum([A, B])` (union
-types are erased at runtime), Go a `serify.Converter` (implementations of an
-interface cannot be enumerated).
-
-All nine share one arity rule: **0 fields → unit variant, 1 field → that value is
-the payload, N fields → the payload is a struct**; tags are the arm's type name
-in snake_case. See `examples/appdata/*/notification.*` for a worked example per language.
-
-### Rust — `#[derive(SerifyModel)]`
-
-```rust
-#[derive(SerifyModel)]
-#[serify(rename_all = "snake_case")]
-struct User {
-    user_id: u64,
-    name: String,
-    #[serify(rename = "email_addr")]
-    email: String,
-}
-```
-
-Generates `to_field_map(&self)` and `from_field_map(fm: &FieldMap) -> Result<Self>`.
 
 ## `serify validate`
 
