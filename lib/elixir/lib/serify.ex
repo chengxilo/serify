@@ -112,7 +112,7 @@ defmodule WorkerLib do
   defp loop(suite, ser, deser, schema, audit_enabled) do
     case IO.read(:line) do
       :eof -> :ok
-      {:error, _} -> :ok
+      {:error, reason} -> raise "read request from stdin: #{inspect(reason)}"
       line ->
         line = String.trim(line)
 
@@ -132,7 +132,11 @@ defmodule WorkerLib do
                 {schema, audit_enabled} = handle(msg, schema, ser, deser, audit_enabled)
                 {ser, deser, schema, audit_enabled}
 
-              _ ->
+              {:error, error} ->
+                # Answered rather than dropped: the runner would otherwise wait
+                # out its timeout.
+                emit(%{"op" => "", "status" => "ERROR",
+                       "error" => "malformed request: #{Exception.message(error)}"})
                 {ser, deser, schema, audit_enabled}
             end
           end
@@ -149,7 +153,7 @@ defmodule WorkerLib do
 
     case pair do
       {ser, deser} ->
-        emit(%{"op" => "bind"})
+        emit(%{"op" => "bind", "status" => "OK"})
         {ser, deser, schema, audit_enabled}
 
       _ ->
@@ -303,7 +307,12 @@ defmodule WorkerLib do
   end
 
   defp handle(%{"op" => "exit"}, _schema, _ser, _deser, _audit), do: System.halt(0)
-  defp handle(_msg, schema, _ser, _deser, audit_enabled), do: {schema, audit_enabled}
+  defp handle(msg, schema, _ser, _deser, audit_enabled) do
+    op = Map.get(msg, "op", "")
+    emit(%{"id" => Map.get(msg, "id", ""), "op" => op, "status" => "ERROR",
+           "error" => "unknown op #{inspect(op)}"})
+    {schema, audit_enabled}
+  end
 
   # Schema parsing
 

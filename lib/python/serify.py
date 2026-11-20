@@ -427,12 +427,9 @@ def _get_type_hints(cls: type) -> dict[str, Any]:
     g = {
         "FieldMap": FieldMap,
     }
-    try:
-        # localns: keep the class's own module globals for user-defined forward
-        # refs while making FieldMap resolvable without an import.
-        return typing.get_type_hints(cls, localns=g)
-    except Exception:
-        return cast(dict[str, Any], vars(cls).get("__annotations__", {}))
+    # localns: keep the class's own module globals for user-defined forward
+    # refs while making FieldMap resolvable without an import.
+    return typing.get_type_hints(cls, localns=g)
 
 
 # Map python type → (FieldMap setter, FieldMap getter, optional inner type)
@@ -977,7 +974,10 @@ def _run_loop(
             continue
         try:
             msg: dict[str, Any] = json.loads(line)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
+            # Answered rather than dropped: the runner would otherwise wait out
+            # its timeout.
+            _emit({"op": "", "status": "ERROR", "error": f"malformed request: {e}"})
             continue
 
         op: str = msg.get("op", "")
@@ -995,7 +995,7 @@ def _run_loop(
                 _emit({"op": "bind", "status": "SKIPPED"})
                 continue
             serialize_fn, deserialize_fn = pair
-            _emit({"op": "bind"})
+            _emit({"op": "bind", "status": "OK"})
 
         elif op == "serialize":
             try:
@@ -1116,6 +1116,9 @@ def _run_loop(
 
         elif op == "exit":
             sys.exit(0)
+
+        else:
+            _emit({"id": msg_id, "op": op, "status": "ERROR", "error": f"unknown op {op!r}"})
 
 
 def _emit(obj: dict[str, Any]) -> None:

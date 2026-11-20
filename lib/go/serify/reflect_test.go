@@ -88,13 +88,11 @@ func TestMapOf_StructAndListStruct(t *testing.T) {
 	}
 }
 
-func TestMapOf_OddArgs(t *testing.T) {
-	fm := MapOf("a", uint32(1), "orphan") // orphan has no value -> not stored
-	if v, _ := fm.GetU32("a"); v != 1 {
-		assert.Equal(t, uint32(1), v, "a: %d", v)
-	}
-	_, err := fm.GetString("orphan")
-	assert.Error(t, err, "orphan key should not be stored")
+func TestMapOf_RejectsMalformedPairs(t *testing.T) {
+	assert.PanicsWithValue(t, "serify.MapOf: 3 arguments, want key/value pairs",
+		func() { MapOf("a", uint32(1), "orphan") })
+	assert.PanicsWithValue(t, "serify.MapOf: key 0 is int, want string",
+		func() { MapOf(1, uint32(1)) })
 }
 
 func makeTestRecordFM(profile *string) *FieldMap {

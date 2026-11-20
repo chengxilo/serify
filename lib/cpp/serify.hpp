@@ -1216,8 +1216,7 @@ inline void run_suite(const SuiteMap& suite) {
 
         auto msg = parse_json(line);
         auto* op_el = msg.get("op");
-        if (!op_el) continue;
-        std::string op = op_el->as_str();
+        std::string op = op_el ? op_el->as_str() : "";
         std::string id;
         if (auto* el = msg.get("id")) id = el->as_str();
 
@@ -1257,6 +1256,7 @@ inline void run_suite(const SuiteMap& suite) {
                 serialize = pair->serialize;
                 deserialize = pair->deserialize;
                 model_audit = pair->model_audit;
+                r.set("status", Json::str_("OK"));
             }
             emit(r);
         }
@@ -1382,6 +1382,9 @@ inline void run_suite(const SuiteMap& suite) {
         }
         else if (op == "exit") {
             std::exit(0);
+        }
+        else {
+            emit_err(id, op, "ERROR", "unknown op \"" + op + "\"");
         }
     }
 }

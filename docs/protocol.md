@@ -537,3 +537,8 @@ Both fields are load-bearing, for different reasons:
 
 `ping` and `bind` carry no `id` at all, so for them `op` is the only correlation
 there is.
+
+A worker answers every line, even one it cannot use: an unknown `op` gets an
+`ERROR` response echoing that `op` and `id`, and a line that is not JSON gets an
+`ERROR` response with an empty `op`. A dropped request would leave the runner
+waiting out its timeout; an answer it did not expect fails the run at once.

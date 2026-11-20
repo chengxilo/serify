@@ -513,6 +513,7 @@ public final class WorkerLib {
                             serialize = pair.serialize();
                             deserialize = pair.deserialize();
                             modelAudit = pair.modelAudit();
+                            resp.put("status", "OK");
                         }
                         out.println(mapper.writeValueAsString(resp));
                         out.flush();
@@ -657,10 +658,14 @@ public final class WorkerLib {
                         out.flush();
                     }
                     case "exit" -> System.exit(0);
+                    default -> {
+                        emitError(out, mapper, id, op, "ERROR", "unknown op \"" + op + "\"");
+                        out.flush();
+                    }
                 }
             }
         } catch (IOException e) {
-            System.exit(1);
+            throw new UncheckedIOException(e);
         }
     }
 
@@ -1003,11 +1008,13 @@ public final class WorkerLib {
     }
 
     private static void emitError(PrintStream out, ObjectMapper mapper, String id, String op, String status, String error) {
+        var r = mapper.createObjectNode();
+        r.put("id", id); r.put("op", op); r.put("status", status); r.put("error", error);
         try {
-            var r = mapper.createObjectNode();
-            r.put("id", id); r.put("op", op); r.put("status", status); r.put("error", error);
             out.println(mapper.writeValueAsString(r));
-        } catch (Exception ignored) {}
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     // --- Model annotations ---------------------------------------------------
@@ -1060,7 +1067,9 @@ public final class WorkerLib {
                     // with one is a sum — see toVariant.
                     if (field.getType().isSealed()) fm.raw().put(key, toVariant(field.getType(), val));
                     else setFieldMapValue(fm, key, val);
-                } catch (IllegalAccessException ignored) {}
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException("cannot read field " + field.getName() + " of " + obj.getClass().getName(), e);
+                }
             }
             return fm;
         }

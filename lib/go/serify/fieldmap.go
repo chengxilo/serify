@@ -20,6 +20,7 @@ type FieldMap struct {
 	fields map[string]any
 }
 
+// NewFieldMap returns an empty FieldMap.
 func NewFieldMap() *FieldMap { return &FieldMap{fields: make(map[string]any)} }
 
 func (f *FieldMap) GetU8(key string) (uint8, error)    { return getTyped[uint8](f, key) }
@@ -173,7 +174,7 @@ func (f *FieldMap) SetOptionalString(key string, v *string) {
 }
 func (f *FieldMap) SetOptionalStruct(key string, v *FieldMap) {
 	if v == nil {
-		f.fields[key] = nil // store untyped nil so encodeOptional sees v==nil
+		f.fields[key] = nil // untyped, so encodeOptional sees v == nil
 	} else {
 		f.fields[key] = v
 	}
@@ -276,11 +277,18 @@ func setScalar(fm *FieldMap, key string, val any) bool {
 	return true
 }
 
-// MapOf builds a FieldMap from alternating key/value pairs for simple cases.
+// MapOf builds a FieldMap from alternating key/value pairs for simple cases. It
+// panics on an odd number of arguments or a key that is not a string.
 func MapOf(kvs ...any) *FieldMap {
+	if len(kvs)%2 != 0 {
+		panic(fmt.Sprintf("serify.MapOf: %d arguments, want key/value pairs", len(kvs)))
+	}
 	fm := NewFieldMap()
-	for i := 0; i+1 < len(kvs); i += 2 {
-		key, _ := kvs[i].(string)
+	for i := 0; i < len(kvs); i += 2 {
+		key, ok := kvs[i].(string)
+		if !ok {
+			panic(fmt.Sprintf("serify.MapOf: key %d is %T, want string", i/2, kvs[i]))
+		}
 		val := kvs[i+1]
 		if setScalar(fm, key, val) {
 			continue

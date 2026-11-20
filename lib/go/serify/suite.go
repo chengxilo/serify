@@ -394,6 +394,9 @@ func parseDeserializer(
 				err, _ := results[1].Interface().(error)
 				return nil, err
 			}
+			if results[0].IsNil() {
+				return nil, fmt.Errorf("deserializer returned a nil %v and no error", ptrType)
+			}
 			fm := NewFieldMap()
 			codec.extract(results[0].Elem(), fm)
 			return fm, nil

@@ -667,3 +667,12 @@ func TestRun_NoModel_RejectsModelTypedFunc(t *testing.T) {
 	require.Error(t, err, "a model-typed serializer with no Model must not be accepted")
 	assert.Contains(t, err.Error(), "func(*FieldMap) ([]byte, error)", "error should name the required shape: %v", err)
 }
+
+// A request the worker cannot parse still gets an answer, so the runner sees an
+// error at once instead of waiting out its timeout.
+func TestRun_MalformedRequestIsAnswered(t *testing.T) {
+	resps := exchange(t, Suite{}, `{not json`)
+	require.Len(t, resps, 1)
+	assert.Equal(t, "ERROR", resps[0]["status"])
+	assert.Contains(t, resps[0]["error"], "malformed request")
+}
