@@ -322,6 +322,24 @@ suite { reference: go }`, "the suite block is already written"},
 test T {
   case c = { x: }
 }`, "expected a value"},
+		{`format b
+type T = { x: bool }
+test T {
+  formats: b(bytes)
+  case c = { x: true }
+}
+known_failures go { T.b.c: "one" }
+known_failures go { T.b.c: "two" }`, "known failures for go are already declared"},
+		{`format b
+type T = { x: bool }
+test T {
+  formats: b(bytes)
+  case c = { x: true }
+}
+known_failures go {
+  T.b.c: "one"
+  T.b.c: "two"
+}`, "known failure T.b.c is already declared"},
 	}
 	for _, tc := range tests {
 		_, err := Parse(SuiteFile, []byte(tc.src))
