@@ -24,7 +24,7 @@ test/
 
 | Directory | Purpose |
 |-----------|---------|
-| `cases/happy/` | Correct workers for the happy path (all_types, point, tag) |
+| `cases/happy/` | Correct workers for the happy path (`all_types`) |
 | `cases/wrong/` | Deliberately-faulty workers (see below) |
 | `cases/invalid_schema/` | Type with no `formats:` — exercises config validation |
 | `cases/audit/` | Audit meta-fixture (clean, mutating, zero-copy, unstable formats) |
