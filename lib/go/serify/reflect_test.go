@@ -51,7 +51,7 @@ func TestMapOf(t *testing.T) {
 
 func TestMapOf_RejectsMalformedPairs(t *testing.T) {
 	assert.PanicsWithValue(t, "serify.MapOf: 3 arguments, want key/value pairs",
-		func() { MapOf("a", uint32(1), "orphan") })
+		func() { MapOf("a", uint32(1), "orphan") }) //nolint:staticcheck // the odd count is what is under test
 	assert.PanicsWithValue(t, "serify.MapOf: key 0 is int, want string",
 		func() { MapOf(1, uint32(1)) })
 }

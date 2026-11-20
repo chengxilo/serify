@@ -324,8 +324,7 @@ func (w *Worker) Stop() error {
 		return err
 	case <-time.After(shutdownGrace):
 		_ = w.cmd.Process.Kill()
-		<-done
-		return fmt.Errorf("worker %s did not exit within %s; killed", w.Language, shutdownGrace)
+		return fmt.Errorf("worker %s did not exit within %s; killed: %w", w.Language, shutdownGrace, <-done)
 	}
 }
 
