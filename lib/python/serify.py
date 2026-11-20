@@ -1047,10 +1047,12 @@ def _run_loop(
                     # Stability: serialize again, compare output.
                     try:
                         b2 = serialize_fn(fm)
+                    except Exception as e:
+                        audit["stable"] = False
+                        audit["stable_error"] = str(e)
+                    else:
                         if hex_str != b2.hex():
                             audit["stable"] = False
-                    except Exception:
-                        audit["stable"] = False
 
                 resp: dict[str, Any] = {"id": msg_id, "op": "serialize", "status": "OK", "hex": hex_str}
                 if audit:
@@ -1097,14 +1099,12 @@ def _run_loop(
                     if buf_snapshot is not None:
                         try:
                             fm2 = deserialize_fn(buf_snapshot)
-                            diffs = _dict_diffs(
-                                encode_field_map(fm, schema),
-                                encode_field_map(fm2, schema),
-                            )
-                            if diffs:
-                                daudit["deser_stable"] = False
-                        except Exception:
+                        except Exception as e:
                             daudit["deser_stable"] = False
+                            daudit["deser_stable_error"] = str(e)
+                        else:
+                            if _dict_diffs(encode_field_map(fm, schema), encode_field_map(fm2, schema)):
+                                daudit["deser_stable"] = False
 
                 data = encode_field_map(fm, schema)
                 resp = {"id": msg_id, "op": "deserialize", "status": "OK", "data": data}

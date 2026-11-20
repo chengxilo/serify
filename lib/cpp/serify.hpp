@@ -1313,13 +1313,15 @@ inline void run_suite(const SuiteMap& suite) {
                     }
 
                     // Stability
+                    std::optional<decltype(serialize(fm))> vec2;
                     try {
-                        auto vec2 = serialize(fm);
-                        auto hex2 = to_hex(vec2.data(), vec2.size());
-                        if (hex != hex2) audit.set("stable", Json::bool_(false));
-                    } catch (std::exception&) {
+                        vec2 = serialize(fm);
+                    } catch (std::exception& e) {
                         audit.set("stable", Json::bool_(false));
+                        audit.set("stable_error", Json::str_(e.what()));
                     }
+                    if (vec2 && hex != to_hex(vec2->data(), vec2->size()))
+                        audit.set("stable", Json::bool_(false));
 
                     set_audit(r, audit);
                 }
@@ -1364,16 +1366,16 @@ inline void run_suite(const SuiteMap& suite) {
                     }
 
                     // Deser-stability: re-deserialize from a clone
+                    auto bytes_clone = buf_snapshot;
+                    std::optional<decltype(deserialize(bytes_clone))> fm2;
                     try {
-                        auto bytes_clone = buf_snapshot;
-                        auto fm2 = deserialize(bytes_clone);
-                        auto data2 = encode_field_map(fm2, schema);
-                        auto deser_diffs = detail::dict_diffs(data, data2);
-                        if (!deser_diffs.empty())
-                            audit.set("deser_stable", Json::bool_(false));
-                    } catch (std::exception&) {
+                        fm2 = deserialize(bytes_clone);
+                    } catch (std::exception& e) {
                         audit.set("deser_stable", Json::bool_(false));
+                        audit.set("deser_stable_error", Json::str_(e.what()));
                     }
+                    if (fm2 && !detail::dict_diffs(data, encode_field_map(*fm2, schema)).empty())
+                        audit.set("deser_stable", Json::bool_(false));
 
                     set_audit(r, audit);
                 }

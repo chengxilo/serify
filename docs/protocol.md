@@ -265,22 +265,29 @@ message. The worker should enable unsafe-behaviour detection and populate the
 `audit` field in serialize/deserialize responses.
 
 Six detections are defined, three per direction. **The `audit` object is not the
-same shape in both directions** — a serialize response carries the first three
-keys, a deserialize response the last three:
+same shape in both directions** — a serialize response carries the first four
+keys, a deserialize response the last four:
 
 | Direction | Key | Type | Detection | How |
 |-----------|-----|------|-----------|-----|
 | serialize | `mutations` | array | Serializer mutated the input it was given | Snapshot the FieldMap before, compare after |
 | serialize | `output_zero_copy_fields` | array | The returned bytes alias model fields | XOR-flip the returned buffer, re-extract the model, compare |
 | serialize | `stable` | boolean | Serializer returns different bytes on a repeat call | Call twice, compare hex |
+| serialize | `stable_error` | string | The repeat call failed outright; set with `stable: false` | The error the repeat call raised |
 | deserialize | `input_mutated` | boolean | Deserializer modified the raw input bytes | Snapshot the buffer before, compare after |
 | deserialize | `deser_stable` | boolean | Deserializer returns a different value on a repeat call | Re-deserialize from a fresh clone, diff FieldMaps |
+| deserialize | `deser_stable_error` | string | The repeat call failed outright; set with `deser_stable: false` | The error the repeat call raised |
 | deserialize | `zero_copy_fields` | array | Decoded fields alias the input buffer | XOR-flip the buffer, check which fields change |
 
 Every key is optional and **only a finding is reported**: omit the array when it
 is empty, and omit `stable`/`deser_stable`/`input_mutated` unless the unsafe
 value (`false`, `false`, `true`) applies. An `audit` object with nothing to say
 is empty.
+
+Only the worker's own serializer or deserializer is guarded on the repeat call.
+An error there is the finding, and its message travels in `stable_error` or
+`deser_stable_error`. A failure in the library's own comparison is not a finding:
+it fails the request like any other error.
 
 Order matters within a direction. The zero-copy probe destroys the buffer it
 tests, so run it last, and take the stability re-call from a pristine clone

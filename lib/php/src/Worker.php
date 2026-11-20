@@ -153,12 +153,14 @@ class Worker
                             // fields can never mutably alias the output buffer.
 
                             // Stability: serialize again
+                            $bytes2 = null;
                             try {
                                 $bytes2 = $serialize($fm);
-                                if ($hex !== bin2hex($bytes2)) {
-                                    $audit['stable'] = false;
-                                }
                             } catch (\Throwable $e) {
+                                $audit['stable'] = false;
+                                $audit['stable_error'] = $e->getMessage();
+                            }
+                            if ($bytes2 !== null && $hex !== bin2hex($bytes2)) {
                                 $audit['stable'] = false;
                             }
                         }
@@ -189,14 +191,15 @@ class Worker
                             }
 
                             // Deser-stability: re-deserialize from a clone
+                            $fm2 = null;
                             try {
                                 $bufClone = $bufSnapshot;
                                 $fm2 = $deserialize($bufClone);
-                                $data2 = self::encodeFieldMap($fm2, $schema);
-                                if ($data2 !== $data) {
-                                    $audit['deser_stable'] = false;
-                                }
                             } catch (\Throwable $e) {
+                                $audit['deser_stable'] = false;
+                                $audit['deser_stable_error'] = $e->getMessage();
+                            }
+                            if ($fm2 !== null && self::encodeFieldMap($fm2, $schema) !== $data) {
                                 $audit['deser_stable'] = false;
                             }
 

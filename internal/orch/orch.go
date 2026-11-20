@@ -378,7 +378,10 @@ func (c *caseRun) recordSerializeAudit(lang string, a *proto.AuditReport) {
 	if len(a.Mutations) > 0 {
 		c.warn(lang, report.OpAuditMutation, "mutated fields: "+strings.Join(a.Mutations, ", "))
 	}
-	if a.Stable != nil && !*a.Stable {
+	switch {
+	case a.StableError != "":
+		c.warn(lang, report.OpAuditStability, "serializer failed on repeat call: "+a.StableError)
+	case a.Stable != nil && !*a.Stable:
 		c.warn(lang, report.OpAuditStability, "serializer produced different output on repeat call")
 	}
 	if len(a.OutputZeroCopyFields) > 0 {
@@ -394,7 +397,10 @@ func (c *caseRun) recordDeserializeAudit(lang string, a *proto.AuditReport) {
 	if a.InputMutated {
 		c.warn(lang, report.OpAuditInputMut, "deserializer modified input buffer")
 	}
-	if a.DeserStable != nil && !*a.DeserStable {
+	switch {
+	case a.DeserStableError != "":
+		c.warn(lang, report.OpAuditDeserStability, "deserializer failed on repeat call: "+a.DeserStableError)
+	case a.DeserStable != nil && !*a.DeserStable:
 		c.warn(lang, report.OpAuditDeserStability, "deserializer produced different result on repeat call")
 	}
 }

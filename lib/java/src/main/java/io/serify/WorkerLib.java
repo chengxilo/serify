@@ -582,13 +582,15 @@ public final class WorkerLib {
                                 }
 
                                 // Stability: serialize again, compare output.
+                                byte[] b2 = null;
                                 try {
-                                    byte[] b2 = serialize.apply(fm);
-                                    if (!hex.equals(bytesToHex(b2)))
-                                        audit.put("stable", false);
+                                    b2 = serialize.apply(fm);
                                 } catch (Exception e) {
                                     audit.put("stable", false);
+                                    audit.put("stable_error", e.toString());
                                 }
+                                if (b2 != null && !hex.equals(bytesToHex(b2)))
+                                    audit.put("stable", false);
 
                                 if (!audit.isEmpty()) r.set("audit", audit);
                             }
@@ -629,16 +631,16 @@ public final class WorkerLib {
                                 var audit = mapper.createObjectNode();
 
                                 // Deserialize stability: re-deserialize from a fresh clone.
+                                FieldMap fm2 = null;
                                 try {
-                                    byte[] buf2 = bufSnapshot.clone();
-                                    FieldMap fm2 = deserialize.apply(buf2);
-                                    var beforeData = encodeFieldMap(fm, schema, mapper);
-                                    var afterData = encodeFieldMap(fm2, schema, mapper);
-                                    var dserDiffs = dictDiffs(beforeData, afterData);
-                                    if (!dserDiffs.isEmpty()) audit.put("deser_stable", false);
+                                    fm2 = deserialize.apply(bufSnapshot.clone());
                                 } catch (Exception e) {
                                     audit.put("deser_stable", false);
+                                    audit.put("deser_stable_error", e.toString());
                                 }
+                                if (fm2 != null && !dictDiffs(encodeFieldMap(fm, schema, mapper),
+                                        encodeFieldMap(fm2, schema, mapper)).isEmpty())
+                                    audit.put("deser_stable", false);
 
                                 // Input-buffer mutation
                                 if (!Arrays.equals(bufSnapshot, bytes))
