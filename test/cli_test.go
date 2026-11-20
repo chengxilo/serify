@@ -4,8 +4,8 @@
 package test
 
 import (
+	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -17,25 +17,10 @@ import (
 	"github.com/chengxilo/serify/internal/testutil"
 )
 
-// --- tests -------------------------------------------------------------------
-
-// TestCLI_Run drives `serify run` against the Go example (reference = itself):
-// the whole CLI path — load cases, start worker, bind, serialize/deserialize,
-// report, exit 0.
-func TestCLI_Run(t *testing.T) {
-	requireWorkers(t, happy.langs...)
-	out, code := testutil.RunSerify(t, happy.runArgs(lang.Go, happy.CasePath())...)
-	require.Equal(t, 0, code, "exit code = %d, want 0\n%s", code, out)
-	t.Log(out)
-	assert.Contains(t, out, "Suite:", "run")
-	assert.Contains(t, out, "case id", "run") // table header
-	assert.Contains(t, out, "PASSED:", "run")
-	assert.Contains(t, out, "FAIL: 0", "run")
-}
-
 // TestCLI_Run_AllLanguages runs the happy suite over every language whose
 // toolchain is installed and requires a full-board PASS: every case, both
-// formats, both operations, byte-parity with the go reference. Languages with
+// formats, both operations, byte-parity with the reference. It passes no
+// --ref, so the suite's own `reference` is what picks go. Languages with
 // missing toolchains are left out of the run (CI has all of them).
 func TestCLI_Run_AllLanguages(t *testing.T) {
 	requireWorkers(t, lang.Go)
@@ -51,10 +36,12 @@ func TestCLI_Run_AllLanguages(t *testing.T) {
 	}
 
 	csv := filepath.Join(t.TempDir(), "out.csv")
-	args := []string{"run", "--ref", lang.Go, "--cases", happy.CasePath(), "--csv", csv, "--no-build"}
-	args = append(args, paths...)
+	args := append([]string{"run", "--cases", happy.CasePath(), "--csv", csv, "--no-build"}, paths...)
 	out, code := testutil.RunSerify(t, args...)
-	require.Equal(t, 0, code, "exit code = %d, want 0 (langs: %s)\n%s", code, strings.Join(langs, ", "), out)
+	require.Equal(t, 0, code, "langs: %s\n%s", strings.Join(langs, ", "), out)
+	for _, s := range []string{"Suite:", "case id", "PASSED:", "FAIL: 0", "Wrote results to"} {
+		assert.Contains(t, out, s)
+	}
 
 	cases := []string{
 		"basic", "zero", "boundary", "large_collections", "signed_max",
@@ -70,73 +57,72 @@ func TestCLI_Run_AllLanguages(t *testing.T) {
 			}
 		}
 	}
-}
 
-// TestCLI_RunCSVAndTable verifies `serify run --csv` writes the canonical CSV and
-// that `serify table` re-renders it (the data layer / view split, via the CLI).
-func TestCLI_RunCSVAndTable(t *testing.T) {
-	requireWorkers(t, happy.langs...)
-
-	csv := filepath.Join(t.TempDir(), "out.csv")
-	out, code := testutil.RunSerify(t, happy.runArgs(lang.Rust, happy.CasePath(), "--csv", csv)...)
-	require.Equal(t, 0, code, "exit code = %d, want 0\n%s", code, out)
-	assert.Contains(t, out, "Wrote results to", "run --csv")
-
-	// Verify CSV via the grid helpers (structured, not raw substring checks).
-	grid := readResultGrid(t, csv)
-	testutil.AssertCell(t, grid, "all_types/json/basic", lang.Go, "serialize", report.StatusPass, nil)
-	testutil.AssertCell(t, grid, "all_types/json/basic", lang.Rust, "serialize", report.StatusPass, nil)
-
+	// `serify table` re-renders the saved run: the data layer / view split.
 	tableOut, code := testutil.RunSerify(t, "table", csv)
-	require.Equal(t, 0, code, "serify table exit = %d, want 0\n%s", code, tableOut)
-	assert.Contains(t, tableOut, "case id", "table")
-	assert.Contains(t, tableOut, "all_types/basic", "table")
+	require.Equal(t, 0, code, tableOut)
+	assert.Contains(t, tableOut, "case id")
+	assert.Contains(t, tableOut, "all_types/basic")
 }
 
-// TestCLI_RunWithoutRef: --ref is optional when the suite declares its own
-// reference_language, which every fixture here does. The flag is an override,
-// not a requirement — see TestCLI_Run_FlagValidation/missing_ref for the case
-// where neither is present.
-func TestCLI_RunWithoutRef(t *testing.T) {
-	requireWorkers(t, happy.langs...)
-	out, code := testutil.RunSerify(t, slices.Concat(
-		[]string{
-			"run",
-			"--cases", happy.CasePath(),
-			"--no-build",
-		},
-		happy.WorkerPaths())...)
-	require.Equal(t, 0, code, "run without --ref should use the suite's reference_language\n%s", out)
-	assert.Contains(t, out, "PASSED:", "expected a completed run\n%s", out)
+func TestCLI_Validate(t *testing.T) {
+	out, code := testutil.RunSerify(t, "validate", "--cases", happy.CasePath(), happy.WorkerPaths()[0])
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, out, "Suite:")
+	assert.Contains(t, out, "Worker "+lang.Go)
 }
 
-// TestCLI_CasesMustDeclareFormats: a tested type with no formats is rejected.
-func TestCLI_CasesMustDeclareFormats(t *testing.T) {
-	out, code := testutil.RunSerify(t, slices.Concat(
-		[]string{
-			"run",
-			"--ref", lang.Go,
-			"--cases", invalidSchema.CasePath(),
-			"--no-build",
-		},
-		invalidSchema.WorkerPaths())...)
-	require.NotEqual(t, 0, code, "expected non-zero exit, got 0\n%s", out)
-	assert.Contains(t, out, "has cases but no formats", "no-formats")
-}
+// TestCLI_Errors covers every invocation that must fail, and what it must say.
+func TestCLI_Errors(t *testing.T) {
+	goWorker := happy.WorkerPaths()[0]
 
-// TestCLI_TableMissingFile: `table` on a missing CSV fails cleanly.
-func TestCLI_TableMissingFile(t *testing.T) {
-	out, code := testutil.RunSerify(t,
-		"table", filepath.Join(t.TempDir(), "nope.csv"))
-	require.NotEqual(t, 0, code, "expected non-zero exit, got 0\n%s", out)
-	assert.Contains(t, out, "open", "table-missing")
-}
+	malformed := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(malformed, ".serify"), []byte("{not serify!!"), 0o644))
 
-// TestCLI_Run_JUnit checks the `--output junit` path emits JUnit XML.
-func TestCLI_Run_JUnit(t *testing.T) {
-	requireWorkers(t, happy.langs...)
-	out, code := testutil.RunSerify(t, happy.runArgs(lang.Go, happy.CasePath(), "--output", "junit")...)
-	require.Equal(t, 0, code, "exit code = %d, want 0\n%s", code, out)
-	assert.Contains(t, out, "<testsuites>", "junit")
-	assert.Contains(t, out, "<testcase", "junit")
+	// Every fixture in this repo declares a reference, so proving the
+	// no-reference error still fires needs a suite that does not.
+	noRef := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(noRef, ".serify"), []byte(
+		"format binary\ntype T = { x: uint32 }\ntest T {\n  formats: binary(bytes)\n  case c1 = { x: 1 }\n}\n"), 0o644))
+
+	// A go worker whose run command does not exist.
+	badRun := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(badRun, "main.go"), []byte("package main\nfunc main() {}"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(badRun, "worker.yaml"), []byte("run: ./no-such-worker"), 0o644))
+
+	run := func(cases string, extra ...string) []string {
+		return append([]string{"run", "--ref", lang.Go, "--cases", cases, "--no-build"}, extra...)
+	}
+	tests := map[string]struct {
+		args []string
+		want []string
+	}{
+		"bad output":            {run(happy.CasePath(), "--output", "yaml", goWorker), []string{"--output must be table, json, or junit"}},
+		"zero timeout":          {run(happy.CasePath(), "--timeout", "0", goWorker), []string{"--timeout must be > 0"}},
+		"build-only + no-build": {run(happy.CasePath(), "--build-only", goWorker), []string{"mutually exclusive"}},
+		"no reference anywhere": {[]string{"run", "--cases", noRef, goWorker}, []string{"no reference language", "suite { reference:"}},
+		"no formats":            {run(invalidSchema.CasePath(), invalidSchema.WorkerPaths()...), []string{"has cases but no formats"}},
+		"malformed suite":       {run(malformed, goWorker), []string{"load cases:", ".serify:1:12: unexpected character"}},
+		"missing suite":         {run("/nonexistent", goWorker), []string{"stat"}},
+		"bad run command":       {run(happy.CasePath(), badRun), []string{"start " + lang.Go + " worker"}},
+		// Results are keyed by language everywhere downstream, so the second
+		// worker would otherwise silently overwrite the first.
+		"duplicate language": {run(happy.CasePath(), goWorker, goWorker), []string{"two " + lang.Go + " workers"}},
+		"table missing file": {[]string{"table", filepath.Join(t.TempDir(), "nope.csv")}, []string{"open"}},
+		"validate missing":   {[]string{"validate", "--cases", "/nonexistent"}, []string{"load cases:"}},
+		// Positional arguments are worker directories, so `serify validate
+		// my-cases` must not validate whatever --cases defaulted to and report
+		// it as green.
+		"validate positional cases": {[]string{"validate", happy.CasePath()}, []string{"--cases"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			out, code := testutil.RunSerify(t, tc.args...)
+			require.NotEqual(t, 0, code, out)
+			for _, s := range tc.want {
+				assert.Contains(t, out, s)
+			}
+			assert.NotContains(t, out, "Total:", "a suite report printed before failing")
+		})
+	}
 }

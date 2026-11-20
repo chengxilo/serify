@@ -10,9 +10,8 @@ it end-to-end.
 test/
   main_test.go       — TestMain: builds all fixture workers
   helpers_test.go    — shared grid helpers (resultGrid, readResultGrid, assertCell)
-  cli_test.go        — basic CLI integration (run, csv+table, ref-required, junit)
-  run_flags_test.go  — flag coverage (full-matrix, json output, build-only, flag validation,
-                       malformed cases, bad run command)
+  cli_test.go        — full-board run + table re-render, validate, and every invocation that must fail
+  run_flags_test.go  — --full-matrix, --output json/junit, --build-only
   faults_test.go     — error/timeout/crash/known-failures coverage
   wrong_meta_test.go — byte-diff detection via the `wrong` fixture
   audit_meta_test.go — audit warning detection via the `audit` fixture

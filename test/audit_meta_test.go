@@ -60,19 +60,21 @@ var auditSkipped = map[string][]string{
 	"output-zero-copy": {lang.Elixir, lang.PHP},
 }
 
+type auditWarning struct {
+	format string
+	op     string
+	detail string
+	warn   []string
+	why    string
+}
+
 // auditWarnings is the expected warning grid: per (format, audit op), the
 // languages whose worker must raise it. A language that registers the format
 // but is absent from warn must produce no row for that op — its runtime forbids
 // the unsafe behaviour outright, so the check correctly stays silent. Those
 // carry a `why`, because a silent check and a broken check look identical from
 // the outside and the difference is worth writing down.
-var auditWarnings = []struct {
-	format string
-	op     string
-	detail string
-	warn   []string
-	why    string
-}{
+var auditWarnings = []auditWarning{
 	{
 		format: "mutating",
 		op:     report.OpAuditMutation,
@@ -165,13 +167,7 @@ var auditModelSkipped = map[string][]string{
 // probe point; one that regresses to a pure conversion goes silent here and the
 // `warn` assertion fails. `why` covers a language whose silence is legitimate,
 // exactly as it does for auditWarnings.
-var auditModelWarnings = []struct {
-	format string
-	op     string
-	detail string
-	warn   []string
-	why    string
-}{
+var auditModelWarnings = []auditWarning{
 	{
 		// The subject: a serializer that scribbles on the object it was handed.
 		format: "mutating",
@@ -229,55 +225,37 @@ func TestAuditWarningsAreReported(t *testing.T) {
 
 	grid := readResultGrid(t, csv)
 
-	// Control group: the clean format must be silent in every language.
+	assertAuditGrid(t, grid, "audit", auditGaps, auditSkipped, auditWarnings)
+	t.Run("model path", func(t *testing.T) {
+		assertAuditGrid(t, grid, "audit_model", auditModelGaps, auditModelSkipped, auditModelWarnings)
+	})
+}
+
+// assertAuditGrid checks one type's grid. The clean format is the control
+// group: silent in every language. A declined format reads GAP when declared,
+// SKIP when the language cannot commit the fault, and carries no audit rows
+// either way.
+func assertAuditGrid(t *testing.T, grid resultGrid, typ string, gaps, skipped map[string][]string, warnings []auditWarning) {
+	t.Helper()
 	for _, lang := range audit.langs {
-		assertNoAuditRow(t, grid, "audit/clean/basic", lang)
+		assertNoAuditRow(t, grid, typ+"/clean/basic", lang)
 	}
+	assertDeclined(t, grid, typ, gaps, report.StatusGap)
+	assertDeclined(t, grid, typ, skipped, report.StatusSkip)
 
-	// A declined format reads GAP when declared, SKIP when the language cannot
-	// commit the fault, and carries no audit rows either way.
-	assertDeclined(t, grid, "audit", auditGaps, report.StatusGap)
-	assertDeclined(t, grid, "audit", auditSkipped, report.StatusSkip)
-
-	for _, exp := range auditWarnings {
-		id := "audit/" + exp.format + "/basic"
+	for _, exp := range warnings {
+		id := typ + "/" + exp.format + "/basic"
 		for _, lang := range audit.langs {
 			switch {
 			case slices.Contains(exp.warn, lang):
 				testutil.AssertCell(t, grid, id, lang, exp.op, report.StatusWarn, ptr(exp.detail))
-			case slices.Contains(auditGaps[exp.format], lang), slices.Contains(auditSkipped[exp.format], lang):
-				// Already asserted above.
+			case slices.Contains(gaps[exp.format], lang), slices.Contains(skipped[exp.format], lang):
+				// Asserted by assertDeclined.
 			default:
 				assertNoAuditOp(t, grid, id, lang, exp.op, exp.why)
 			}
 		}
 	}
-
-	// The same grid one layer up, on the model path.
-	t.Run("model path", func(t *testing.T) {
-		// Control group: a model worker that does nothing wrong is silent.
-		for _, lang := range audit.langs {
-			assertNoAuditRow(t, grid, "audit_model/clean/basic", lang)
-		}
-
-		assertDeclined(t, grid, "audit_model", auditModelGaps, report.StatusGap)
-		assertDeclined(t, grid, "audit_model", auditModelSkipped, report.StatusSkip)
-
-		for _, exp := range auditModelWarnings {
-			id := "audit_model/" + exp.format + "/basic"
-			for _, lang := range audit.langs {
-				switch {
-				case slices.Contains(exp.warn, lang):
-					testutil.AssertCell(t, grid, id, lang, exp.op, report.StatusWarn, ptr(exp.detail))
-				case slices.Contains(auditModelGaps[exp.format], lang),
-					slices.Contains(auditModelSkipped[exp.format], lang):
-					// Already asserted above.
-				default:
-					assertNoAuditOp(t, grid, id, lang, exp.op, exp.why)
-				}
-			}
-		}
-	})
 }
 
 // assertNoAuditOp checks that one audit op did not fire, quoting why the
@@ -313,13 +291,10 @@ func assertNoAuditRow(t *testing.T, grid resultGrid, id, lang string) {
 		report.OpAuditStability, report.OpAuditInputMut,
 		report.OpAuditOutputZeroCopy, report.OpAuditDeserStability,
 	}
-	byOp, ok := grid[id][lang]
-	if ok {
-		for _, op := range auditOps {
-			if rec, exists := byOp[op]; exists {
-				assert.Fail(t, "unexpected audit row",
-					"[%s / %s / %s] unexpected audit row: %s %s", id, lang, op, rec.Status, rec.Detail)
-			}
+	for _, op := range auditOps {
+		if rec, exists := grid[id][lang][op]; exists {
+			assert.Fail(t, "unexpected audit row",
+				"[%s / %s / %s] unexpected audit row: %s %s", id, lang, op, rec.Status, rec.Detail)
 		}
 	}
 }
