@@ -194,4 +194,42 @@ test Customer {
     wishlist_skus: ["SKU-<1>", "SKU&2", " line-sep", " para-sep"],
     preferences: { "note<key>": "a & b", "html": "<script>alert(1)</script>" },
   }
+
+  // Values the other cases leave out. Every byte 0x00–0xFF: 256 is 1 mod 3, so
+  // base64 in the json format ends in two pad chars, the case that trips
+  // hand-rolled base64. A present empty referral_code, which a worker that
+  // conflates "" with null decodes to the same data but writes differently.
+  // And a list long enough that a one-byte length prefix overflows.
+  case edge_values = {
+    customer_id: 18446744073709551615,
+    email: "",
+    display_name: "",
+    age: 255,
+    email_verified: false,
+    fraud_score: 1.0,
+    loyalty_points: 4294967295,
+    signup_ts: -9223372036854775808,
+    avatar_sha256: 0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff,
+    pin: [255, 0, 255, 0],
+    referral_code: "",
+    store_credit: { currency: "", amount_minor: 9223372036854775807 },
+    shipping_addresses: [],
+    address_book: {},
+    wishlist_skus: [
+      "SKU-000", "SKU-001", "SKU-002", "SKU-003", "SKU-004", "SKU-005", "SKU-006", "SKU-007",
+      "SKU-008", "SKU-009", "SKU-010", "SKU-011", "SKU-012", "SKU-013", "SKU-014", "SKU-015",
+      "SKU-016", "SKU-017", "SKU-018", "SKU-019", "SKU-020", "SKU-021", "SKU-022", "SKU-023",
+      "SKU-024", "SKU-025", "SKU-026", "SKU-027", "SKU-028", "SKU-029", "SKU-030", "SKU-031",
+      "SKU-032", "SKU-033", "SKU-034", "SKU-035", "SKU-036", "SKU-037", "SKU-038", "SKU-039",
+      "SKU-040", "SKU-041", "SKU-042", "SKU-043", "SKU-044", "SKU-045", "SKU-046", "SKU-047",
+      "SKU-048", "SKU-049", "SKU-050", "SKU-051", "SKU-052", "SKU-053", "SKU-054", "SKU-055",
+      "SKU-056", "SKU-057", "SKU-058", "SKU-059", "SKU-060", "SKU-061", "SKU-062", "SKU-063",
+      "SKU-064", "SKU-065", "SKU-066", "SKU-067", "SKU-068", "SKU-069", "SKU-070", "SKU-071",
+      "SKU-072", "SKU-073", "SKU-074", "SKU-075", "SKU-076", "SKU-077", "SKU-078", "SKU-079",
+      "SKU-080", "SKU-081", "SKU-082", "SKU-083", "SKU-084", "SKU-085", "SKU-086", "SKU-087",
+      "SKU-088", "SKU-089", "SKU-090", "SKU-091", "SKU-092", "SKU-093", "SKU-094", "SKU-095",
+      "SKU-096", "SKU-097", "SKU-098", "SKU-099",
+    ],
+    preferences: { "": "" },
+  }
 }

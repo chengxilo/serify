@@ -17,28 +17,28 @@ import (
 	"github.com/chengxilo/serify/internal/testutil"
 )
 
-const happyID = "all_types/json/basic"
+const sampleID = "customer/json/typical"
 
 func TestCLI_Run_FullMatrix(t *testing.T) {
-	requireWorkers(t, happy.langs...)
+	requireWorkers(t, appdata.langs...)
 
 	csv := filepath.Join(t.TempDir(), "out.csv")
-	out, code := testutil.RunSerify(t, happy.runArgs(lang.Go, happy.CasePath(), "--full-matrix", "--csv", csv)...)
+	out, code := testutil.RunSerify(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--full-matrix", "--csv", csv)...)
 	require.Equal(t, 0, code, out)
 
 	grid := readResultGrid(t, csv)
 	for _, src := range []string{lang.Go, lang.Rust} {
 		for _, dst := range []string{lang.Go, lang.Rust} {
-			testutil.AssertCell(t, grid, happyID, src+"→"+dst, report.OpMatrix, report.StatusPass, nil)
+			testutil.AssertCell(t, grid, sampleID, src+"→"+dst, report.OpMatrix, report.StatusPass, nil)
 		}
-		testutil.AssertCell(t, grid, happyID, src, report.OpSerialize, report.StatusPass, nil)
+		testutil.AssertCell(t, grid, sampleID, src, report.OpSerialize, report.StatusPass, nil)
 	}
 }
 
 func TestCLI_Run_JSONOutput(t *testing.T) {
-	requireWorkers(t, happy.langs...)
+	requireWorkers(t, appdata.langs...)
 
-	out, code := testutil.RunSerify(t, happy.runArgs(lang.Go, happy.CasePath(), "--output", "json")...)
+	out, code := testutil.RunSerify(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--output", "json")...)
 	require.Equal(t, 0, code, out)
 
 	// Nothing prints after the JSON array when --csv is absent.
@@ -47,14 +47,14 @@ func TestCLI_Run_JSONOutput(t *testing.T) {
 	var records []report.Record
 	require.NoError(t, json.Unmarshal([]byte(out[idx:]), &records))
 	assert.Contains(t, records, report.Record{
-		TestID: happyID, Type: "all_types", Format: "json", Case: "basic",
+		TestID: sampleID, Type: "customer", Format: "json", Case: "typical",
 		Language: lang.Go, Operation: report.OpSerialize, Status: report.StatusPass,
 	})
 }
 
 func TestCLI_Run_JUnit(t *testing.T) {
-	requireWorkers(t, happy.langs...)
-	out, code := testutil.RunSerify(t, happy.runArgs(lang.Go, happy.CasePath(), "--output", "junit")...)
+	requireWorkers(t, appdata.langs...)
+	out, code := testutil.RunSerify(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--output", "junit")...)
 	require.Equal(t, 0, code, out)
 	assert.Contains(t, out, "<testsuites>")
 	assert.Contains(t, out, "<testcase")
@@ -62,8 +62,8 @@ func TestCLI_Run_JUnit(t *testing.T) {
 
 // TestCLI_Run_BuildOnly is the only coverage of the real build path.
 func TestCLI_Run_BuildOnly(t *testing.T) {
-	requireWorkers(t, happy.langs...)
-	out, code := testutil.RunSerify(t, "run", "--ref", lang.Go, "--cases", happy.CasePath(), "--build-only", happy.WorkerPaths()[0])
+	requireWorkers(t, appdata.langs...)
+	out, code := testutil.RunSerify(t, "run", "--ref", lang.Go, "--cases", appdata.CasePath(), "--build-only", appdata.WorkerPaths()[0])
 	require.Equal(t, 0, code, out)
 	assert.Contains(t, out, "Build complete (--build-only).")
 	assert.NotContains(t, out, "Suite:", "should not run tests")

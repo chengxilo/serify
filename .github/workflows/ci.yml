@@ -154,8 +154,8 @@ jobs:
       # applying gofmt to the Go tree but not to the example workers.
       - name: clippy (standalone fixture workers)
         run: |
-          for d in test/cases/audit/rust test/cases/happy/rust \
-                   test/cases/invalid_schema/rust test/cases/wrong/rust; do
+          for d in test/cases/audit/rust test/cases/invalid_schema/rust \
+                   test/cases/wrong/rust; do
             echo "::group::$d"
             (cd "$d" && cargo clippy --all-targets --all-features -- -D warnings)
             echo "::endgroup::"
@@ -312,7 +312,7 @@ jobs:
         run: go test -count=1 -v -timeout 20m ./examples/taskstore/test/
 
   # Integration meta-tests (wrong-worker detection, audit mode, CLI tests).
-  # happy, wrong and audit all run in every language now, and requireWorkers
+  # wrong and audit run in every language, and requireWorkers
   # treats a missing toolchain as a failure rather than a skip, so this job has
   # to install all nine. python3, node, g++, dotnet and php ship with the
   # runner; only java, elixir and the php extensions need setting up.

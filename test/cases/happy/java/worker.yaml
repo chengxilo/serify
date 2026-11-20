@@ -1,8 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-# `clean` is required: the shade plugin does not re-shade when only a
-# dependency changed, so without it the worker keeps embedding a stale
-# copy of the serify library installed by the first command.
-build: mvn -q -f ../../../../lib/java/pom.xml install -DskipTests && mvn -q clean package -DskipTests
-run: java -jar target/happy-worker-0.1.0.jar

@@ -1,5 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-build: g++ -O2 -std=c++17 -I../../../../lib/cpp -o worker worker.cpp
-run: ./worker
