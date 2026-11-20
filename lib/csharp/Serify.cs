@@ -329,7 +329,9 @@ public static class Worker
         foreach (var key in fm.Fields.Keys.OrderBy(k => k))
         {
             var v = fm.Fields[key];
-            if (v is byte[] bytes)
+            // The CLR lets an sbyte[] pass `is byte[]`; snapshotting a list<int8>
+            // as bytes would restore it as a byte[] and re-encode it unsigned.
+            if (v is byte[] bytes && IsBytes(v))
             {
                 snaps.Add((fm, key, CloneBytes(bytes)));
             }
@@ -350,13 +352,15 @@ public static class Worker
             {
                 // The variant itself cannot alias, but its payload can: snapshot
                 // the whole field so a zero-copy payload shows up as a change.
-                if (variant.Value is byte[] payload)
+                if (variant.Value is byte[] payload && IsBytes(payload))
                     snaps.Add((fm, key, new Variant(variant.Tag, CloneBytes(payload))));
                 else if (variant.Value is FieldMap payloadFm)
                     CollectByteSnaps(payloadFm, snaps);
             }
         }
     }
+
+    private static bool IsBytes(object v) => v.GetType() == typeof(byte[]);
 
     private static byte[] CloneBytes(byte[] src)
     {
