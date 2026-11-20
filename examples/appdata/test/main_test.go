@@ -6,7 +6,6 @@ package example
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,18 +23,7 @@ var availableLangs []string
 var missingLang = map[string]string{}
 
 func TestMain(m *testing.M) {
-	path := filepath.Join(testutil.RepoRoot(), "examples", "appdata")
-
-	// Probe all example languages.
-	allLangs := []string{
-		lang.Go, lang.Rust, lang.Python, lang.Node, lang.Java,
-		lang.Cpp, lang.CSharp, lang.Elixir, lang.PHP,
-	}
-	for _, lang := range allLangs {
-		workerDir := filepath.Join(path, lang)
-		if _, err := os.Stat(workerDir); os.IsNotExist(err) {
-			continue // no example worker for this language
-		}
+	for _, lang := range lang.All {
 		if reason := testutil.MissingToolchain(lang); reason != "" {
 			missingLang[lang] = reason
 			continue
@@ -56,11 +44,7 @@ func TestMain(m *testing.M) {
 				continue
 			}
 			if !slices.Contains(availableLangs, lang) {
-				reason := missingLang[lang]
-				if reason == "" {
-					reason = "no example worker directory"
-				}
-				absent = append(absent, fmt.Sprintf("%s (%s)", lang, reason))
+				absent = append(absent, fmt.Sprintf("%s (%s)", lang, missingLang[lang]))
 			}
 		}
 		if len(absent) > 0 {
