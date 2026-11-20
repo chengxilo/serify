@@ -86,17 +86,17 @@ func runTypeFormat(
 		case err == nil:
 			sub[lang] = w
 		case errors.Is(err, worker.ErrTypeNotSupported):
-			markTypeSkipped(rep, lang, ty, format, err.Error())
+			markType(rep, lang, ty, format, report.StatusSkip, err.Error())
 		default:
 			// A crash, timeout or malformed bind response. Reporting it as SKIP
 			// would hide a dead worker behind a zero exit code.
-			markTypeErrored(rep, lang, ty, format, err.Error())
+			markType(rep, lang, ty, format, report.StatusError, err.Error())
 		}
 	}
 	if sub[set.ReferenceLanguage] == nil {
 		for lang := range workers {
 			if _, ok := sub[lang]; ok {
-				markTypeSkipped(rep, lang, ty, format, SkipRefUnsupported)
+				markType(rep, lang, ty, format, report.StatusSkip, SkipRefUnsupported)
 			}
 		}
 		return nil
@@ -124,27 +124,18 @@ func namespacedCases(ty *conf.CasesFile, format string) []conf.TestCase {
 	return out
 }
 
-// markTypeSkipped records SKIP for every case+round of a (type, format) for one language.
-func markTypeSkipped(rep *report.Report, lang string, ty *conf.CasesFile, format, reason string) {
-	markType(rep, lang, ty, format, report.StatusSkip, reason)
-}
-
-// markTypeErrored records ERROR for every case+round of a (type, format) for one
-// language. Unlike SKIP this counts as a failure and drives a non-zero exit.
-func markTypeErrored(rep *report.Report, lang string, ty *conf.CasesFile, format, reason string) {
-	markType(rep, lang, ty, format, report.StatusError, reason)
-}
-
-func markType(
-	rep *report.Report, lang string, ty *conf.CasesFile, format string, status report.Status, reason string,
-) {
+// markType records one status for both rounds of every case of a (type,
+// format) for one language.
+func markType(rep *report.Report, lang string, ty *conf.CasesFile, format string, status report.Status, reason string) {
 	for _, tc := range ty.Cases {
-		id := conf.TestIDFmt(ty.Name, format, tc.Name)
-		for _, round := range []string{report.OpSerialize, report.OpDeserialize} {
-			rep.Add(
-				report.Result{TestID: id, Language: lang, Operation: round, Status: status, Detail: reason},
-			)
-		}
+		addRounds(rep, conf.TestIDFmt(ty.Name, format, tc.Name), lang, status, reason)
+	}
+}
+
+// addRounds records one status for both the serialize and deserialize round.
+func addRounds(rep *report.Report, testID, lang string, status report.Status, detail string) {
+	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
+		rep.Add(report.Result{TestID: testID, Language: lang, Operation: op, Status: status, Detail: detail})
 	}
 }
 
@@ -184,7 +175,9 @@ func Run(
 			if firstErr == nil {
 				firstErr = err
 			}
-			r.markCaseErrored(tc.Name, langs, err)
+			for _, lang := range langs {
+				addRounds(rep, tc.Name, lang, report.StatusError, err.Error())
+			}
 			continue
 		}
 		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs}
@@ -208,17 +201,6 @@ type runner struct {
 	floatFields map[string]bool
 }
 
-func (r *runner) markCaseErrored(testID string, langs []string, err error) {
-	for _, lang := range langs {
-		for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-			r.rep.Add(report.Result{
-				TestID: testID, Language: lang, Operation: op,
-				Status: report.StatusError, Detail: err.Error(),
-			})
-		}
-	}
-}
-
 func (r *runner) dataDiff(expected, got map[string]any) string {
 	return cmp.DataDiff(expected, got, r.fieldNames, r.floatFields)
 }
@@ -229,6 +211,10 @@ type caseRun struct {
 	testID  string
 	encoded map[string]any
 	langs   []string
+}
+
+func (c *caseRun) add(lang, op string, status report.Status, detail string) {
+	c.rep.Add(report.Result{TestID: c.testID, Language: lang, Operation: op, Status: status, Detail: detail})
 }
 
 func (c *caseRun) run(ctx context.Context) error {
@@ -277,10 +263,7 @@ func (c *caseRun) serialize(ctx context.Context) (map[string]string, error) {
 				}
 			}
 			status, detail := resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
-			c.rep.Add(report.Result{
-				TestID: c.testID, Language: lang, Operation: report.OpSerialize,
-				Status: status, Detail: detail,
-			})
+			c.add(lang, report.OpSerialize, status, detail)
 			return nil
 		})
 	}
@@ -298,10 +281,7 @@ func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) 
 			continue
 		}
 		if !refOK {
-			c.rep.Add(report.Result{
-				TestID: c.testID, Language: lang, Operation: report.OpSerialize,
-				Status: report.StatusPass,
-			})
+			c.add(lang, report.OpSerialize, report.StatusPass, "")
 			continue
 		}
 		var diff string
@@ -313,10 +293,7 @@ func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) 
 		}
 		reason, known := c.opts.KnownFails[lang][c.testID]
 		status, detail := verdict(diff, reason, known)
-		c.rep.Add(report.Result{
-			TestID: c.testID, Language: lang, Operation: report.OpSerialize,
-			Status: status, Detail: detail,
-		})
+		c.add(lang, report.OpSerialize, status, detail)
 	}
 }
 
@@ -338,10 +315,7 @@ func (c *caseRun) semanticSerializeDiff(ctx context.Context, srcLang, srcHex str
 
 func (c *caseRun) skipDeserialize() {
 	for _, lang := range c.langs {
-		c.rep.Add(report.Result{
-			TestID: c.testID, Language: lang, Operation: report.OpDeserialize,
-			Status: report.StatusSkip, Detail: SkipRefSerializeFailed,
-		})
+		c.add(lang, report.OpDeserialize, report.StatusSkip, SkipRefSerializeFailed)
 	}
 }
 
@@ -362,10 +336,7 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 				reason, known := c.opts.KnownFails[lang][c.testID]
 				status, detail = verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
 			}
-			c.rep.Add(report.Result{
-				TestID: c.testID, Language: lang, Operation: report.OpDeserialize,
-				Status: status, Detail: detail,
-			})
+			c.add(lang, report.OpDeserialize, status, detail)
 			if c.opts.Audit && err == nil && resp.Audit != nil {
 				c.recordDeserializeAudit(lang, resp.Audit)
 			}
@@ -383,10 +354,7 @@ func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
 			pair := fmt.Sprintf("%s→%s", srcLang, dstLang)
 			srcHex, ok := hexes[srcLang]
 			if !ok {
-				c.rep.Add(report.Result{
-					TestID: c.testID, Language: pair, Operation: report.OpMatrix,
-					Status: report.StatusSkip, Detail: "source serialize failed",
-				})
+				c.add(pair, report.OpMatrix, report.StatusSkip, "source serialize failed")
 				continue
 			}
 			g.Go(func() error {
@@ -398,10 +366,7 @@ func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
 						status, detail = report.StatusFail, diff
 					}
 				}
-				c.rep.Add(report.Result{
-					TestID: c.testID, Language: pair, Operation: report.OpMatrix,
-					Status: status, Detail: detail,
-				})
+				c.add(pair, report.OpMatrix, status, detail)
 				return nil
 			})
 		}
@@ -434,12 +399,8 @@ func (c *caseRun) recordDeserializeAudit(lang string, a *proto.AuditReport) {
 	}
 }
 
-// warn records one audit finding.
 func (c *caseRun) warn(lang, op, detail string) {
-	c.rep.Add(report.Result{
-		TestID: c.testID, Language: lang, Operation: op,
-		Status: report.StatusWarn, Detail: detail,
-	})
+	c.add(lang, op, report.StatusWarn, detail)
 }
 
 // withoutCaseGaps records GAP for every language that declared this case a gap
@@ -454,9 +415,7 @@ func withoutCaseGaps(rep *report.Report, testID string, langs []string, gaps map
 			active = append(active, lang)
 			continue
 		}
-		for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-			rep.Add(report.Result{TestID: testID, Language: lang, Operation: op, Status: report.StatusGap, Detail: reason})
-		}
+		addRounds(rep, testID, lang, report.StatusGap, reason)
 	}
 	return active
 }
@@ -521,23 +480,15 @@ func encodeCase(tc conf.TestCase, schema []conf.Field) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}
-	normalized, err := jsonRoundTrip(encoded)
+	b, err := json.Marshal(encoded)
 	if err != nil {
 		return nil, fmt.Errorf("normalize: %w", err)
 	}
+	var normalized map[string]any
+	if err := json.Unmarshal(b, &normalized); err != nil {
+		return nil, fmt.Errorf("normalize: %w", err)
+	}
 	return normalized, nil
-}
-
-func jsonRoundTrip(m map[string]any) (map[string]any, error) {
-	b, err := json.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]any
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // OrderedLangs returns the worker languages with refLang first and the rest
