@@ -151,9 +151,10 @@ func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {
 	}()
 
 	select {
-	case <-done:
+	case err := <-done:
 		// Bind/Send observe the cancelled context instead of waiting out the
 		// 30s timeout.
+		assert.ErrorIs(t, err, context.Canceled)
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunSuite did not return promptly with a cancelled context")
 	}
