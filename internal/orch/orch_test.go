@@ -6,80 +6,42 @@ package orch
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/lang"
 	"github.com/chengxilo/serify/internal/proto"
 	"github.com/chengxilo/serify/internal/report"
+	"github.com/stretchr/testify/assert"
 )
 
-func TestResolveResult_OK(t *testing.T) {
-	resp := &proto.Response{Status: proto.StatusOK}
-	status, detail := resolveResult(lang.Go, "test/binary/basic", resp, nil, nil)
-	if status != report.StatusPass {
-		t.Errorf("status = %q, want %q", status, report.StatusPass)
+func TestResolveResult(t *testing.T) {
+	const id = "test/binary/basic"
+	known := map[string]map[string]string{lang.Go: {id: "known issue #42"}}
+	tests := map[string]struct {
+		resp       *proto.Response
+		err        error
+		known      map[string]map[string]string
+		wantStatus report.Status
+		wantDetail string
+	}{
+		"ok":             {&proto.Response{Status: proto.StatusOK}, nil, nil, report.StatusPass, ""},
+		"transport":      {nil, errors.New("timeout"), nil, report.StatusError, "timeout"},
+		"skipped":        {&proto.Response{Status: proto.StatusSkipped, Reason: "not supported"}, nil, nil, report.StatusSkip, "not supported"},
+		"worker error":   {&proto.Response{Status: proto.StatusError, Error: "bad data"}, nil, nil, report.StatusFail, "Status: ERROR\nError: \"bad data\""},
+		"known failure":  {&proto.Response{Status: proto.StatusError, Error: "bad data"}, nil, known, report.StatusXFail, "known issue #42"},
+		"unknown status": {&proto.Response{Status: "WEIRD"}, nil, nil, report.StatusError, `unexpected status "WEIRD"`},
 	}
-	if detail != "" {
-		t.Errorf("detail = %q, want empty", detail)
-	}
-}
-
-func TestResolveResult_Error(t *testing.T) {
-	status, detail := resolveResult(lang.Go, "test/binary/basic", nil, errors.New("timeout"), nil)
-	if status != report.StatusError {
-		t.Errorf("status = %q, want %q", status, report.StatusError)
-	}
-	if detail != "timeout" {
-		t.Errorf("detail = %q", detail)
-	}
-}
-
-func TestResolveResult_Skipped(t *testing.T) {
-	resp := &proto.Response{Status: proto.StatusSkipped, Reason: "not supported"}
-	status, detail := resolveResult(lang.Go, "test/binary/basic", resp, nil, nil)
-	if status != report.StatusSkip {
-		t.Errorf("status = %q, want %q", status, report.StatusSkip)
-	}
-	if detail != "not supported" {
-		t.Errorf("detail = %q", detail)
-	}
-}
-
-func TestResolveResult_WorkerError(t *testing.T) {
-	resp := &proto.Response{Status: proto.StatusError, Error: "bad data"}
-	status, _ := resolveResult(lang.Go, "test/binary/basic", resp, nil, nil)
-	if status != report.StatusFail {
-		t.Errorf("status = %q, want %q", status, report.StatusFail)
-	}
-}
-
-func TestResolveResult_KnownFailure(t *testing.T) {
-	resp := &proto.Response{Status: proto.StatusError, Error: "bad data"}
-	kf := map[string]map[string]string{
-		lang.Go: {"test/binary/basic": "known issue #42"},
-	}
-	status, detail := resolveResult(lang.Go, "test/binary/basic", resp, nil, kf)
-	if status != report.StatusXFail {
-		t.Errorf("status = %q, want %q", status, report.StatusXFail)
-	}
-	if detail != "known issue #42" {
-		t.Errorf("detail = %q", detail)
-	}
-}
-
-func TestResolveResult_UnknownStatus(t *testing.T) {
-	resp := &proto.Response{Status: "WEIRD"}
-	status, _ := resolveResult(lang.Go, "test/binary/basic", resp, nil, nil)
-	if status != report.StatusError {
-		t.Errorf("status = %q, want %q", status, report.StatusError)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			status, detail := resolveResult(lang.Go, id, tc.resp, tc.err, tc.known)
+			assert.Equal(t, tc.wantStatus, status)
+			assert.Equal(t, tc.wantDetail, detail)
+		})
 	}
 }
 
 func TestRun_RejectsUnknownOracle(t *testing.T) {
 	err := Run(context.Background(), &conf.CasesFile{}, nil, nil, Options{})
-	if err == nil || !strings.Contains(err.Error(), "unknown oracle") {
-		t.Errorf("err = %v, want an unknown oracle error", err)
-	}
+	assert.ErrorContains(t, err, "unknown oracle")
 }
