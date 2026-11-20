@@ -165,29 +165,6 @@ defmodule WorkerLib do
   # Audit helpers, private as in every other binding. Nothing here mutates:
   # BEAM binaries are immutable.
 
-  # Recursively walks a field map and collects a snapshot of every binary value.
-  defp collect_bin_snaps(fm, snaps) when is_map(fm) do
-    keys = Map.keys(fm) |> Enum.sort()
-    Enum.reduce(keys, snaps, fn k, acc ->
-      case Map.get(fm, k) do
-        v when is_binary(v) -> [{fm, k, v} | acc]
-        v when is_map(v)    ->
-          # Recurse into all values of the inner map too (handles map<K,struct>)
-          Enum.reduce(v, acc, fn {_mk, mv}, a ->
-            cond do
-              is_map(mv) -> collect_bin_snaps(mv, a)
-              is_binary(mv) -> [{fm, k, mv} | a]
-              true -> a
-            end
-          end) |> then(fn a -> collect_bin_snaps(v, a) end)
-        v when is_list(v)   -> Enum.reduce(v, acc, fn item, a ->
-          if is_map(item), do: collect_bin_snaps(item, a), else: a
-        end)
-        _ -> acc
-      end
-    end)
-  end
-
   # Compares two maps and returns the keys whose values differ.
   # `after` is a reserved word in Elixir and cannot be a parameter name.
   defp dict_diffs(before, after_fm) do
@@ -315,7 +292,8 @@ defmodule WorkerLib do
 
   # Schema parsing
 
-  defp parse_schema_fields(raw_fields) do
+  @doc false
+  def parse_schema_fields(raw_fields) do
     Enum.map(raw_fields, fn f ->
       %{
         name:     f["name"],

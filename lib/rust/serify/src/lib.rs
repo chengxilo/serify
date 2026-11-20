@@ -1616,16 +1616,6 @@ mod tests {
             ..Default::default()
         }
     }
-    // structf builds a struct-typed SchemaField with nested fields.
-    fn structf(name: &str, typ: &str, fields: Vec<SchemaField>) -> SchemaField {
-        SchemaField {
-            name: name.into(),
-            typ: typ.into(),
-            fields,
-            ..Default::default()
-        }
-    }
-
     // identifier-shaped sum: a unit variant plus two single-payload variants.
     fn sum_schema() -> Vec<SchemaField> {
         vec![SchemaField {
@@ -1647,19 +1637,6 @@ mod tests {
             ],
             ..Default::default()
         }]
-    }
-
-    #[test]
-    fn sum_round_trip() {
-        for wire in [
-            json!({"id": {"numeric": 5}}),
-            json!({"id": {"name": "iggy"}}),
-            json!({"id": {"balanced": null}}),
-        ] {
-            let fm = decode_field_map(&wire, &sum_schema()).unwrap();
-            let out = encode_field_map(&fm, &sum_schema()).unwrap();
-            assert_eq!(out, wire, "round-trip mismatch");
-        }
     }
 
     #[test]
@@ -1699,80 +1676,22 @@ mod tests {
         // wrong-type access returns None, not a panic.
         assert_eq!(fm.get_u32("g"), None);
     }
-
-    // Schema covering scalars, list, optional, array, map (scalar + struct) and
-    // nested struct.
-    fn full_schema() -> Vec<SchemaField> {
-        vec![
-            sf("a", "uint32"),
-            sf("b", "uint64"),
-            sf("c", "float32"),
-            sf("d", "bool"),
-            sf("e", "string"),
-            sf("f", "bytes"),
-            sf("g", "list<string>"),
-            sf("h", "list<uint32>"),
-            sf("i", "optional<string>"),
-            sf("j", "array<uint32,4>"),
-            sf("k", "map<string,uint32>"),
-            structf("s", "struct", vec![sf("x", "uint32"), sf("y", "string")]),
-            structf("m", "map<string,struct>", vec![sf("v", "uint32")]),
-        ]
-    }
-
-    fn full_field_map() -> FieldMap {
-        let mut fm = FieldMap::new();
-        fm.set_u32("a", 42);
-        fm.set_u64("b", u64::MAX);
-        fm.set_f32("c", 1.5);
-        fm.set_bool("d", true);
-        fm.set_string("e", "héllo🎉".into());
-        fm.set_bytes("f", vec![0xca, 0xfe]);
-        fm.set_list_string("g", vec!["x".into(), "y".into()]);
-        fm.set_list_u32("h", vec![1, 2, 3]);
-        fm.set_optional_string("i", None);
-        fm.set_list_u32("j", vec![4, 3, 2, 1]);
-        let mut k = HashMap::new();
-        k.insert("one".to_string(), FieldValue::U32(1));
-        fm.set_map("k", k);
-        let mut s = FieldMap::new();
-        s.set_u32("x", 9);
-        s.set_string("y", "z".into());
-        fm.set_struct("s", s);
-        let mut inner = FieldMap::new();
-        inner.set_u32("v", 7);
-        let mut m = HashMap::new();
-        m.insert("e1".to_string(), FieldValue::Struct(Box::new(inner)));
-        fm.set_map("m", m);
-        fm
-    }
-
+    /// The vectors every library shares: decoding each wire value and encoding
+    /// it back must give the value it came from.
     #[test]
-    fn encode_decode_roundtrip() {
-        let schema = full_schema();
-        let fm = full_field_map();
-
-        let wire = encode_field_map(&fm, &schema).expect("encode");
-        // Pin a few wire-format details.
-        assert_eq!(wire["b"], json!("18446744073709551615")); // u64 as decimal string
-        assert!(wire["c"].as_str().unwrap().len() == 8); // f32 as 4-byte LE hex
-        assert_eq!(wire["f"], json!("cafe")); // bytes as hex
-        assert_eq!(wire["i"], Value::Null); // optional None
-
-        let fm2 = decode_field_map(&wire, &schema).expect("decode");
-        let wire2 = encode_field_map(&fm2, &schema).expect("re-encode");
-        assert_eq!(wire, wire2, "wire form must survive decode→encode");
-    }
-
-    #[test]
-    fn optional_present_roundtrips() {
-        let schema = vec![sf("p", "optional<string>")];
-        let mut fm = FieldMap::new();
-        fm.set_optional_string("p", Some("here".into()));
-        let wire = encode_field_map(&fm, &schema).unwrap();
-        assert_eq!(wire["p"], json!("here"));
-        let fm2 = decode_field_map(&wire, &schema).unwrap();
-        assert_eq!(fm2.get_optional_string("p"), Some(Some("here")));
+    fn vectors_round_trip() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/vectors.json");
+        let raw = std::fs::read_to_string(path).expect("read vectors.json");
+        let vectors: Vec<Value> = serde_json::from_str(&raw).expect("parse vectors.json");
+        for v in vectors {
+            let name = v["name"].as_str().expect("vector name");
+            let schema = parse_schema_fields(v["schema"].as_array().expect("vector schema"));
+            let fm = decode_field_map(&v["data"], &schema)
+                .unwrap_or_else(|e| panic!("{name}: decode: {e}"));
+            let back =
+                encode_field_map(&fm, &schema).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
+            assert_eq!(back, v["data"], "{name} did not round-trip");
+        }
     }
 
     #[test]
@@ -1780,23 +1699,6 @@ mod tests {
         let schema = vec![sf("a", "u8")]; // short form no longer exists
         let wire = json!({"a": 1});
         assert!(decode_field_map(&wire, &schema).is_err());
-    }
-
-    #[test]
-    fn parse_schema_fields_nested() {
-        let arr = vec![
-            json!({"name": "id", "type": "uint64"}),
-            json!({"name": "addr", "type": "struct", "fields": [
-                {"name": "street", "type": "string"},
-                {"name": "zip", "type": "uint32"},
-            ]}),
-        ];
-        let parsed = parse_schema_fields(&arr);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].name, "id");
-        assert_eq!(parsed[0].typ, "uint64");
-        assert_eq!(parsed[1].fields.len(), 2);
-        assert_eq!(parsed[1].fields[1].name, "zip");
     }
 
     #[derive(SerifyModel, Debug, PartialEq)]
@@ -1893,56 +1795,6 @@ mod tests {
         fm.set_variant("id", "key", Some(FieldValue::Bytes(buf.clone())));
 
         assert_eq!(field_map_diffs(&snap, &fm), vec!["id".to_string()]);
-    }
-
-    /// Pins the invariant that a list supports every element type a bare field
-    /// does.
-    #[test]
-    fn list_supports_every_scalar_elem() {
-        // (element type, the JSON array the runner sends)
-        let cases: Vec<(&str, serde_json::Value)> = vec![
-            ("uint8", json!([0, 255])),
-            ("uint16", json!([0, 65535])),
-            ("uint32", json!([0, 4294967295u32])),
-            ("uint64", json!(["0", "18446744073709551615"])),
-            ("int8", json!([-128, 127])),
-            ("int16", json!([-32768, 32767])),
-            ("int32", json!([-2147483648i32, 2147483647i32])),
-            ("int64", json!(["-9223372036854775808", "0"])),
-            (
-                "uint128",
-                json!(["340282366920938463463374607431768211455", "0"]),
-            ),
-            (
-                "int128",
-                json!(["-170141183460469231731687303715884105728", "0"]),
-            ),
-            (
-                "float32",
-                json!([hex::encode(1.5f32.to_bits().to_le_bytes())]),
-            ),
-            (
-                "float64",
-                json!([hex::encode((-2.0f64).to_bits().to_le_bytes())]),
-            ),
-            ("bool", json!([true, false])),
-            ("string", json!(["a", ""])),
-            ("bytes", json!(["dead", ""])),
-        ];
-
-        for (elem, sent) in cases {
-            let schema = vec![sf("v", &format!("list<{elem}>"))];
-            let raw = json!({ "v": sent });
-
-            let fm = decode_field_map(&raw, &schema)
-                .unwrap_or_else(|e| panic!("list<{elem}> decode: {e}"));
-
-            // Re-encoding must reproduce the wire form, so the two directions
-            // cannot drift apart for any element type.
-            let back = encode_field_map(&fm, &schema)
-                .unwrap_or_else(|e| panic!("list<{elem}> encode: {e}"));
-            assert_eq!(back, raw, "list<{elem}> did not round-trip");
-        }
     }
 
     /// `optional<T>` for a scalar and for a nested model.

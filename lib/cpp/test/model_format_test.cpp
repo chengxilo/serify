@@ -1,7 +1,8 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-// Unit tests for the C++ worker library's model registration. Build and run:
+// Unit tests for the C++ worker library: model registration, JSON numbers and
+// the shared vectors. Build and run:
 //
 //     g++ -std=c++17 -Ilib/cpp -o t lib/cpp/test/model_format_test.cpp && ./t
 //
@@ -15,8 +16,11 @@
 
 #include "serify.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -127,6 +131,37 @@ static void run_json_tests() {
           "the parser keeps the number's source text for a reader that needs it");
 }
 
+// Key-sorted, so two objects with the same entries compare equal however they
+// were built.
+static std::string canonical(Json j) {
+    std::function<void(Json&)> sort = [&](Json& v) {
+        for (auto& e : v.arr) sort(e);
+        for (auto& e : v.obj) sort(e.second);
+        std::sort(v.obj.begin(), v.obj.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    };
+    sort(j);
+    std::ostringstream o;
+    json_write(o, j);
+    return o.str();
+}
+
+// The vectors every library shares: decoding each wire value and encoding it
+// back must give the value it came from. The path is found from this file's,
+// which is how the compile line names it.
+static void run_vector_tests() {
+    std::string here = __FILE__;
+    std::ifstream in(here.substr(0, here.rfind('/')) + "/../../vectors/vectors.json");
+    check(in.good(), "vectors.json opens");
+    std::stringstream raw;
+    raw << in.rdbuf();
+    for (auto& v : parse_json(raw.str()).arr) {
+        auto schema = parse_schema_fields(*v.get("schema"));
+        const Json& data = *v.get("data");
+        std::string what = v.get("name")->as_str() + " round-trips";
+        check(canonical(encode_field_map(decode_field_map(data, schema), schema)) == canonical(data), what.c_str());
+    }
+}
+
 int main() {
     // FieldMap getters throw on a missing key, and a broken conversion is
     // exactly the thing that leaves one missing. Catching here turns that into
@@ -134,6 +169,7 @@ int main() {
     try {
         run_tests();
         run_json_tests();
+        run_vector_tests();
     } catch (const std::exception& e) {
         std::printf("FAIL threw: %s\n", e.what());
         failures++;

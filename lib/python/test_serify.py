@@ -122,13 +122,6 @@ def sum_schema():
     }]
 
 
-def test_sum_round_trip():
-    schema = sum_schema()
-    for data in ({"channel": {"silent": None}}, {"channel": {"receipt": "deadbeef"}}):
-        fm = decode_field_map(data, schema)
-        assert encode_field_map(fm, schema) == data
-
-
 def test_sum_detect_zero_copy_on_payload():
     # A deserializer that aliases the input buffer into a sum bytes payload
     # must be reported. Before _collect_bytes_snaps grew a Variant branch the
@@ -152,48 +145,34 @@ def test_sum_detect_zero_copy_ignores_owned_payload():
 
 # ─── list element types ─────────────────────────────────────────────────────
 
-def test_list_supports_every_scalar_elem():
-    """A list must support every element type a bare field does.
+def test_vectors():
+    """The vectors every library shares: decoding each wire value and encoding
+    it back must give the value it came from."""
+    import json
+    import pathlib
 
-    _decode_list used to be its own chain of type tests that silently fell
-    through to ``list(arr)``: list<float64> handed the worker raw hex strings
-    and list<int8>/list<int16>/list<bytes> were never converted either, with no
-    error raised anywhere.
+    path = pathlib.Path(__file__).parent.parent / "vectors" / "vectors.json"
+    for v in json.loads(path.read_text(encoding="utf-8")):
+        fm = decode_field_map(v["data"], v["schema"])
+        assert encode_field_map(fm, v["schema"]) == v["data"], f"{v['name']} did not round-trip"
+
+
+def test_floats_arrive_as_floats():
+    """A float in a list or map must reach the worker as a float.
+
+    _decode_list and _decode_map used to fall through to the raw JSON, handing
+    the worker the hex a float travels as. That round-trips unchanged, so only a
+    look at the decoded value catches it.
     """
     import struct as _struct
 
-    cases = [
-        ("uint8", [0, 255]),
-        ("uint16", [0, 65535]),
-        ("uint32", [0, 4294967295]),
-        ("uint64", ["0", "18446744073709551615"]),
-        ("int8", [-128, 127]),
-        ("int16", [-32768, 32767]),
-        ("int32", [-2147483648, 2147483647]),
-        ("int64", ["-9223372036854775808", "0"]),
-        ("uint128", ["340282366920938463463374607431768211455", "0"]),
-        ("int128", ["-170141183460469231731687303715884105728", "0"]),
-        ("float32", [_struct.pack("<f", 1.5).hex()]),
-        ("float64", [_struct.pack("<d", -2.0).hex()]),
-        ("bool", [True, False]),
-        ("string", ["a", ""]),
-        ("bytes", ["dead", ""]),
-    ]
-
-    for elem, sent in cases:
-        schema = [{"name": "v", "type": f"list<{elem}>"}]
-        fm = decode_field_map({"v": sent}, schema)
-
-        # Re-encoding must reproduce the wire form the runner sent, so the two
-        # directions cannot drift apart for any element type.
-        assert encode_field_map(fm, schema) == {"v": sent}, f"list<{elem}> did not round-trip"
-
-    # float64 in particular must arrive as floats, not the hex it travelled as.
+    one_half = _struct.pack("<d", 1.5).hex()
     fm = decode_field_map(
-        {"v": [_struct.pack("<d", 1.5).hex(), _struct.pack("<d", -2.0).hex()]},
-        [{"name": "v", "type": "list<float64>"}],
+        {"l": [one_half], "m": {"a": one_half}},
+        [{"name": "l", "type": "list<float64>"}, {"name": "m", "type": "map<string,float64>"}],
     )
-    assert fm._fields["v"] == [1.5, -2.0]
+    assert fm._fields["l"] == [1.5]
+    assert fm._fields["m"] == {"a": 1.5}
 
 
 def test_list_rejects_unknown_elem_type():
@@ -204,44 +183,6 @@ def test_list_rejects_unknown_elem_type():
         assert "nope" in str(exc)
     else:
         raise AssertionError("expected ValueError for list<nope>")
-
-
-def test_map_supports_every_scalar_value():
-    """A map must support every value type a bare field does.
-
-    _decode_map used to be its own chain of type tests that silently fell
-    through to the raw JSON, so a map<string,float64> handed the worker hex
-    strings — the same defect list<float64> had.
-    """
-    import struct as _struct
-
-    cases = [
-        ("uint8", {"a": 0, "b": 255}),
-        ("uint16", {"a": 65535}),
-        ("uint32", {"a": 4294967295}),
-        ("uint64", {"a": "18446744073709551615"}),
-        ("int8", {"a": -128}),
-        ("int16", {"a": -32768}),
-        ("int32", {"a": -2147483648}),
-        ("int64", {"a": "-9223372036854775808"}),
-        ("float32", {"a": _struct.pack("<f", 1.5).hex()}),
-        ("float64", {"a": _struct.pack("<d", -2.0).hex()}),
-        ("bool", {"a": True, "b": False}),
-        ("string", {"a": "x"}),
-        ("bytes", {"a": "dead"}),
-    ]
-
-    for val_type, sent in cases:
-        schema = [{"name": "m", "type": f"map<string,{val_type}>"}]
-        fm = decode_field_map({"m": sent}, schema)
-        assert encode_field_map(fm, schema) == {"m": sent}, f"map<string,{val_type}> did not round-trip"
-
-    # float64 in particular must arrive as floats, not the hex it travelled as.
-    fm = decode_field_map(
-        {"m": {"a": _struct.pack("<d", 1.5).hex()}},
-        [{"name": "m", "type": "map<string,float64>"}],
-    )
-    assert fm._fields["m"] == {"a": 1.5}
 
 
 def test_map_rejects_unknown_value_type():

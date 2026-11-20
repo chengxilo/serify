@@ -1,0 +1,83 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// The source of vectors.json: wire-form round-trip vectors that every library's
+// unit tests decode and re-encode. internal/orch checks the JSON matches what the
+// runner sends; SERIFY_UPDATE_VECTORS=1 go test ./internal/orch rewrites it.
+suite { reference: go }
+format wire
+
+type Inner = { n: uint32, s: string }
+type Color = red | green | blue
+type Shape =
+  | empty
+  | circle(uint32)
+  | named(Inner)
+
+type Scalars = {
+  u8: uint8, u16: uint16, u32: uint32, u64: uint64, u128: uint128,
+  i8: int8, i16: int16, i32: int32, i64: int64, i128: int128,
+  f32: float32, f64: float64, b: bool, s: string, by: bytes,
+}
+test Scalars {
+  formats: wire(bytes)
+  case max = { u8: 255, u16: 65535, u32: 4294967295, u64: 18446744073709551615,
+    u128: 340282366920938463463374607431768211455, i8: 127, i16: 32767,
+    i32: 2147483647, i64: 9223372036854775807, i128: 170141183460469231731687303715884105727,
+    f32: 1.5, f64: -0.0, b: true, s: "中文😉 \"\\ \u{0}", by: [0x00, 0xff] }
+  case min = { u8: 0, u16: 0, u32: 0, u64: 0, u128: 0, i8: -128, i16: -32768,
+    i32: -2147483648, i64: -9223372036854775808, i128: -170141183460469231731687303715884105728,
+    f32: 0.0, f64: 2.718281828459045, b: false, s: "", by: [] }
+}
+
+type Lists = {
+  lu8: list<uint8>, lu16: list<uint16>, lu32: list<uint32>, lu64: list<uint64>, lu128: list<uint128>,
+  li8: list<int8>, li16: list<int16>, li32: list<int32>, li64: list<int64>, li128: list<int128>,
+  lf32: list<float32>, lf64: list<float64>, lb: list<bool>, ls: list<string>, lby: list<bytes>,
+  arr: list<uint32>[3], lst: list<Inner>,
+}
+test Lists {
+  formats: wire(bytes)
+  case full = { lu8: [0, 255], lu16: [0, 65535], lu32: [0, 4294967295],
+    lu64: [0, 18446744073709551615], lu128: [0, 340282366920938463463374607431768211455],
+    li8: [-128, 127], li16: [-32768, 32767], li32: [-2147483648, 2147483647],
+    li64: [-9223372036854775808, 9223372036854775807],
+    li128: [-170141183460469231731687303715884105728, 170141183460469231731687303715884105727],
+    lf32: [1.5, -2.0], lf64: [0.5, -0.0], lb: [true, false], ls: ["a", ""], lby: [[0xde, 0xad], []],
+    arr: [1, 2, 3], lst: [{ n: 1, s: "x" }, { n: 2, s: "" }] }
+  case empty = { lu8: [], lu16: [], lu32: [], lu64: [], lu128: [], li8: [], li16: [], li32: [],
+    li64: [], li128: [], lf32: [], lf64: [], lb: [], ls: [], lby: [], arr: [0, 0, 0], lst: [] }
+}
+
+type Composite = {
+  inner: Inner, opt_s: option<string>, opt_u64: option<uint64>, opt_inner: option<Inner>,
+  m: map<string, uint32>, m_struct: map<string, Inner>, m_u64: map<uint64, string>,
+  color: Color, shape: Shape,
+}
+test Composite {
+  formats: wire(bytes)
+  case present = { inner: { n: 7, s: "in" }, opt_s: "x", opt_u64: 18446744073709551615,
+    opt_inner: { n: 1, s: "o" }, m: { "a": 1, "b": 2 }, m_struct: { "k": { n: 3, s: "v" } },
+    m_u64: { 18446744073709551615: "max" }, color: green, shape: named({ n: 4, s: "sq" }) }
+  case absent = { inner: { n: 0, s: "" }, opt_s: null, opt_u64: null, opt_inner: null,
+    m: {}, m_struct: {}, m_u64: {}, color: red, shape: empty }
+  case scalar_arm = { inner: { n: 0, s: "" }, opt_s: "", opt_u64: 0, opt_inner: null,
+    m: { "": 0 }, m_struct: {}, m_u64: { 0: "" }, color: blue, shape: circle(9) }
+}
+
+type Maps = {
+  mu8: map<string, uint8>, mu16: map<string, uint16>, mu32: map<string, uint32>,
+  mu64: map<string, uint64>, mu128: map<string, uint128>, mi8: map<string, int8>,
+  mi16: map<string, int16>, mi32: map<string, int32>, mi64: map<string, int64>,
+  mi128: map<string, int128>, mf32: map<string, float32>, mf64: map<string, float64>,
+  mb: map<string, bool>, ms: map<string, string>, mby: map<string, bytes>,
+}
+test Maps {
+  formats: wire(bytes)
+  case full = { mu8: { "a": 255 }, mu16: { "a": 65535 }, mu32: { "a": 4294967295 },
+    mu64: { "a": 18446744073709551615 }, mu128: { "a": 340282366920938463463374607431768211455 },
+    mi8: { "a": -128 }, mi16: { "a": -32768 }, mi32: { "a": -2147483648 },
+    mi64: { "a": -9223372036854775808 }, mi128: { "a": -170141183460469231731687303715884105728 },
+    mf32: { "a": 1.5 }, mf64: { "a": -2.0 }, mb: { "a": true, "b": false },
+    ms: { "a": "x", "": "" }, mby: { "a": [0xde, 0xad], "b": [] } }
+}

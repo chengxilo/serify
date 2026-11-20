@@ -26,6 +26,18 @@ defmodule WorkerLibTest do
     %{"rec" => %{"binary" => {fn _fm -> <<>> end, fn _data -> %{} end}}}
   end
 
+  # Every library decodes each wire value and encodes it back, and must give
+  # the value it came from.
+  test "the shared vectors round-trip" do
+    path = Path.join([__DIR__, "..", "..", "vectors", "vectors.json"])
+
+    for v <- path |> File.read!() |> Jason.decode!() do
+      schema = WorkerLib.parse_schema_fields(v["schema"])
+      out = v["data"] |> WorkerLib.decode_field_map(schema) |> WorkerLib.encode_field_map(schema)
+      assert out == v["data"], "#{v["name"]} did not round-trip"
+    end
+  end
+
   # ── resolve_registered ──────────────────────────────────────────────────
   #
   # The test a conformance run cannot replace. An unresolved (type, format) is

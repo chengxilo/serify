@@ -1,0 +1,939 @@
+[
+  {
+    "name": "composite/present",
+    "schema": [
+      {
+        "name": "inner",
+        "type": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "opt_s",
+        "type": "optional\u003cstring\u003e"
+      },
+      {
+        "name": "opt_u64",
+        "type": "optional\u003cuint64\u003e"
+      },
+      {
+        "name": "opt_inner",
+        "type": "optional\u003cstruct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "m",
+        "type": "map\u003cstring,uint32\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "m_struct",
+        "type": "map\u003cstring,struct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ],
+        "key_type": "string"
+      },
+      {
+        "name": "m_u64",
+        "type": "map\u003cuint64,string\u003e",
+        "key_type": "uint64"
+      },
+      {
+        "name": "color",
+        "type": "enum\u003cred,green,blue\u003e"
+      },
+      {
+        "name": "shape",
+        "type": "sum\u003cempty, circle: uint32, named: struct\u003e",
+        "variants": [
+          {
+            "name": "empty"
+          },
+          {
+            "name": "circle",
+            "payload": {
+              "name": "circle",
+              "type": "uint32"
+            }
+          },
+          {
+            "name": "named",
+            "payload": {
+              "name": "named",
+              "type": "struct",
+              "fields": [
+                {
+                  "name": "n",
+                  "type": "uint32"
+                },
+                {
+                  "name": "s",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "data": {
+      "color": "green",
+      "inner": {
+        "n": 7,
+        "s": "in"
+      },
+      "m": {
+        "a": 1,
+        "b": 2
+      },
+      "m_struct": {
+        "k": {
+          "n": 3,
+          "s": "v"
+        }
+      },
+      "m_u64": {
+        "18446744073709551615": "max"
+      },
+      "opt_inner": {
+        "n": 1,
+        "s": "o"
+      },
+      "opt_s": "x",
+      "opt_u64": "18446744073709551615",
+      "shape": {
+        "named": {
+          "n": 4,
+          "s": "sq"
+        }
+      }
+    }
+  },
+  {
+    "name": "composite/absent",
+    "schema": [
+      {
+        "name": "inner",
+        "type": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "opt_s",
+        "type": "optional\u003cstring\u003e"
+      },
+      {
+        "name": "opt_u64",
+        "type": "optional\u003cuint64\u003e"
+      },
+      {
+        "name": "opt_inner",
+        "type": "optional\u003cstruct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "m",
+        "type": "map\u003cstring,uint32\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "m_struct",
+        "type": "map\u003cstring,struct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ],
+        "key_type": "string"
+      },
+      {
+        "name": "m_u64",
+        "type": "map\u003cuint64,string\u003e",
+        "key_type": "uint64"
+      },
+      {
+        "name": "color",
+        "type": "enum\u003cred,green,blue\u003e"
+      },
+      {
+        "name": "shape",
+        "type": "sum\u003cempty, circle: uint32, named: struct\u003e",
+        "variants": [
+          {
+            "name": "empty"
+          },
+          {
+            "name": "circle",
+            "payload": {
+              "name": "circle",
+              "type": "uint32"
+            }
+          },
+          {
+            "name": "named",
+            "payload": {
+              "name": "named",
+              "type": "struct",
+              "fields": [
+                {
+                  "name": "n",
+                  "type": "uint32"
+                },
+                {
+                  "name": "s",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "data": {
+      "color": "red",
+      "inner": {
+        "n": 0,
+        "s": ""
+      },
+      "m": {},
+      "m_struct": {},
+      "m_u64": {},
+      "opt_inner": null,
+      "opt_s": null,
+      "opt_u64": null,
+      "shape": {
+        "empty": null
+      }
+    }
+  },
+  {
+    "name": "composite/scalar_arm",
+    "schema": [
+      {
+        "name": "inner",
+        "type": "struct",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "opt_s",
+        "type": "optional\u003cstring\u003e"
+      },
+      {
+        "name": "opt_u64",
+        "type": "optional\u003cuint64\u003e"
+      },
+      {
+        "name": "opt_inner",
+        "type": "optional\u003cstruct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      },
+      {
+        "name": "m",
+        "type": "map\u003cstring,uint32\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "m_struct",
+        "type": "map\u003cstring,struct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ],
+        "key_type": "string"
+      },
+      {
+        "name": "m_u64",
+        "type": "map\u003cuint64,string\u003e",
+        "key_type": "uint64"
+      },
+      {
+        "name": "color",
+        "type": "enum\u003cred,green,blue\u003e"
+      },
+      {
+        "name": "shape",
+        "type": "sum\u003cempty, circle: uint32, named: struct\u003e",
+        "variants": [
+          {
+            "name": "empty"
+          },
+          {
+            "name": "circle",
+            "payload": {
+              "name": "circle",
+              "type": "uint32"
+            }
+          },
+          {
+            "name": "named",
+            "payload": {
+              "name": "named",
+              "type": "struct",
+              "fields": [
+                {
+                  "name": "n",
+                  "type": "uint32"
+                },
+                {
+                  "name": "s",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "data": {
+      "color": "blue",
+      "inner": {
+        "n": 0,
+        "s": ""
+      },
+      "m": {
+        "": 0
+      },
+      "m_struct": {},
+      "m_u64": {
+        "0": ""
+      },
+      "opt_inner": null,
+      "opt_s": "",
+      "opt_u64": "0",
+      "shape": {
+        "circle": 9
+      }
+    }
+  },
+  {
+    "name": "lists/full",
+    "schema": [
+      {
+        "name": "lu8",
+        "type": "list\u003cuint8\u003e"
+      },
+      {
+        "name": "lu16",
+        "type": "list\u003cuint16\u003e"
+      },
+      {
+        "name": "lu32",
+        "type": "list\u003cuint32\u003e"
+      },
+      {
+        "name": "lu64",
+        "type": "list\u003cuint64\u003e"
+      },
+      {
+        "name": "lu128",
+        "type": "list\u003cuint128\u003e"
+      },
+      {
+        "name": "li8",
+        "type": "list\u003cint8\u003e"
+      },
+      {
+        "name": "li16",
+        "type": "list\u003cint16\u003e"
+      },
+      {
+        "name": "li32",
+        "type": "list\u003cint32\u003e"
+      },
+      {
+        "name": "li64",
+        "type": "list\u003cint64\u003e"
+      },
+      {
+        "name": "li128",
+        "type": "list\u003cint128\u003e"
+      },
+      {
+        "name": "lf32",
+        "type": "list\u003cfloat32\u003e"
+      },
+      {
+        "name": "lf64",
+        "type": "list\u003cfloat64\u003e"
+      },
+      {
+        "name": "lb",
+        "type": "list\u003cbool\u003e"
+      },
+      {
+        "name": "ls",
+        "type": "list\u003cstring\u003e"
+      },
+      {
+        "name": "lby",
+        "type": "list\u003cbytes\u003e"
+      },
+      {
+        "name": "arr",
+        "type": "array\u003cuint32,3\u003e"
+      },
+      {
+        "name": "lst",
+        "type": "list\u003cstruct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      }
+    ],
+    "data": {
+      "arr": [
+        1,
+        2,
+        3
+      ],
+      "lb": [
+        true,
+        false
+      ],
+      "lby": [
+        "dead",
+        ""
+      ],
+      "lf32": [
+        "0000c03f",
+        "000000c0"
+      ],
+      "lf64": [
+        "000000000000e03f",
+        "0000000000000080"
+      ],
+      "li128": [
+        "-170141183460469231731687303715884105728",
+        "170141183460469231731687303715884105727"
+      ],
+      "li16": [
+        -32768,
+        32767
+      ],
+      "li32": [
+        -2147483648,
+        2147483647
+      ],
+      "li64": [
+        "-9223372036854775808",
+        "9223372036854775807"
+      ],
+      "li8": [
+        -128,
+        127
+      ],
+      "ls": [
+        "a",
+        ""
+      ],
+      "lst": [
+        {
+          "n": 1,
+          "s": "x"
+        },
+        {
+          "n": 2,
+          "s": ""
+        }
+      ],
+      "lu128": [
+        "0",
+        "340282366920938463463374607431768211455"
+      ],
+      "lu16": [
+        0,
+        65535
+      ],
+      "lu32": [
+        0,
+        4294967295
+      ],
+      "lu64": [
+        "0",
+        "18446744073709551615"
+      ],
+      "lu8": [
+        0,
+        255
+      ]
+    }
+  },
+  {
+    "name": "lists/empty",
+    "schema": [
+      {
+        "name": "lu8",
+        "type": "list\u003cuint8\u003e"
+      },
+      {
+        "name": "lu16",
+        "type": "list\u003cuint16\u003e"
+      },
+      {
+        "name": "lu32",
+        "type": "list\u003cuint32\u003e"
+      },
+      {
+        "name": "lu64",
+        "type": "list\u003cuint64\u003e"
+      },
+      {
+        "name": "lu128",
+        "type": "list\u003cuint128\u003e"
+      },
+      {
+        "name": "li8",
+        "type": "list\u003cint8\u003e"
+      },
+      {
+        "name": "li16",
+        "type": "list\u003cint16\u003e"
+      },
+      {
+        "name": "li32",
+        "type": "list\u003cint32\u003e"
+      },
+      {
+        "name": "li64",
+        "type": "list\u003cint64\u003e"
+      },
+      {
+        "name": "li128",
+        "type": "list\u003cint128\u003e"
+      },
+      {
+        "name": "lf32",
+        "type": "list\u003cfloat32\u003e"
+      },
+      {
+        "name": "lf64",
+        "type": "list\u003cfloat64\u003e"
+      },
+      {
+        "name": "lb",
+        "type": "list\u003cbool\u003e"
+      },
+      {
+        "name": "ls",
+        "type": "list\u003cstring\u003e"
+      },
+      {
+        "name": "lby",
+        "type": "list\u003cbytes\u003e"
+      },
+      {
+        "name": "arr",
+        "type": "array\u003cuint32,3\u003e"
+      },
+      {
+        "name": "lst",
+        "type": "list\u003cstruct\u003e",
+        "fields": [
+          {
+            "name": "n",
+            "type": "uint32"
+          },
+          {
+            "name": "s",
+            "type": "string"
+          }
+        ]
+      }
+    ],
+    "data": {
+      "arr": [
+        0,
+        0,
+        0
+      ],
+      "lb": [],
+      "lby": [],
+      "lf32": [],
+      "lf64": [],
+      "li128": [],
+      "li16": [],
+      "li32": [],
+      "li64": [],
+      "li8": [],
+      "ls": [],
+      "lst": [],
+      "lu128": [],
+      "lu16": [],
+      "lu32": [],
+      "lu64": [],
+      "lu8": []
+    }
+  },
+  {
+    "name": "maps/full",
+    "schema": [
+      {
+        "name": "mu8",
+        "type": "map\u003cstring,uint8\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mu16",
+        "type": "map\u003cstring,uint16\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mu32",
+        "type": "map\u003cstring,uint32\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mu64",
+        "type": "map\u003cstring,uint64\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mu128",
+        "type": "map\u003cstring,uint128\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mi8",
+        "type": "map\u003cstring,int8\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mi16",
+        "type": "map\u003cstring,int16\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mi32",
+        "type": "map\u003cstring,int32\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mi64",
+        "type": "map\u003cstring,int64\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mi128",
+        "type": "map\u003cstring,int128\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mf32",
+        "type": "map\u003cstring,float32\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mf64",
+        "type": "map\u003cstring,float64\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mb",
+        "type": "map\u003cstring,bool\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "ms",
+        "type": "map\u003cstring,string\u003e",
+        "key_type": "string"
+      },
+      {
+        "name": "mby",
+        "type": "map\u003cstring,bytes\u003e",
+        "key_type": "string"
+      }
+    ],
+    "data": {
+      "mb": {
+        "a": true,
+        "b": false
+      },
+      "mby": {
+        "a": "dead",
+        "b": ""
+      },
+      "mf32": {
+        "a": "0000c03f"
+      },
+      "mf64": {
+        "a": "00000000000000c0"
+      },
+      "mi128": {
+        "a": "-170141183460469231731687303715884105728"
+      },
+      "mi16": {
+        "a": -32768
+      },
+      "mi32": {
+        "a": -2147483648
+      },
+      "mi64": {
+        "a": "-9223372036854775808"
+      },
+      "mi8": {
+        "a": -128
+      },
+      "ms": {
+        "": "",
+        "a": "x"
+      },
+      "mu128": {
+        "a": "340282366920938463463374607431768211455"
+      },
+      "mu16": {
+        "a": 65535
+      },
+      "mu32": {
+        "a": 4294967295
+      },
+      "mu64": {
+        "a": "18446744073709551615"
+      },
+      "mu8": {
+        "a": 255
+      }
+    }
+  },
+  {
+    "name": "scalars/max",
+    "schema": [
+      {
+        "name": "u8",
+        "type": "uint8"
+      },
+      {
+        "name": "u16",
+        "type": "uint16"
+      },
+      {
+        "name": "u32",
+        "type": "uint32"
+      },
+      {
+        "name": "u64",
+        "type": "uint64"
+      },
+      {
+        "name": "u128",
+        "type": "uint128"
+      },
+      {
+        "name": "i8",
+        "type": "int8"
+      },
+      {
+        "name": "i16",
+        "type": "int16"
+      },
+      {
+        "name": "i32",
+        "type": "int32"
+      },
+      {
+        "name": "i64",
+        "type": "int64"
+      },
+      {
+        "name": "i128",
+        "type": "int128"
+      },
+      {
+        "name": "f32",
+        "type": "float32"
+      },
+      {
+        "name": "f64",
+        "type": "float64"
+      },
+      {
+        "name": "b",
+        "type": "bool"
+      },
+      {
+        "name": "s",
+        "type": "string"
+      },
+      {
+        "name": "by",
+        "type": "bytes"
+      }
+    ],
+    "data": {
+      "b": true,
+      "by": "00ff",
+      "f32": "0000c03f",
+      "f64": "0000000000000080",
+      "i128": "170141183460469231731687303715884105727",
+      "i16": 32767,
+      "i32": 2147483647,
+      "i64": "9223372036854775807",
+      "i8": 127,
+      "s": "中文😉 \"\\ \u0000",
+      "u128": "340282366920938463463374607431768211455",
+      "u16": 65535,
+      "u32": 4294967295,
+      "u64": "18446744073709551615",
+      "u8": 255
+    }
+  },
+  {
+    "name": "scalars/min",
+    "schema": [
+      {
+        "name": "u8",
+        "type": "uint8"
+      },
+      {
+        "name": "u16",
+        "type": "uint16"
+      },
+      {
+        "name": "u32",
+        "type": "uint32"
+      },
+      {
+        "name": "u64",
+        "type": "uint64"
+      },
+      {
+        "name": "u128",
+        "type": "uint128"
+      },
+      {
+        "name": "i8",
+        "type": "int8"
+      },
+      {
+        "name": "i16",
+        "type": "int16"
+      },
+      {
+        "name": "i32",
+        "type": "int32"
+      },
+      {
+        "name": "i64",
+        "type": "int64"
+      },
+      {
+        "name": "i128",
+        "type": "int128"
+      },
+      {
+        "name": "f32",
+        "type": "float32"
+      },
+      {
+        "name": "f64",
+        "type": "float64"
+      },
+      {
+        "name": "b",
+        "type": "bool"
+      },
+      {
+        "name": "s",
+        "type": "string"
+      },
+      {
+        "name": "by",
+        "type": "bytes"
+      }
+    ],
+    "data": {
+      "b": false,
+      "by": "",
+      "f32": "00000000",
+      "f64": "6957148b0abf0540",
+      "i128": "-170141183460469231731687303715884105728",
+      "i16": -32768,
+      "i32": -2147483648,
+      "i64": "-9223372036854775808",
+      "i8": -128,
+      "s": "",
+      "u128": "0",
+      "u16": 0,
+      "u32": 0,
+      "u64": "0",
+      "u8": 0
+    }
+  }
+]
