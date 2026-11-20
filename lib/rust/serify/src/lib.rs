@@ -1345,10 +1345,7 @@ pub fn run_suite(suite: Suite) {
     let mut out = std::io::BufWriter::new(stdout.lock());
     let mut schema: Vec<SchemaField> = Vec::new();
 
-    // Active state set by bind.
-    let mut active_type = String::new();
-    let mut active_format = String::new();
-    let mut bound = false;
+    let mut active: Option<&Format> = None;
     let mut audit_enabled = false;
 
     for line in stdin.lock().lines() {
@@ -1397,51 +1394,31 @@ pub fn run_suite(suite: Suite) {
                         "error": "bind requires a \"type\" field"}));
                     continue;
                 }
-                if !suite.types.contains_key(type_name) {
-                    bound = false;
-                    active_type.clear();
-                    active_format.clear();
-                    emit!(json!({"op": "bind", "status": "SKIPPED"}));
-                    continue;
-                }
-                let t = suite.types.get(type_name).unwrap();
-
                 if format_name.is_empty() {
                     emit!(json!({"op": "bind", "status": "ERROR",
                         "error": "bind requires a \"format\" field"}));
                     continue;
                 }
-                if !t.formats.contains_key(format_name) {
-                    bound = false;
-                    active_type.clear();
-                    active_format.clear();
+                active = suite
+                    .types
+                    .get(type_name)
+                    .and_then(|t| t.formats.get(format_name));
+                if active.is_none() {
                     emit!(json!({"op": "bind", "status": "SKIPPED"}));
                     continue;
                 }
-
-                active_type = type_name.to_string();
-                active_format = format_name.to_string();
-                bound = true;
                 audit_enabled = msg["audit"].as_bool().unwrap_or(false);
 
                 emit!(json!({"op": "bind", "status": "OK"}));
             }
 
             "serialize" => {
-                if !bound {
+                let Some(fmt) = active else {
                     emit!(json!({"id": id, "op": "serialize", "status": "ERROR",
                         "error": "no format configured (call bind first)"}));
                     continue;
-                }
+                };
                 let result = (|| -> Result<(String, Option<Value>), String> {
-                    let t = suite
-                        .types
-                        .get(&active_type)
-                        .ok_or_else(|| format!("unknown type {:?}", active_type))?;
-                    let fmt = t
-                        .formats
-                        .get(&active_format)
-                        .ok_or_else(|| format!("unknown format {:?}", active_format))?;
                     let ser = fmt
                         .serializer
                         .as_ref()
@@ -1521,20 +1498,12 @@ pub fn run_suite(suite: Suite) {
             }
 
             "deserialize" => {
-                if !bound {
+                let Some(fmt) = active else {
                     emit!(json!({"id": id, "op": "deserialize", "status": "ERROR",
                         "error": "no format configured (call bind first)"}));
                     continue;
-                }
+                };
                 let result = (|| -> Result<(Value, Option<Value>), String> {
-                    let t = suite
-                        .types
-                        .get(&active_type)
-                        .ok_or_else(|| format!("unknown type {:?}", active_type))?;
-                    let fmt = t
-                        .formats
-                        .get(&active_format)
-                        .ok_or_else(|| format!("unknown format {:?}", active_format))?;
                     let des = fmt
                         .deserializer
                         .as_ref()
