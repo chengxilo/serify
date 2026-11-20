@@ -1,5 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-build: mix deps.get && mix escript.build
-run: ./worker

@@ -1,5 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-build: dotnet build -c Release
-run: dotnet run -c Release

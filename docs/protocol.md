@@ -391,10 +391,10 @@ first-class:
 | canonical over maps — its spec fixes entry order | `oracle: bytes` | sorts, explicitly, and every worker agrees byte-for-byte |
 | not canonical — entry order is free | `oracle: semantic` | emits its own map's order and never sorts |
 
-`test/cases/happy/all_types` carries the same data under both: `binary` and
-`json` are canonical and sorted; `binary_unordered` is the identical layout with
-the sort removed. Flipping the latter to `bytes` fails across the languages
-immediately, which is what makes the pair a check on the oracles themselves.
+`examples/appdata` uses both: `ledger`'s `binary` is canonical (`bytes`), while
+`customer` and `order` hold maps and leave their order free (`semantic`). The
+verdicts themselves — bytes that differ but decode alike fail under `bytes` and
+pass under `semantic` — are pinned by the runner's own tests in `internal/orch`.
 
 **serify no longer imposes a collation.** It used to: the `bytes` oracle
 demanded *ascending by the key's UTF-8 bytes* for every map, everywhere. That

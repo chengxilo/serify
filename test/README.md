@@ -23,14 +23,15 @@ test/
 
 | Directory | Purpose |
 |-----------|---------|
-| `cases/happy/` | Correct workers for the happy path (`all_types`) |
 | `cases/wrong/` | Deliberately-faulty workers (see below) |
 | `cases/invalid_schema/` | Type with no `formats:` — exercises config validation |
 | `cases/audit/` | Audit meta-fixture (clean, mutating, zero-copy, unstable formats) |
 
-All four fixtures carry a worker in **every one of the nine languages**, and
+`wrong` and `audit` carry a worker in **every one of the nine languages**, and
 `requireWorkers` treats a missing toolchain as a failure rather than a skip — so
-these tests need the full toolchain set, not just go and cargo.
+these tests need the full toolchain set, not just go and cargo. The CLI tests
+exercise the runner, not the libraries, so they drive the Go and Rust workers of
+`examples/appdata`; `examples/appdata/test` holds all nine to that suite.
 
 ## Fault formats (wrong worker)
 

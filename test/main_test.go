@@ -20,7 +20,7 @@ type Case struct {
 	langs []string
 }
 
-// NewCase create a Case instance.
+// NewCase returns the fixture in test/cases/<name>.
 func NewCase(name string, langs ...string) Case {
 	return Case{
 		path:  filepath.Join(testutil.RepoRoot(), "test", "cases", name),
@@ -75,7 +75,13 @@ func (c Case) runArgs(ref, casesDir string, extra ...string) []string {
 }
 
 var (
-	happy         = NewCase("happy", lang.All...)
+	// The CLI tests exercise the runner, not the libraries, so the shared
+	// example suite with two of its workers is enough; examples/appdata/test
+	// holds all nine to it.
+	appdata = Case{
+		path:  filepath.Join(testutil.RepoRoot(), "examples", "appdata"),
+		langs: []string{lang.Go, lang.Rust},
+	}
 	wrong         = NewCase("wrong", lang.All...)
 	audit         = NewCase("audit", lang.All...)
 	invalidSchema = NewCase("invalid_schema", lang.Go, lang.Rust)
@@ -96,7 +102,7 @@ func requireWorkers(t *testing.T, langs ...string) {
 
 func TestMain(m *testing.M) {
 	var workers []testutil.Worker
-	workers = append(workers, happy.Workers()...)
+	workers = append(workers, appdata.Workers()...)
 	workers = append(workers, wrong.Workers()...)
 	workers = append(workers, invalidSchema.Workers()...)
 	workers = append(workers, audit.Workers()...)

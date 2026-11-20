@@ -1,5 +1,0 @@
-# Copyright 2026 Chengxi Luo
-# SPDX-License-Identifier: Apache-2.0
-
-build: npm install && npx tsc -p node_modules/@chengxilo/serify && npx tsc
-run: node dist/worker.js
