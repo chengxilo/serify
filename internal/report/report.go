@@ -10,33 +10,35 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/fatih/color"
 
 	"github.com/chengxilo/serify/internal/cmp"
 )
 
+// Status is the outcome of one result cell.
 type Status string
 
 const (
-	StatusPass    Status = "PASS"
-	StatusFail    Status = "FAIL"
-	StatusXFail   Status = "XFAIL"
-	StatusXPass   Status = "XPASS"
-	StatusSkip    Status = "SKIP"
-	StatusError   Status = "ERROR"
-	StatusWarn    Status = "WARN"
-	StatusUnknown Status = "UNKNOWN"
+	StatusPass  Status = "PASS"
+	StatusFail  Status = "FAIL"
+	StatusXFail Status = "XFAIL"
+	StatusXPass Status = "XPASS"
+	StatusSkip  Status = "SKIP"
+	StatusError Status = "ERROR"
+	StatusWarn  Status = "WARN"
 
 	// StatusGap is coverage a worker declared it cannot give, with the reason,
-	// in the suite's gaps/<lang>.yaml. It does not fail the run, and it is
+	// in a `gaps` block of the suite. It does not fail the run, and it is
 	// tallied apart from PASS so a declared gap never reads as coverage.
 	StatusGap Status = "GAP"
 )
+
+var statuses = []Status{
+	StatusPass, StatusFail, StatusXFail, StatusXPass, StatusSkip, StatusError, StatusWarn, StatusGap,
+}
 
 // sectionRuleWidth is the width of the "-----" rule under the FAILURES and
 // WARNINGS headings.
@@ -75,6 +77,8 @@ type Report struct {
 	OutputFmt string
 }
 
+// New returns an empty report over langs and testIDs, printed as outputFmt
+// (table, json or junit).
 func New(langs, testIDs []string, outputFmt string) *Report {
 	return &Report{
 		Languages: langs,
@@ -84,6 +88,8 @@ func New(langs, testIDs []string, outputFmt string) *Report {
 	}
 }
 
+// Add records res, replacing any earlier result for the same test, language
+// and operation. It is safe for concurrent use.
 func (r *Report) Add(res Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -110,15 +116,17 @@ func (r *Report) Add(res Result) {
 	}
 }
 
-func (r *Report) Print() {
+// Print writes the report to stdout in its output format.
+func (r *Report) Print() error {
 	switch r.OutputFmt {
-	case "junit":
-		r.printJUnit()
+	case "table":
+		return r.printTable()
 	case "json":
-		r.printJSON()
-	default:
-		r.printTable()
+		return r.printJSON()
+	case "junit":
+		return r.printJUnit()
 	}
+	return fmt.Errorf("unknown output format %q (formats: table, json, junit)", r.OutputFmt)
 }
 
 var (
@@ -151,17 +159,18 @@ func statusColored(s Status) string {
 	case StatusError:
 		return errColor.Sprint(StatusError)
 	}
-	return errColor.Sprint(StatusUnknown)
+	panic(fmt.Sprintf("statusColored: unknown status %q", s))
 }
 
 //nolint:gocognit // prints the failure and warning sections, then tallies every status
-func (r *Report) printTable() {
+func (r *Report) printTable() error {
 	records, err := r.Records()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to get records from report: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	_ = RenderTable(os.Stdout, records)
+	if err := RenderTable(os.Stdout, records); err != nil {
+		return err
+	}
 
 	if len(r.Failures) > 0 {
 		fmt.Println()
@@ -193,7 +202,7 @@ func (r *Report) printTable() {
 
 	if gaps := r.gapLines(); len(gaps) > 0 {
 		fmt.Println()
-		fmt.Println(gapColor.Sprint("GAPS (declared in gaps/<lang>.yaml, not compared):"))
+		fmt.Println(gapColor.Sprint("GAPS (declared in gaps blocks, not compared):"))
 		fmt.Println(strings.Repeat("-", sectionRuleWidth))
 		for _, g := range gaps {
 			fmt.Println(g)
@@ -246,6 +255,7 @@ func (r *Report) printTable() {
 		passColor.Sprintf("PASSED: %d", pass),
 		exitStr,
 	)
+	return nil
 }
 
 // gapLines lists each declared gap once per language, type and reason, in
@@ -300,10 +310,11 @@ func (r *Report) unimplementedTypes() []string {
 			out = append(out, typ)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
+// Success reports whether the run recorded no FAIL or ERROR.
 func (r *Report) Success() bool {
 	return len(r.Failures) == 0
 }
@@ -317,14 +328,12 @@ type junitSuite struct {
 	Name     string      `xml:"name,attr"`
 	Tests    int         `xml:"tests,attr"`
 	Failures int         `xml:"failures,attr"`
-	Time     float64     `xml:"time,attr"`
 	Cases    []junitCase `xml:"testcase"`
 }
 
 type junitCase struct {
 	Name      string     `xml:"name,attr"`
 	Classname string     `xml:"classname,attr"`
-	Time      float64    `xml:"time,attr"`
 	Failure   *junitFail `xml:"failure,omitempty"`
 	Skipped   *junitSkip `xml:"skipped,omitempty"`
 }
@@ -336,48 +345,45 @@ type junitFail struct {
 
 type junitSkip struct{}
 
-func (r *Report) printJSON() {
+func (r *Report) printJSON() error {
 	records, err := r.Records()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to get records from report: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(records); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to encode JSON: %v\n", err)
-		os.Exit(1)
-	}
+	return enc.Encode(records)
 }
 
-func (r *Report) printJUnit() {
+func (r *Report) printJUnit() error {
 	suites := junitSuites{}
 	for _, lang := range r.Languages {
 		suite := junitSuite{Name: lang}
 		for _, tid := range r.TestIDs {
-			for _, Operation := range []string{OpSerialize, OpDeserialize} {
-				suite.Tests++
-				tc := junitCase{
-					Name:      fmt.Sprintf("%s/%s", tid, Operation),
-					Classname: lang,
-					Time:      float64(time.Millisecond) / float64(time.Second),
+			for _, op := range []string{OpSerialize, OpDeserialize} {
+				res, ok := r.Results[tid][lang][op]
+				if !ok {
+					return fmt.Errorf("no %s result for %s in %s", op, tid, lang)
 				}
-				res, ok := r.Results[tid][lang][Operation]
-				if ok {
-					switch res.Status {
-					case StatusFail, StatusError:
-						suite.Failures++
-						tc.Failure = &junitFail{Message: string(res.Status), Text: res.Detail}
-					case StatusSkip, StatusXFail, StatusGap:
-						tc.Skipped = &junitSkip{}
-					case StatusPass, StatusXPass, StatusWarn:
-					}
+				suite.Tests++
+				tc := junitCase{Name: tid + "/" + op, Classname: lang}
+				switch res.Status {
+				case StatusFail, StatusError:
+					suite.Failures++
+					tc.Failure = &junitFail{Message: string(res.Status), Text: res.Detail}
+				case StatusSkip, StatusXFail, StatusGap:
+					tc.Skipped = &junitSkip{}
+				case StatusPass, StatusXPass, StatusWarn:
 				}
 				suite.Cases = append(suite.Cases, tc)
 			}
 		}
 		suites.Suites = append(suites.Suites, suite)
 	}
-	out, _ := xml.MarshalIndent(suites, "", "  ")
+	out, err := xml.MarshalIndent(suites, "", "  ")
+	if err != nil {
+		return err
+	}
 	fmt.Println(xml.Header + string(out))
+	return nil
 }

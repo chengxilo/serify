@@ -11,21 +11,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-
 	"io"
 	"math"
-	"strconv"
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
-// scannerBufSize is the initial and max token buffer for the NDJSON scanner (4 MB).
+// scannerBufSize bounds one NDJSON response line.
 const scannerBufSize = 4 * 1024 * 1024
 
 // Op is the wire-format operation name used in the "op" field.
 type Op string
 
+// The operations a request names.
 const (
 	OpPing        Op = "ping"
 	OpBind        Op = "bind"
@@ -37,6 +36,7 @@ const (
 // Status is the wire-format status code returned in worker responses.
 type Status string
 
+// The statuses a worker answers with.
 const (
 	StatusOK      Status = "OK"
 	StatusError   Status = "ERROR"
@@ -51,7 +51,7 @@ const ProtocolVersion = 2
 // PingRequest is the startup health check. It names no type and carries no
 // schema: it only asks whether the worker is up and which protocol it speaks.
 type PingRequest struct {
-	Op Op `json:"op"` // "ping"
+	Op Op `json:"op"`
 }
 
 // BindRequest points the worker at one (type, format) and its schema. The
@@ -72,7 +72,7 @@ type SchemaField struct {
 	Fields   []SchemaField     `json:"fields,omitempty"`   // nested schema for struct / map<K,struct>
 	KeyType  string            `json:"key_type,omitempty"` // map key type, e.g. "string"
 	Variants []SchemaVariant   `json:"variants,omitempty"` // for sum<...>
-	Tags     map[string]string `json:"tags,omitempty"`     // metadata forwarded from cases.yaml
+	Tags     map[string]string `json:"tags,omitempty"`
 }
 
 // SchemaVariant is one arm of a sum on the wire: a tag and its payload schema
@@ -82,48 +82,75 @@ type SchemaVariant struct {
 	Payload *SchemaField `json:"payload,omitempty"`
 }
 
+// SerializeRequest asks the worker to serialize one case's encoded data.
 type SerializeRequest struct {
 	ID   string         `json:"id"`
-	Op   Op             `json:"op"` // "serialize"
+	Op   Op             `json:"op"`
 	Data map[string]any `json:"data"`
 }
 
+// DeserializeRequest asks the worker to deserialize hex-encoded bytes.
 type DeserializeRequest struct {
 	ID  string `json:"id"`
-	Op  Op     `json:"op"` // "deserialize"
+	Op  Op     `json:"op"`
 	Hex string `json:"hex"`
 }
 
-type ExitRequest struct {
-	Op Op `json:"op"` // "exit"
+// CaseRequest is a request about one case. Its response must echo both the id
+// and the op: a case's serialize and deserialize share an id.
+type CaseRequest interface {
+	RequestID() string
+	RequestOp() Op
 }
 
-// Constructors stamp each request with its own op so callers never spell one.
+// RequestID implements CaseRequest.
+func (r SerializeRequest) RequestID() string { return r.ID }
 
+// RequestOp implements CaseRequest.
+func (r SerializeRequest) RequestOp() Op { return r.Op }
+
+// RequestID implements CaseRequest.
+func (r DeserializeRequest) RequestID() string { return r.ID }
+
+// RequestOp implements CaseRequest.
+func (r DeserializeRequest) RequestOp() Op { return r.Op }
+
+// ExitRequest asks the worker to exit.
+type ExitRequest struct {
+	Op Op `json:"op"`
+}
+
+// NewPingRequest returns a ping request.
 func NewPingRequest() PingRequest {
 	return PingRequest{Op: OpPing}
 }
 
+// NewBindRequest returns a bind request for one (type, format) and its schema.
 func NewBindRequest(schema []SchemaField, typ, format string, audit bool) BindRequest {
 	return BindRequest{Op: OpBind, Schema: schema, Type: typ, Format: format, Audit: audit}
 }
 
+// NewSerializeRequest returns a serialize request for one case.
 func NewSerializeRequest(id string, data map[string]any) SerializeRequest {
 	return SerializeRequest{Op: OpSerialize, ID: id, Data: data}
 }
 
+// NewDeserializeRequest returns a deserialize request for hex-encoded bytes.
 func NewDeserializeRequest(id, hex string) DeserializeRequest {
 	return DeserializeRequest{Op: OpDeserialize, ID: id, Hex: hex}
 }
 
+// NewExitRequest returns an exit request.
 func NewExitRequest() ExitRequest {
 	return ExitRequest{Op: OpExit}
 }
 
+// Response is any worker response; which fields are set depends on Op and
+// Status.
 type Response struct {
 	ID     string `json:"id"`
 	Op     Op     `json:"op"`
-	Status Status `json:"status"` // OK, ERROR, SKIPPED
+	Status Status `json:"status"`
 
 	Hex  string         `json:"hex,omitempty"`
 	Data map[string]any `json:"data,omitempty"`
@@ -152,6 +179,7 @@ type AuditReport struct {
 // Writer writes NDJSON messages to a writer (worker stdin).
 type Writer struct{ w io.Writer }
 
+// NewWriter returns a Writer that writes to w.
 func NewWriter(w io.Writer) *Writer { return &Writer{w: w} }
 
 // Write emits one NDJSON message. It deliberately avoids json.Marshal, whose
@@ -160,7 +188,7 @@ func NewWriter(w io.Writer) *Writer { return &Writer{w: w} }
 // and silently match no schema type.
 func (w *Writer) Write(v any) error {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf) // Encode already appends the newline NDJSON needs
+	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		return err
@@ -172,12 +200,14 @@ func (w *Writer) Write(v any) error {
 // Reader reads NDJSON responses from a reader (worker stdout).
 type Reader struct{ s *bufio.Scanner }
 
+// NewReader returns a Reader that reads from r.
 func NewReader(r io.Reader) *Reader {
 	s := bufio.NewScanner(r)
 	s.Buffer(make([]byte, scannerBufSize), scannerBufSize)
 	return &Reader{s: s}
 }
 
+// Read returns the next response, or io.EOF once the worker closed its stdout.
 func (r *Reader) Read() (*Response, error) {
 	if !r.s.Scan() {
 		if err := r.s.Err(); err != nil {
@@ -201,8 +231,9 @@ func findVariant(vs []conf.Variant, tag string) *conf.Variant {
 	return nil
 }
 
-// EncodeData converts raw test-case data values into wire-safe representations
-// (u64/u128 → decimal string, f32/f64 → IEEE 754 LE hex, struct → nested map).
+// EncodeData converts case data, as conf decodes it, into its wire form:
+// 64/128-bit integers become decimal strings, floats IEEE-754 little-endian
+// hex and bytes hex.
 func EncodeData(data map[string]any, schema []conf.Field) (map[string]any, error) {
 	out := make(map[string]any, len(data))
 	fieldTypes := make(map[string]conf.Field, len(schema))
@@ -227,9 +258,9 @@ func EncodeData(data map[string]any, schema []conf.Field) (map[string]any, error
 func encodeValue(v any, ft conf.FieldType) (any, error) {
 	switch ft.Base {
 	case kind.Float32:
-		f, err := toFloat64(v)
-		if err != nil {
-			return nil, err
+		f, ok := v.(float64)
+		if !ok {
+			return nil, fmt.Errorf("expected a float, got %T", v)
 		}
 		bits := math.Float32bits(float32(f))
 		var b [4]byte
@@ -237,9 +268,9 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		return hex.EncodeToString(b[:]), nil
 
 	case kind.Float64:
-		f, err := toFloat64(v)
-		if err != nil {
-			return nil, err
+		f, ok := v.(float64)
+		if !ok {
+			return nil, fmt.Errorf("expected a float, got %T", v)
 		}
 		bits := math.Float64bits(f)
 		var b [8]byte
@@ -247,16 +278,14 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		return hex.EncodeToString(b[:]), nil
 
 	case kind.Uint64, kind.Int64, kind.Uint128, kind.Int128:
-		// 64/128-bit integers travel as decimal strings to survive JSON.
+		// A JSON number is a float64 to most parsers, which cannot hold these.
 		return fmt.Sprintf("%v", v), nil
 
 	case kind.Bytes:
-		// Authored as a byte array ([0xde, 0xad, ...] or [222, 173, ...]); a hex
-		// string is also accepted. Travels to workers as hex either way.
 		return encodeBytes(v)
 
 	case kind.Struct:
-		obj, ok := toStringMap(v)
+		obj, ok := v.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("expected object for struct, got %T", v)
 		}
@@ -276,12 +305,12 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 
 	case kind.Optional:
 		if v == nil {
-			return nil, nil //nolint:nilnil // sentinel error not appropriate: EncodeData callers check err != nil
+			return nil, nil //nolint:nilnil // a none travels as JSON null
 		}
 		return encodeValue(v, *ft.Elem)
 
 	case kind.List, kind.Array:
-		arr, ok := toSlice(v)
+		arr, ok := v.([]any)
 		if !ok {
 			return nil, fmt.Errorf("expected %s, got %T", ft.Base, v)
 		}
@@ -299,7 +328,7 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		return out, nil
 
 	case kind.Map:
-		obj, ok := toStringMap(v)
+		obj, ok := v.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("expected object for map, got %T", v)
 		}
@@ -316,7 +345,7 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 	case kind.Enum:
 		// The variant name travels as a string; the schema carries the variant list
 		// so the worker can map it onto whatever its byte layout uses (typically an
-		// ordinal). conf.validate has already checked the name is a declared one.
+		// ordinal).
 		s, ok := v.(string)
 		if !ok {
 			return nil, fmt.Errorf("expected a string enum variant, got %T", v)
@@ -326,9 +355,9 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 	case kind.Sum:
 		// A variant travels as a single-key map {tag: encoded_payload}; the
 		// payload is encoded per that variant's type (nil for a unit variant).
-		obj, ok := toStringMap(v)
+		obj, ok := v.(map[string]any)
 		if !ok || len(obj) != 1 {
-			return nil, fmt.Errorf("expected a single-key object for a sum, got %T", v)
+			return nil, fmt.Errorf("expected a single-key object for a sum, got %v", v)
 		}
 		for tag, payload := range obj {
 			variant := findVariant(ft.Variants, tag)
@@ -344,25 +373,24 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 			}
 			return map[string]any{tag: enc}, nil
 		}
-		return nil, fmt.Errorf("empty sum value")
+		panic("unreachable: a single-key map yields one entry")
 
 	default:
-		// u8, u16, u32, i8..i32, bool, string, bytes - pass through
+		// 8- to 32-bit integers, bool and string travel as they are.
 		return v, nil
 	}
 }
 
-// encodeBytes turns an authored bytes value into the wire hex string. The
-// primary form is a byte array (`[0xde, 0xad, ...]` or `[222, 173, ...]`); a hex
-// string is also accepted.
+// encodeBytes turns a bytes value into the wire hex string. conf decodes a hex
+// literal to its hex digits and a list literal to a list of ints.
 func encodeBytes(v any) (any, error) {
 	switch x := v.(type) {
 	case string:
-		return x, nil // already hex
+		return x, nil
 	case []any:
 		b := make([]byte, len(x))
 		for i, e := range x {
-			n, ok := toInt(e)
+			n, ok := e.(int)
 			if !ok || n < 0 || n > 255 {
 				return nil, fmt.Errorf("byte[%d]: %v is not an integer in 0..255", i, e)
 			}
@@ -372,51 +400,6 @@ func encodeBytes(v any) (any, error) {
 	default:
 		return nil, fmt.Errorf("bytes must be a byte array or a hex string, got %T", v)
 	}
-}
-
-// toInt converts a YAML-decoded integer to int.
-func toInt(v any) (int, bool) {
-	switch x := v.(type) {
-	case int:
-		return x, true
-	case int64:
-		return int(x), true
-	case uint64:
-		if x > math.MaxInt {
-			return 0, false
-		}
-		return int(x), true
-	case float64:
-		if x == float64(int64(x)) {
-			return int(x), true
-		}
-	}
-	return 0, false
-}
-
-func toFloat64(v any) (float64, error) {
-	switch x := v.(type) {
-	case float64:
-		return x, nil
-	case float32:
-		return float64(x), nil
-	case int:
-		return float64(x), nil
-	case string:
-		return strconv.ParseFloat(x, 64)
-	default:
-		return 0, fmt.Errorf("cannot convert %T to float", v)
-	}
-}
-
-func toSlice(v any) ([]any, bool) {
-	x, ok := v.([]any)
-	return x, ok
-}
-
-func toStringMap(v any) (map[string]any, bool) {
-	x, ok := v.(map[string]any)
-	return x, ok
 }
 
 // SchemaFields converts a conf.Field slice to wire SchemaFields, recursing
@@ -438,13 +421,13 @@ func schemaFieldOfType(name string, ft conf.FieldType) SchemaField {
 	switch ft.Base {
 	case kind.Struct:
 		sf.Fields = SchemaFields(ft.Fields)
-	case kind.List, kind.Optional:
-		if ft.Elem != nil && ft.Elem.Base == kind.Struct {
+	case kind.List, kind.Array, kind.Optional:
+		if ft.Elem.Base == kind.Struct {
 			sf.Fields = SchemaFields(ft.Elem.Fields)
 		}
 	case kind.Map:
 		sf.KeyType = ft.Key.String()
-		if ft.Elem != nil && ft.Elem.Base == kind.Struct {
+		if ft.Elem.Base == kind.Struct {
 			sf.Fields = SchemaFields(ft.Elem.Fields)
 		}
 	case kind.Sum:

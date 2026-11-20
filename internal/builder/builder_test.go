@@ -4,31 +4,23 @@
 package builder
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 
-	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/lang"
 	"github.com/stretchr/testify/require"
 )
 
-// strPtr is for building WorkerManifest literals: Build is a *string so that an
-// explicit `build: ""` (no build step) differs from an absent key (use default).
-func strPtr(s string) *string { return &s }
-
 func TestBuild_NoBuildCommand(t *testing.T) {
-	// An explicit `build: ""` means this worker needs no build step.
 	info := &WorkerInfo{
 		Dir:      t.TempDir(),
 		Language: lang.Python,
-		Manifest: conf.WorkerManifest{
-			Build: strPtr(""),
-			Run:   "python3 worker.py",
-		},
+		Run:      "python3 worker.py",
 	}
-	err := Build(info)
+	err := Build(context.Background(), info)
 	require.NoError(t, err, "Build: %v", err)
 }
 
@@ -37,12 +29,10 @@ func TestBuild_RunsCommand(t *testing.T) {
 	info := &WorkerInfo{
 		Dir:      dir,
 		Language: lang.Go,
-		Manifest: conf.WorkerManifest{
-			Build: strPtr("echo built > out.txt"),
-			Run:   "./worker",
-		},
+		Build:    "echo built > out.txt",
+		Run:      "./worker",
 	}
-	err := Build(info)
+	err := Build(context.Background(), info)
 	require.NoError(t, err, "Build: %v", err)
 	_, err = os.Stat(filepath.Join(dir, "out.txt"))
 	require.NoError(t, err, "build command did not run: %v", err)
@@ -56,15 +46,12 @@ func TestBuild_AlwaysRuns(t *testing.T) {
 	info := &WorkerInfo{
 		Dir:      dir,
 		Language: lang.Go,
-		Manifest: conf.WorkerManifest{
-			// Append a line per invocation so the count is observable.
-			Build: strPtr("echo run >> count.txt"),
-			Run:   "./worker",
-		},
+		Build:    "echo run >> count.txt",
+		Run:      "./worker",
 	}
 	const runs = 3
 	for i := range runs {
-		err := Build(info)
+		err := Build(context.Background(), info)
 		require.NoError(t, err, "Build #%d: %v", i+1, err)
 	}
 
@@ -84,10 +71,8 @@ func TestBuild_CommandFails(t *testing.T) {
 	info := &WorkerInfo{
 		Dir:      t.TempDir(),
 		Language: lang.Go,
-		Manifest: conf.WorkerManifest{
-			Build: strPtr("exit 1"),
-			Run:   "./worker",
-		},
+		Build:    "exit 1",
+		Run:      "./worker",
 	}
-	require.Error(t, Build(info), "expected an error when the build command fails")
+	require.Error(t, Build(context.Background(), info), "expected an error when the build command fails")
 }

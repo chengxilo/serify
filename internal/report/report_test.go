@@ -97,3 +97,10 @@ func TestUnimplementedTypes_FailureCounts(t *testing.T) {
 	got := r.unimplementedTypes()
 	assert.Empty(t, got, "a failing type is implemented, got %v", got)
 }
+
+func TestReadCSV_RejectsUnknownStatus(t *testing.T) {
+	csv := "test_id,type,format,case,language,operation,status,detail\n" +
+		"user/binary/basic,user,binary,basic,go,serialize,MAYBE,\n"
+	_, err := ReadCSV(bytes.NewBufferString(csv))
+	require.ErrorContains(t, err, `unknown status "MAYBE"`)
+}

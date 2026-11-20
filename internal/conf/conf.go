@@ -4,9 +4,12 @@
 package conf
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,11 +28,6 @@ var ErrNoTypesFound = errors.New("no test has any cases")
 
 // ErrNoSuite is returned when a directory has no .serify file.
 var ErrNoSuite = errors.New("not a suite")
-
-const (
-	errWrapFmt  = "%s: %w"
-	errParseFmt = "parse %s: %w"
-)
 
 // FieldType is a type as the wire carries it: what an IDL type lowers to (see
 // lower in schema.go). Name and Refine are for the runner alone and never reach
@@ -84,7 +82,7 @@ func (ft FieldType) String() string {
 		parts := make([]string, len(ft.Variants))
 		for i, v := range ft.Variants {
 			if v.Type == nil {
-				parts[i] = v.Name // unit variant
+				parts[i] = v.Name
 			} else {
 				parts[i] = fmt.Sprintf("%s: %s", v.Name, v.Type.String())
 			}
@@ -130,11 +128,6 @@ type CasesFile struct {
 	Faults map[string]bool
 }
 
-// OracleFor returns the comparison oracle this type declared for a format.
-func (cf *CasesFile) OracleFor(format string) string {
-	return cf.Oracles[format]
-}
-
 // CasesSet is a collection of types tested together in one run, sharing a
 // reference language. Each Type is the type one case file tests.
 type CasesSet struct {
@@ -176,6 +169,7 @@ func (s *CasesSet) TestIDs() []string {
 	return ids
 }
 
+// TestCase is one case of a test: its value, decoded against the tested type.
 type TestCase struct {
 	Name        string
 	Description string // the `///` comment above the case
@@ -222,7 +216,7 @@ func LoadSuite(dir string) (*CasesSet, error) {
 		}
 	}
 	if len(set.Types) == 0 {
-		return nil, fmt.Errorf(errWrapFmt, dir, ErrNoTypesFound)
+		return nil, fmt.Errorf("%s: %w", dir, ErrNoTypesFound)
 	}
 	slices.SortFunc(set.Types, func(a, b *CasesFile) int { return cmp.Compare(a.Name, b.Name) })
 	if set.Gaps, err = gapsOf(s); err != nil {
@@ -275,20 +269,22 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 	return cf, nil
 }
 
-// LoadWorkerManifest reads worker.yaml from a directory. Returns nil (no error)
-// if the file does not exist; returns an error only on parse failures.
+// LoadWorkerManifest reads worker.yaml from a directory, or returns nil if
+// there is none. A key other than build or run is an error.
 func LoadWorkerManifest(dir string) (*WorkerManifest, error) {
 	path := filepath.Join(dir, "worker.yaml")
 	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil //nolint:nilnil // a worker.yaml is optional
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil //nolint:nilnil // sentinel error not appropriate: builder.go caller checks err != nil
-		}
 		return nil, err
 	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
 	var m WorkerManifest
-	if err := yaml.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf(errParseFmt, path, err)
+	if err := dec.Decode(&m); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return &m, nil
 }

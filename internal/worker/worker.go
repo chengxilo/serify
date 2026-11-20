@@ -26,8 +26,8 @@ import (
 // request before killing the process.
 const shutdownGrace = 5 * time.Second
 
-// Fatal transport errors: after either of these the worker process is out of
-// sync with the runner and is killed (see Send).
+// Fatal transport errors: after any of these the worker process is out of sync
+// with the runner and is killed (see markFatal).
 var (
 	errTimeout    = errors.New("timeout")
 	errIDMismatch = errors.New("response id mismatch")
@@ -35,8 +35,8 @@ var (
 )
 
 // ErrTypeNotSupported means the worker answered bind with SKIPPED: it is
-// running fine but does not implement that (type, format). Only bind operation
-// can produce it.
+// running fine but does not implement that (type, format). Only Bind returns
+// it.
 var ErrTypeNotSupported = errors.New("worker does not support this type/format")
 
 // Worker represents a running language worker process.
@@ -146,7 +146,7 @@ func (w *Worker) ping(ctx context.Context, timeoutSec int) error {
 		return err
 	}
 	if resp.Status == proto.StatusError {
-		return fmt.Errorf("%s", resp.Error)
+		return errors.New(resp.Error)
 	}
 	if resp.Status != proto.StatusOK {
 		return fmt.Errorf("ping answered with status %q; only %q is valid",
@@ -201,22 +201,23 @@ func (w *Worker) Bind(
 		w.markFatal(err)
 		return err
 	}
-	if resp.Status == proto.StatusError {
-		return fmt.Errorf("%s", resp.Error)
-	}
-	if resp.Status == proto.StatusSkipped {
-		// The worker is healthy, it just doesn't implement this (type, format).
+	switch resp.Status {
+	case proto.StatusOK:
+		return nil
+	case proto.StatusError:
+		return errors.New(resp.Error)
+	case proto.StatusSkipped:
 		if resp.Reason == "" {
 			return ErrTypeNotSupported
 		}
 		return fmt.Errorf("%w: %s", ErrTypeNotSupported, resp.Reason)
 	}
-	return nil
+	return fmt.Errorf("bind answered with unknown status %q", resp.Status)
 }
 
-// Send sends a request and waits for a response. Cancelling ctx interrupts the
-// wait for the worker's response.
-func (w *Worker) Send(ctx context.Context, req any, timeoutSec int) (*proto.Response, error) {
+// Send sends a case request and waits for its response. Cancelling ctx
+// interrupts the wait for the worker's response.
+func (w *Worker) Send(ctx context.Context, req proto.CaseRequest, timeoutSec int) (*proto.Response, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -228,10 +229,7 @@ func (w *Worker) Send(ctx context.Context, req any, timeoutSec int) (*proto.Resp
 		return nil, fmt.Errorf("%s worker write: %w", w.Language, err)
 	}
 
-	// Match the response against the request. The id alone is not enough: the
-	// serialize and deserialize rounds for one case share an id, so only the op
-	// distinguishes them.
-	resp, err := w.readWithTimeout(ctx, extractOp(req), extractID(req), timeoutSec)
+	resp, err := w.readWithTimeout(ctx, req.RequestOp(), req.RequestID(), timeoutSec)
 	if err != nil {
 		w.markFatal(err)
 	}
@@ -250,31 +248,8 @@ func (w *Worker) markFatal(err error) {
 	}
 }
 
-// extractOp returns the op of a request value, or "" if it is not one the
-// runner correlates by op.
-func extractOp(req any) proto.Op {
-	switch r := req.(type) {
-	case proto.SerializeRequest:
-		return r.Op
-	case proto.DeserializeRequest:
-		return r.Op
-	default:
-		return ""
-	}
-}
-
-// extractID returns the ID field from a request value, or "" if none.
-func extractID(req any) string {
-	switch r := req.(type) {
-	case proto.SerializeRequest:
-		return r.ID
-	case proto.DeserializeRequest:
-		return r.ID
-	default:
-		return ""
-	}
-}
-
+// readWithTimeout reads one response and checks it answers expectOp, and
+// expectID unless that is empty: ping and bind carry no id.
 func (w *Worker) readWithTimeout(
 	ctx context.Context,
 	expectOp proto.Op, expectID string,
@@ -298,7 +273,7 @@ func (w *Worker) readWithTimeout(
 		if expectID != "" && r.resp.ID != expectID {
 			return nil, fmt.Errorf("%w (got %q, want %q)", errIDMismatch, r.resp.ID, expectID)
 		}
-		if expectOp != "" && r.resp.Op != expectOp {
+		if r.resp.Op != expectOp {
 			return nil, fmt.Errorf("%w (got %q, want %q)", errOpMismatch, r.resp.Op, expectOp)
 		}
 		return r.resp, nil
@@ -316,32 +291,28 @@ func (w *Worker) killAndMark(reason string) {
 	}
 	w.dead = true
 	w.deadReason = reason
-	if w.cmd != nil && w.cmd.Process != nil {
-		_ = w.cmd.Process.Kill()
-		// Reap asynchronously: Wait also closes the stdout pipe, which unblocks
-		// any reader goroutine still parked on it.
-		go func() { _ = w.cmd.Wait() }()
-	}
+	_ = w.cmd.Process.Kill()
+	// Reap asynchronously: Wait also closes the stdout pipe, which unblocks any
+	// reader goroutine still parked on it.
+	go func() { _ = w.cmd.Wait() }()
 }
 
-// Stop sends exit and waits for the process to finish. If the worker doesn't
-// exit within ~5 seconds, it is killed.
+// Stop sends exit and waits for the process to finish. If the worker does not
+// exit within shutdownGrace, it is killed. Stopping a dead worker does nothing.
 func (w *Worker) Stop() error {
 	w.mu.Lock()
 	if w.dead {
 		w.mu.Unlock()
-		return nil // already stopped
+		return nil
 	}
 	w.dead = true
 	w.deadReason = "stopped"
 	w.mu.Unlock()
 
+	// A worker that already exited cannot take the request; Wait reports how
+	// it ended.
 	_ = w.writer.Write(proto.NewExitRequest())
 	_ = w.stdin.Close()
-
-	if w.cmd == nil || w.cmd.Process == nil {
-		return nil
-	}
 
 	done := make(chan error, 1)
 	go func() {
@@ -353,7 +324,7 @@ func (w *Worker) Stop() error {
 		return err
 	case <-time.After(shutdownGrace):
 		_ = w.cmd.Process.Kill()
-		<-done // reap
+		<-done
 		return fmt.Errorf("worker %s did not exit within %s; killed", w.Language, shutdownGrace)
 	}
 }

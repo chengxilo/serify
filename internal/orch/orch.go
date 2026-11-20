@@ -35,7 +35,7 @@ type Options struct {
 	Audit bool
 	// Oracle is the comparison strategy for the format currently under test
 	// (conf.OracleBytes or conf.OracleSemantic). RunSuite sets it per format
-	// before calling Run; empty is treated as OracleBytes.
+	// before calling Run.
 	Oracle string
 }
 
@@ -54,13 +54,15 @@ func RunSuite(
 	var firstErr error
 	for _, ty := range set.Types {
 		for _, format := range ty.Formats {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			fmtOpts := opts
-			fmtOpts.Oracle = ty.OracleFor(format)
-			if err := runTypeFormat(ctx, set, ty, format, workers, rep, fmtOpts); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				// Already recorded as ERROR rows; keep going with the rest.
+			fmtOpts.Oracle = ty.Oracles[format]
+			// The error is already recorded as ERROR rows, so the other
+			// (type, format) pairs still run.
+			if err := runTypeFormat(ctx, set, ty, format, workers, rep, fmtOpts); err != nil && firstErr == nil {
+				firstErr = err
 			}
 		}
 	}
@@ -84,8 +86,6 @@ func runTypeFormat(
 		case err == nil:
 			sub[lang] = w
 		case errors.Is(err, worker.ErrTypeNotSupported):
-			// A healthy worker declaring it does not implement this
-			// (type, format) — not a failure.
 			markTypeSkipped(rep, lang, ty, format, err.Error())
 		default:
 			// A crash, timeout or malformed bind response. Reporting it as SKIP
@@ -94,7 +94,6 @@ func runTypeFormat(
 		}
 	}
 	if sub[set.ReferenceLanguage] == nil {
-		// Reference worker can't run this type/format; nothing to compare against.
 		for lang := range workers {
 			if _, ok := sub[lang]; ok {
 				markTypeSkipped(rep, lang, ty, format, SkipRefUnsupported)
@@ -150,8 +149,6 @@ func markType(
 }
 
 // Run executes all test rounds and populates rep.
-//
-//nolint:gocognit,gocyclo,cyclop,funlen // matrix driver: cases x languages x ops, each with its own
 func Run(
 	ctx context.Context,
 	cases *conf.CasesFile,
@@ -159,232 +156,295 @@ func Run(
 	rep *report.Report,
 	opts Options,
 ) error {
-	refLang := cases.ReferenceLanguage
-	allLangs := OrderedLangs(workers, refLang)
-
-	fieldNames := make([]string, len(cases.Schema))
-	// floatFields carry their value as IEEE-754 hex on the wire; DataDiff treats
-	// two NaN encodings as equal for them (see cmp.DataDiff).
-	floatFields := make(map[string]bool)
+	if opts.Oracle != conf.OracleBytes && opts.Oracle != conf.OracleSemantic {
+		return fmt.Errorf("unknown oracle %q (oracles: %s, %s)", opts.Oracle, conf.OracleBytes, conf.OracleSemantic)
+	}
+	r := &runner{
+		workers: workers,
+		rep:     rep,
+		opts:    opts,
+		refLang: cases.ReferenceLanguage,
+	}
+	r.fieldNames = make([]string, len(cases.Schema))
+	r.floatFields = make(map[string]bool)
 	for i, f := range cases.Schema {
-		fieldNames[i] = f.Name
+		r.fieldNames[i] = f.Name
 		if f.Type.Base == kind.Float32 || f.Type.Base == kind.Float64 {
-			floatFields[f.Name] = true
+			r.floatFields[f.Name] = true
 		}
 	}
+	allLangs := OrderedLangs(workers, r.refLang)
 
 	var firstErr error
-
 	for _, tc := range cases.Cases {
 		langs := withoutCaseGaps(rep, tc.Name, allLangs, opts.Gaps)
 		encoded, err := encodeCase(tc, cases.Schema)
 		if err != nil {
+			err = fmt.Errorf("test case %s: %w", tc.Name, err)
 			if firstErr == nil {
-				firstErr = fmt.Errorf("test case %s: %w", tc.Name, err)
+				firstErr = err
 			}
-			for _, lang := range langs {
-				for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-					rep.Add(report.Result{
-						TestID: tc.Name, Language: lang,
-						Operation: op,
-						Status:    report.StatusError,
-						Detail:    err.Error(),
-					})
-				}
-			}
+			r.markCaseErrored(tc.Name, langs, err)
 			continue
 		}
-
-		// -- Round 1: Serialize ------------------------------------------
-		hexResults := make(map[string]string, len(langs))
-		serializedOK := make(map[string]bool, len(langs))
-		var hexMu sync.Mutex
-		g, gctx := errgroup.WithContext(ctx)
-
-		for _, lang := range langs {
-			w := workers[lang]
-			g.Go(func() error {
-				resp, err := w.Send(gctx, proto.NewSerializeRequest(tc.Name, encoded), opts.TimeoutSec)
-
-				select {
-				case <-gctx.Done():
-					return nil
-				default:
-				}
-
-				status, detail := resolveResult(lang, tc.Name, resp, err, opts.KnownFails)
-
-				hexMu.Lock()
-				okNow := resp != nil && resp.Status == proto.StatusOK
-				if okNow {
-					hexResults[lang] = resp.Hex
-					serializedOK[lang] = true
-				}
-				hexMu.Unlock()
-
-				// Recorded before the verdict, not after: the deferred-verdict
-				// return below would otherwise drop every non-reference worker's
-				// findings.
-				if opts.Audit && resp != nil && resp.Audit != nil {
-					a := resp.Audit
-					if len(a.Mutations) > 0 {
-						warn(rep, tc.Name, lang, report.OpAuditMutation,
-							"mutated fields: "+strings.Join(a.Mutations, ", "))
-					}
-					if a.Stable != nil && !*a.Stable {
-						warn(rep, tc.Name, lang, report.OpAuditStability,
-							"serializer produced different output on repeat call")
-					}
-					if len(a.OutputZeroCopyFields) > 0 {
-						warn(rep, tc.Name, lang, report.OpAuditOutputZeroCopy,
-							"output aliases model fields: "+strings.Join(a.OutputZeroCopyFields, ", "))
-					}
-				}
-
-				// A non-reference worker that serialized OK is not judged yet:
-				// only the comparison below can say whether it passed, and
-				// therefore whether a known failure actually held.
-				if okNow && lang != refLang {
-					return nil
-				}
-
-				rep.Add(report.Result{
-					TestID:    tc.Name,
-					Language:  lang,
-					Operation: report.OpSerialize,
-					Status:    status,
-					Detail:    detail,
-				})
-
-				return nil
-			})
-		}
-		if err := g.Wait(); err != nil {
+		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs}
+		if err := c.run(ctx); err != nil {
 			return err
-		}
-
-		refHex := hexResults[refLang]
-
-		// Only compare when both the reference and the candidate serialized OK;
-		// a worker that returned SKIP/ERROR already has its status recorded.
-		for _, lang := range langs {
-			if lang == refLang {
-				continue
-			}
-			if !serializedOK[lang] {
-				continue // already recorded above (SKIP/ERROR)
-			}
-			reason, known := opts.KnownFails[lang][tc.Name]
-
-			if !serializedOK[refLang] {
-				// Nothing to compare against; the worker itself succeeded.
-				rep.Add(report.Result{
-					TestID: tc.Name, Language: lang, Operation: report.OpSerialize,
-					Status: report.StatusPass,
-				})
-				continue
-			}
-
-			var diff string
-			switch opts.Oracle {
-			case conf.OracleSemantic:
-				// Semantic oracle: compare the decoded value, not the bytes, so
-				// map entry order and other wire freedom do not fail.
-				diff = semanticSerializeDiff(ctx, workers[refLang], tc.Name, lang,
-					hexResults[lang], encoded, fieldNames, floatFields, opts.TimeoutSec)
-			default: // OracleBytes (also the empty default)
-				diff = cmp.HexDiff(refHex, hexResults[lang])
-			}
-			status, detail := verdict(diff, reason, known)
-			rep.Add(report.Result{
-				TestID: tc.Name, Language: lang, Operation: report.OpSerialize,
-				Status: status, Detail: detail,
-			})
-		}
-
-		// -- Round 2: Deserialize ----------------------------------------
-		if !serializedOK[refLang] {
-			// Reference failed to serialize; skip deser for this test case
-			for _, lang := range langs {
-				rep.Add(report.Result{
-					TestID:    tc.Name,
-					Language:  lang,
-					Operation: report.OpDeserialize,
-					Status:    report.StatusSkip,
-					Detail:    SkipRefSerializeFailed,
-				})
-			}
-			continue
-		}
-
-		g2, gctx2 := errgroup.WithContext(ctx)
-		for _, lang := range langs {
-			w := workers[lang]
-			g2.Go(func() error {
-				resp, err := w.Send(gctx2, proto.NewDeserializeRequest(tc.Name, refHex), opts.TimeoutSec)
-
-				select {
-				case <-gctx2.Done():
-					return nil
-				default:
-				}
-
-				status, detail := resolveResult(lang, tc.Name, resp, err, opts.KnownFails)
-
-				// Only the data comparison can judge a worker that responded OK;
-				// resolveResult would return XPASS for a known failure before
-				// anything was compared.
-				if resp != nil && resp.Status == proto.StatusOK {
-					reason, known := opts.KnownFails[lang][tc.Name]
-					status, detail = verdict(
-						cmp.DataDiff(encoded, resp.Data, fieldNames, floatFields), reason, known)
-				}
-
-				rep.Add(report.Result{
-					TestID:    tc.Name,
-					Language:  lang,
-					Operation: report.OpDeserialize,
-					Status:    status,
-					Detail:    detail,
-				})
-
-				// Audit: zero-copy + input-buffer mutation + deser-stability
-				if opts.Audit && resp != nil && resp.Audit != nil {
-					a := resp.Audit
-					if len(a.ZeroCopyFields) > 0 {
-						warn(rep, tc.Name, lang, report.OpAuditZeroCopy,
-							"zero-copy fields: "+strings.Join(a.ZeroCopyFields, ", "))
-					}
-					if a.InputMutated {
-						warn(rep, tc.Name, lang, report.OpAuditInputMut,
-							"deserializer modified input buffer")
-					}
-					if a.DeserStable != nil && !*a.DeserStable {
-						warn(rep, tc.Name, lang, report.OpAuditDeserStability,
-							"deserializer produced different result on repeat call")
-					}
-				}
-
-				return nil
-			})
-		}
-		if err := g2.Wait(); err != nil {
-			return err
-		}
-
-		// -- Round 3: Full Matrix (optional) ----------------------------
-		if opts.FullMatrix {
-			if err := runMatrix(ctx, tc, encoded, fieldNames, floatFields, langs, workers, hexResults, rep, opts); err != nil {
-				return err
-			}
 		}
 	}
 	return firstErr
 }
 
+// runner holds what every case of one (type, format) shares.
+type runner struct {
+	workers map[string]*worker.Worker
+	rep     *report.Report
+	opts    Options
+	refLang string
+	// fieldNames orders the data comparison. floatFields carry their value as
+	// IEEE-754 hex on the wire, where DataDiff treats any two NaN encodings as
+	// equal (see cmp.DataDiff).
+	fieldNames  []string
+	floatFields map[string]bool
+}
+
+func (r *runner) markCaseErrored(testID string, langs []string, err error) {
+	for _, lang := range langs {
+		for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
+			r.rep.Add(report.Result{
+				TestID: testID, Language: lang, Operation: op,
+				Status: report.StatusError, Detail: err.Error(),
+			})
+		}
+	}
+}
+
+func (r *runner) dataDiff(expected, got map[string]any) string {
+	return cmp.DataDiff(expected, got, r.fieldNames, r.floatFields)
+}
+
+// caseRun is one case's rounds across the languages that run it.
+type caseRun struct {
+	*runner
+	testID  string
+	encoded map[string]any
+	langs   []string
+}
+
+func (c *caseRun) run(ctx context.Context) error {
+	hexes, err := c.serialize(ctx)
+	if err != nil {
+		return err
+	}
+	c.judgeSerialized(ctx, hexes)
+	refHex, ok := hexes[c.refLang]
+	if !ok {
+		c.skipDeserialize()
+		return nil
+	}
+	if err := c.deserialize(ctx, refHex); err != nil {
+		return err
+	}
+	if c.opts.FullMatrix {
+		return c.matrix(ctx, hexes)
+	}
+	return nil
+}
+
+// serialize asks every worker to serialize the case and returns the bytes of
+// each that answered OK. It records every result it can already settle: the
+// reference's, and any worker that did not answer OK. The rest are settled by
+// judgeSerialized, which needs the reference's bytes.
+func (c *caseRun) serialize(ctx context.Context) (map[string]string, error) {
+	hexes := make(map[string]string, len(c.langs))
+	var mu sync.Mutex
+	g, gctx := errgroup.WithContext(ctx)
+	for _, lang := range c.langs {
+		g.Go(func() error {
+			resp, err := c.workers[lang].Send(gctx, proto.NewSerializeRequest(c.testID, c.encoded), c.opts.TimeoutSec)
+			if gctx.Err() != nil {
+				return gctx.Err()
+			}
+			if c.opts.Audit && err == nil && resp.Audit != nil {
+				c.recordSerializeAudit(lang, resp.Audit)
+			}
+			if err == nil && resp.Status == proto.StatusOK {
+				mu.Lock()
+				hexes[lang] = resp.Hex
+				mu.Unlock()
+				if lang != c.refLang {
+					return nil
+				}
+			}
+			status, detail := resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
+			c.rep.Add(report.Result{
+				TestID: c.testID, Language: lang, Operation: report.OpSerialize,
+				Status: status, Detail: detail,
+			})
+			return nil
+		})
+	}
+	return hexes, g.Wait()
+}
+
+// judgeSerialized settles every non-reference worker that serialized OK, by the
+// format's oracle. A known failure is settled here too, since only the
+// comparison can say whether it held.
+func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) {
+	refHex, refOK := hexes[c.refLang]
+	for _, lang := range c.langs {
+		hex, ok := hexes[lang]
+		if lang == c.refLang || !ok {
+			continue
+		}
+		if !refOK {
+			c.rep.Add(report.Result{
+				TestID: c.testID, Language: lang, Operation: report.OpSerialize,
+				Status: report.StatusPass,
+			})
+			continue
+		}
+		var diff string
+		switch c.opts.Oracle {
+		case conf.OracleSemantic:
+			diff = c.semanticSerializeDiff(ctx, lang, hex)
+		case conf.OracleBytes:
+			diff = cmp.HexDiff(refHex, hex)
+		}
+		reason, known := c.opts.KnownFails[lang][c.testID]
+		status, detail := verdict(diff, reason, known)
+		c.rep.Add(report.Result{
+			TestID: c.testID, Language: lang, Operation: report.OpSerialize,
+			Status: status, Detail: detail,
+		})
+	}
+}
+
+// semanticSerializeDiff asks the reference worker to deserialize a candidate's
+// bytes and diffs the decoded value against the expected case data, so map
+// entry order and other wire freedom do not fail. A non-empty return means the
+// candidate's output did not conform.
+func (c *caseRun) semanticSerializeDiff(ctx context.Context, srcLang, srcHex string) string {
+	req := proto.NewDeserializeRequest(fmt.Sprintf("%s/semantic-%s", c.testID, srcLang), srcHex)
+	resp, err := c.workers[c.refLang].Send(ctx, req, c.opts.TimeoutSec)
+	if err != nil {
+		return fmt.Sprintf("reference could not deserialize %s output: %v", srcLang, err)
+	}
+	if resp.Status != proto.StatusOK {
+		return fmt.Sprintf("reference could not deserialize %s output: %s %s", srcLang, resp.Status, resp.Error)
+	}
+	return c.dataDiff(c.encoded, resp.Data)
+}
+
+func (c *caseRun) skipDeserialize() {
+	for _, lang := range c.langs {
+		c.rep.Add(report.Result{
+			TestID: c.testID, Language: lang, Operation: report.OpDeserialize,
+			Status: report.StatusSkip, Detail: SkipRefSerializeFailed,
+		})
+	}
+}
+
+// deserialize asks every worker to deserialize the reference's bytes and
+// compares the decoded data against the case.
+func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
+	g, gctx := errgroup.WithContext(ctx)
+	for _, lang := range c.langs {
+		g.Go(func() error {
+			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, refHex), c.opts.TimeoutSec)
+			if gctx.Err() != nil {
+				return gctx.Err()
+			}
+			status, detail := resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
+			// resolveResult would call a known failure that answered OK an XPASS
+			// before anything was compared.
+			if err == nil && resp.Status == proto.StatusOK {
+				reason, known := c.opts.KnownFails[lang][c.testID]
+				status, detail = verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
+			}
+			c.rep.Add(report.Result{
+				TestID: c.testID, Language: lang, Operation: report.OpDeserialize,
+				Status: status, Detail: detail,
+			})
+			if c.opts.Audit && err == nil && resp.Audit != nil {
+				c.recordDeserializeAudit(lang, resp.Audit)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
+// matrix has every worker deserialize every other worker's bytes.
+func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
+	g, gctx := errgroup.WithContext(ctx)
+	for _, srcLang := range c.langs {
+		for _, dstLang := range c.langs {
+			pair := fmt.Sprintf("%s→%s", srcLang, dstLang)
+			srcHex, ok := hexes[srcLang]
+			if !ok {
+				c.rep.Add(report.Result{
+					TestID: c.testID, Language: pair, Operation: report.OpMatrix,
+					Status: report.StatusSkip, Detail: "source serialize failed",
+				})
+				continue
+			}
+			g.Go(func() error {
+				req := proto.NewDeserializeRequest(fmt.Sprintf("%s/matrix-%s", c.testID, pair), srcHex)
+				resp, err := c.workers[dstLang].Send(gctx, req, c.opts.TimeoutSec)
+				status, detail := resolveResult(dstLang, c.testID, resp, err, c.opts.KnownFails)
+				if status == report.StatusPass {
+					if diff := c.dataDiff(c.encoded, resp.Data); diff != "" {
+						status, detail = report.StatusFail, diff
+					}
+				}
+				c.rep.Add(report.Result{
+					TestID: c.testID, Language: pair, Operation: report.OpMatrix,
+					Status: status, Detail: detail,
+				})
+				return nil
+			})
+		}
+	}
+	return g.Wait()
+}
+
+func (c *caseRun) recordSerializeAudit(lang string, a *proto.AuditReport) {
+	if len(a.Mutations) > 0 {
+		c.warn(lang, report.OpAuditMutation, "mutated fields: "+strings.Join(a.Mutations, ", "))
+	}
+	if a.Stable != nil && !*a.Stable {
+		c.warn(lang, report.OpAuditStability, "serializer produced different output on repeat call")
+	}
+	if len(a.OutputZeroCopyFields) > 0 {
+		c.warn(lang, report.OpAuditOutputZeroCopy,
+			"output aliases model fields: "+strings.Join(a.OutputZeroCopyFields, ", "))
+	}
+}
+
+func (c *caseRun) recordDeserializeAudit(lang string, a *proto.AuditReport) {
+	if len(a.ZeroCopyFields) > 0 {
+		c.warn(lang, report.OpAuditZeroCopy, "zero-copy fields: "+strings.Join(a.ZeroCopyFields, ", "))
+	}
+	if a.InputMutated {
+		c.warn(lang, report.OpAuditInputMut, "deserializer modified input buffer")
+	}
+	if a.DeserStable != nil && !*a.DeserStable {
+		c.warn(lang, report.OpAuditDeserStability, "deserializer produced different result on repeat call")
+	}
+}
+
+// warn records one audit finding.
+func (c *caseRun) warn(lang, op, detail string) {
+	c.rep.Add(report.Result{
+		TestID: c.testID, Language: lang, Operation: op,
+		Status: report.StatusWarn, Detail: detail,
+	})
+}
+
 // withoutCaseGaps records GAP for every language that declared this case a gap
 // and returns the languages that run it. The reference can declare no gaps
-// (conf.LoadGaps), so it is always among them.
+// (conf.CheckReference), so it is always among them.
 func withoutCaseGaps(rep *report.Report, testID string, langs []string, gaps map[string]conf.Gaps) []string {
 	typeName, _, caseName := conf.ParseTestID(testID)
 	active := make([]string, 0, len(langs))
@@ -399,84 +459,6 @@ func withoutCaseGaps(rep *report.Report, testID string, langs []string, gaps map
 		}
 	}
 	return active
-}
-
-func runMatrix(
-	ctx context.Context,
-	tc conf.TestCase,
-	encoded map[string]any,
-	fieldNames []string,
-	floatFields map[string]bool,
-	langs []string,
-	workers map[string]*worker.Worker,
-	hexResults map[string]string,
-	rep *report.Report,
-	opts Options,
-) error {
-	g, gctx := errgroup.WithContext(ctx)
-	for _, srcLang := range langs {
-		for _, dstLang := range langs {
-			srcHex := hexResults[srcLang]
-			if srcHex == "" {
-				rep.Add(report.Result{
-					TestID:    tc.Name,
-					Language:  fmt.Sprintf("%s→%s", srcLang, dstLang),
-					Operation: report.OpMatrix,
-					Status:    report.StatusSkip,
-					Detail:    "source serialize failed",
-				})
-				continue
-			}
-			w := workers[dstLang]
-			g.Go(func() error {
-				resp, err := w.Send(gctx, proto.NewDeserializeRequest(fmt.Sprintf("%s/matrix-%s→%s", tc.Name, srcLang, dstLang), srcHex), opts.TimeoutSec)
-				status, detail := resolveResult(dstLang, tc.Name, resp, err, opts.KnownFails)
-				if status == report.StatusPass && resp != nil {
-					diff := cmp.DataDiff(encoded, resp.Data, fieldNames, floatFields)
-					if diff != "" {
-						status = report.StatusFail
-						detail = diff
-					}
-				}
-				rep.Add(report.Result{
-					TestID:    tc.Name,
-					Language:  fmt.Sprintf("%s→%s", srcLang, dstLang),
-					Operation: report.OpMatrix,
-					Status:    status,
-					Detail:    detail,
-				})
-				return nil
-			})
-		}
-	}
-	return g.Wait()
-}
-
-// semanticSerializeDiff implements the semantic serialize oracle: it asks the
-// reference worker to deserialize a candidate's serialized bytes and diffs the
-// decoded value against the expected case data (order-insensitive for maps).
-// A non-empty return means the candidate's output did not conform.
-func semanticSerializeDiff(
-	ctx context.Context,
-	ref *worker.Worker,
-	testID, srcLang, srcHex string,
-	encoded map[string]any,
-	fieldNames []string,
-	floatFields map[string]bool,
-	timeoutSec int,
-) string {
-	resp, err := ref.Send(ctx, proto.NewDeserializeRequest(fmt.Sprintf("%s/semantic-%s", testID, srcLang), srcHex), timeoutSec)
-	if err != nil {
-		return fmt.Sprintf("reference could not deserialize %s output: %v", srcLang, err)
-	}
-	if resp == nil || resp.Status != proto.StatusOK {
-		detail := "reference could not deserialize " + srcLang + " output"
-		if resp != nil && resp.Error != "" {
-			detail += ": " + resp.Error
-		}
-		return detail
-	}
-	return cmp.DataDiff(encoded, resp.Data, fieldNames, floatFields)
 }
 
 // verdict turns one comparison outcome into a status, honouring known failures.
@@ -510,9 +492,6 @@ func resolveResult(
 	if err != nil {
 		return report.StatusError, err.Error()
 	}
-	if resp == nil {
-		return report.StatusError, "no response"
-	}
 
 	switch resp.Status {
 	case proto.StatusOK:
@@ -532,16 +511,6 @@ func resolveResult(
 	default:
 		return report.StatusError, fmt.Sprintf("unexpected status %q", resp.Status)
 	}
-}
-
-// warn records one WARN row (used for audit findings).
-func warn(rep *report.Report, testID, lang, op, detail string) {
-	rep.Add(report.Result{
-		TestID: testID, Language: lang,
-		Operation: op,
-		Status:    report.StatusWarn,
-		Detail:    detail,
-	})
 }
 
 // encodeCase encodes a case's data to wire form, then normalizes it through a
