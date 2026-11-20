@@ -1470,8 +1470,15 @@ pub fn run_suite(suite: Suite) {
                         }
 
                         // Stability: serialize again, compare outputs.
-                        if !matches!(ser(&fm), Ok(b2) if b2 == b) {
-                            audit_map.insert("stable".into(), json!(false));
+                        match ser(&fm) {
+                            Ok(b2) if b2 == b => {}
+                            Ok(_) => {
+                                audit_map.insert("stable".into(), json!(false));
+                            }
+                            Err(e) => {
+                                audit_map.insert("stable".into(), json!(false));
+                                audit_map.insert("stable_error".into(), json!(e));
+                            }
                         }
                     }
 
@@ -1555,8 +1562,15 @@ pub fn run_suite(suite: Suite) {
                         // Deserialize stability: re-deserialize from the
                         // pristine buffer snapshot.
                         if let Some(ref snap) = buf_snapshot {
-                            if !matches!(des(snap), Ok(fm2) if fm2 == fm) {
-                                a.insert("deser_stable".into(), json!(false));
+                            match des(snap) {
+                                Ok(fm2) if fm2 == fm => {}
+                                Ok(_) => {
+                                    a.insert("deser_stable".into(), json!(false));
+                                }
+                                Err(e) => {
+                                    a.insert("deser_stable".into(), json!(false));
+                                    a.insert("deser_stable_error".into(), json!(e));
+                                }
                             }
                         }
 

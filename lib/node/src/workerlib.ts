@@ -956,14 +956,14 @@ export function runSuite(
             }
 
             // Stability: serialize again, compare output.
+            let b2: Buffer | undefined;
             try {
-              const b2 = serialize!(fm);
-              if (hex !== b2.toString('hex')) {
-                audit['stable'] = false;
-              }
-            } catch {
+              b2 = serialize!(fm);
+            } catch (e) {
               audit['stable'] = false;
+              audit['stable_error'] = String(e);
             }
+            if (b2 && hex !== b2.toString('hex')) audit['stable'] = false;
           }
 
           const resp: Record<string, unknown> = { id, op: 'serialize', status: 'OK', hex };
@@ -1018,14 +1018,14 @@ export function runSuite(
 
             // Deserialize stability: re-deserialize from a fresh clone.
             if (bufSnapshot) {
+              let fm2: FieldMap | undefined;
               try {
-                const fm2 = deserialize!(Buffer.from(bufSnapshot));
-                const diffs = dictDiffs(
-                  encodeFieldMap(fm, schema),
-                  encodeFieldMap(fm2, schema),
-                );
-                if (diffs.length > 0) audit['deser_stable'] = false;
-              } catch {
+                fm2 = deserialize!(Buffer.from(bufSnapshot));
+              } catch (e) {
+                audit['deser_stable'] = false;
+                audit['deser_stable_error'] = String(e);
+              }
+              if (fm2 && dictDiffs(encodeFieldMap(fm, schema), encodeFieldMap(fm2, schema)).length > 0) {
                 audit['deser_stable'] = false;
               }
             }

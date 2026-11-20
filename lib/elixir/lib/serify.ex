@@ -228,14 +228,12 @@ defmodule WorkerLib do
 
           # Stability: serialize again
           a = try do
-            bytes2 = ser.(fm)
-            if hex != Base.encode16(bytes2, case: :lower) do
-              Map.put(a, "stable", false)
-            else
-              a
-            end
+            ser.(fm)
           rescue
-            _ -> Map.put(a, "stable", false)
+            e -> Map.merge(a, %{"stable" => false, "stable_error" => Exception.message(e)})
+          else
+            bytes2 ->
+              if hex != Base.encode16(bytes2, case: :lower), do: Map.put(a, "stable", false), else: a
           end
 
           a
@@ -278,11 +276,12 @@ defmodule WorkerLib do
 
           # Deser-stability (binaries are immutable — no clone needed)
           a = try do
-            fm2 = deser.(buf_snapshot)
-            data2 = encode_field_map(fm2, schema)
-            if data2 == data, do: a, else: Map.put(a, "deser_stable", false)
+            deser.(buf_snapshot)
           rescue
-            _ -> Map.put(a, "deser_stable", false)
+            e -> Map.merge(a, %{"deser_stable" => false, "deser_stable_error" => Exception.message(e)})
+          else
+            fm2 ->
+              if encode_field_map(fm2, schema) == data, do: a, else: Map.put(a, "deser_stable", false)
           end
 
           # Zero-copy

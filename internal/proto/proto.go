@@ -168,12 +168,16 @@ type Response struct {
 // AuditReport carries unsafe-behaviour findings detected by the worker during
 // audit mode. It is only populated when the runner passes --audit.
 type AuditReport struct {
-	Mutations            []string `json:"mutations,omitempty"`
-	Stable               *bool    `json:"stable,omitempty"`
+	Mutations []string `json:"mutations,omitempty"`
+	Stable    *bool    `json:"stable,omitempty"`
+	// StableError is set when the repeat serialize call failed outright rather
+	// than returned different bytes; DeserStableError likewise for deserialize.
+	StableError          string   `json:"stable_error,omitempty"`
 	OutputZeroCopyFields []string `json:"output_zero_copy_fields,omitempty"`
 	ZeroCopyFields       []string `json:"zero_copy_fields,omitempty"`
 	InputMutated         bool     `json:"input_mutated,omitempty"`
 	DeserStable          *bool    `json:"deser_stable,omitempty"`
+	DeserStableError     string   `json:"deser_stable_error,omitempty"`
 }
 
 // Writer writes NDJSON messages to a writer (worker stdin).

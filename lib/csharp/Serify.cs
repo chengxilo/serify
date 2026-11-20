@@ -613,16 +613,18 @@ public static class Worker
                             if (zcDiffs.Length > 0) audit["output_zero_copy_fields"] = zcDiffs;
 
                             // Stability
+                            byte[]? b2 = null;
                             try
                             {
-                                var b2 = serialize(fm);
-                                if (hex != Convert.ToHexString(b2).ToLowerInvariant())
-                                    audit["stable"] = false;
+                                b2 = serialize(fm);
                             }
-                            catch
+                            catch (Exception e)
                             {
                                 audit["stable"] = false;
+                                audit["stable_error"] = e.Message;
                             }
+                            if (b2 != null && hex != Convert.ToHexString(b2).ToLowerInvariant())
+                                audit["stable"] = false;
                         }
 
                         if (audit.Count > 0)
@@ -653,19 +655,18 @@ public static class Worker
                         if (auditEnabled && bufSnapshot != null)
                         {
                             // Deserialize stability
+                            FieldMap? fm2 = null;
                             try
                             {
-                                var bufClone = (byte[])bufSnapshot.Clone();
-                                var fm2 = deserialize(bufClone);
-                                var data1 = EncodeFieldMap(fm, schema);
-                                var data2 = EncodeFieldMap(fm2, schema);
-                                var dsDiffs = DictDiffs(data1, data2);
-                                if (dsDiffs.Length > 0) audit["deser_stable"] = false;
+                                fm2 = deserialize((byte[])bufSnapshot.Clone());
                             }
-                            catch
+                            catch (Exception e)
                             {
                                 audit["deser_stable"] = false;
+                                audit["deser_stable_error"] = e.Message;
                             }
+                            if (fm2 != null && DictDiffs(EncodeFieldMap(fm, schema), EncodeFieldMap(fm2, schema)).Length > 0)
+                                audit["deser_stable"] = false;
 
                             // Input-buffer mutation
                             if (!bufSnapshot.AsSpan().SequenceEqual(bytes))

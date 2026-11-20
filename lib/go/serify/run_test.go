@@ -239,3 +239,24 @@ func TestRun_NoModel_RejectsModelTypedFunc(t *testing.T) {
 	_, _, err := buildSerializer(nil, (*u64Record).toBinary, nil)
 	assert.ErrorContains(t, err, "func(*FieldMap) ([]byte, error)", "error should name the required shape")
 }
+
+// A repeat call that fails outright reports why, not only that it was unstable.
+func TestRun_AuditReportsRepeatCallError(t *testing.T) {
+	calls := 0
+	suite := Suite{Types: map[string]Type{"u64rec": {Formats: map[string]Format{"binary": {
+		Serializer: func(*FieldMap) ([]byte, error) {
+			calls++
+			if calls > 1 {
+				return nil, errors.New("one-shot")
+			}
+			return []byte{1}, nil
+		},
+	}}}}}
+	resps := exchange(t, suite,
+		`{"op":"bind","schema":`+u64Schema+`,"type":"u64rec","format":"binary","audit":true}`,
+		`{"op":"serialize","id":"s1","data":{"user_id":"42"}}`,
+	)
+	require.Len(t, resps, 2)
+	mustStatus(t, resps[1], "serialize")
+	assert.Equal(t, map[string]any{"stable": false, "stable_error": "one-shot"}, resps[1]["audit"])
+}

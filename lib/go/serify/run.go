@@ -87,7 +87,11 @@ func serializeAudit(
 		}
 	}
 
-	if out2, err := serialize(fm); err != nil || !bytes.Equal(out, out2) {
+	switch out2, err := serialize(fm); {
+	case err != nil:
+		audit["stable"] = false
+		audit["stable_error"] = err.Error()
+	case !bytes.Equal(out, out2):
 		audit["stable"] = false
 	}
 	return audit
@@ -112,8 +116,11 @@ func deserializeAudit(
 
 	// Re-deserialize from a fresh clone of the pristine snapshot, not from buf:
 	// the zero-copy probe below corrupts buf, and the worker may already have.
-	fm2, err := deserialize(bytes.Clone(snapshot))
-	if err != nil || len(compareFieldMaps(fm, fm2)) > 0 {
+	switch fm2, err := deserialize(bytes.Clone(snapshot)); {
+	case err != nil:
+		audit["deser_stable"] = false
+		audit["deser_stable_error"] = err.Error()
+	case len(compareFieldMaps(fm, fm2)) > 0:
 		audit["deser_stable"] = false
 	}
 
