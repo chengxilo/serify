@@ -19,6 +19,7 @@ import (
 )
 
 func newValidateCmd() *cobra.Command {
+	var casesDir string
 	cmd := &cobra.Command{
 		Use:   "validate [--cases dir] [worker-dirs...]",
 		Short: "Validate a suite and worker detection without running tests",
@@ -35,13 +36,12 @@ Examples:
   serify validate --cases my-cases         # validate my-cases only
   serify validate go rust                  # ./cases, plus detect two workers
   serify validate --cases my-cases go rust`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			casesDir, _ := cmd.Flags().GetString("cases")
+		RunE: func(_ *cobra.Command, args []string) error {
 			return runValidate(casesDir, args)
 		},
 	}
 
-	cmd.Flags().String("cases", "cases", "Path to the suite directory: the .serify files declaring its types and tests")
+	cmd.Flags().StringVar(&casesDir, "cases", "cases", "Path to the suite directory: the .serify files declaring its types and tests")
 	return cmd
 }
 
@@ -68,7 +68,6 @@ func runValidate(casesDir string, workerDirs []string) error {
 	if err := conf.CheckReference(set); err != nil {
 		return err
 	}
-	gaps := set.Gaps
 
 	fmt.Printf("Suite: %s\n", casesDir)
 	for _, ty := range set.Types {
@@ -76,23 +75,19 @@ func runValidate(casesDir string, workerDirs []string) error {
 			ty.Name, strings.Join(ty.Formats, ", "), len(ty.Cases))
 	}
 	fmt.Printf("\n  Total: %d types, %d test ids\n\n", len(set.Types), len(set.TestIDs()))
-	for _, l := range slices.Sorted(maps.Keys(gaps)) {
-		g := gaps[l]
+	for _, l := range slices.Sorted(maps.Keys(set.Gaps)) {
+		g := set.Gaps[l]
 		fmt.Printf("Gaps %-12s types: %d  formats: %d  operations: %d  cases: %d\n",
 			l, len(g.Types), len(g.Formats), len(g.Operations), len(g.Cases))
 	}
-	if len(gaps) > 0 {
+	if len(set.Gaps) > 0 {
 		fmt.Println()
 	}
 
 	for _, info := range infos {
 		fmt.Printf("Worker %-12s at %s\n", info.Language, info.Dir)
-		build := ""
-		if info.Manifest.Build != nil {
-			build = *info.Manifest.Build
-		}
-		fmt.Printf("  build: %s\n", build)
-		fmt.Printf("  run:   %s\n", info.Manifest.Run)
+		fmt.Printf("  build: %s\n", info.Build)
+		fmt.Printf("  run:   %s\n", info.Run)
 	}
 
 	return nil

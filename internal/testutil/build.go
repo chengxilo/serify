@@ -4,6 +4,7 @@
 package testutil
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -56,5 +57,5 @@ func (w Worker) Build() error {
 	if err != nil {
 		return fmt.Errorf("detect %s worker in %s: %w", w.Language, w.Path, err)
 	}
-	return builder.Build(info)
+	return builder.Build(context.Background(), info)
 }

@@ -15,16 +15,18 @@ import (
 	"github.com/chengxilo/serify/internal/conf"
 )
 
-// WorkerInfo describes a resolved worker after detection and (optional) build.
+// WorkerInfo describes a detected worker and the commands that build and run
+// it. An empty Build means the worker has no build step.
 type WorkerInfo struct {
 	Dir      string
 	Language string
-	Manifest conf.WorkerManifest
+	Build    string
+	Run      string
 }
 
 // Detect auto-detects the language of a worker directory and resolves its
-// build/run commands. worker.yaml is optional: if present, its non-empty
-// build/run fields override the language defaults.
+// build/run commands. worker.yaml is optional: if present, its build and
+// non-empty run override the language defaults.
 func Detect(dir string) (*WorkerInfo, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -40,41 +42,34 @@ func Detect(dir string) (*WorkerInfo, error) {
 	if !ok {
 		return nil, fmt.Errorf("no default build/run commands for language %q", lang)
 	}
-	defaultBuild := defaults.Build
-	manifest := conf.WorkerManifest{
-		Build: &defaultBuild,
-		Run:   defaults.Run,
-	}
+	info := &WorkerInfo{Dir: abs, Language: lang, Build: defaults.Build, Run: defaults.Run}
 
-	yamlManifest, err := conf.LoadWorkerManifest(abs)
+	manifest, err := conf.LoadWorkerManifest(abs)
 	if err != nil {
 		return nil, fmt.Errorf("read worker.yaml in %s: %w", abs, err)
 	}
-	if yamlManifest != nil {
-		// An explicit `build: ""` means "no build step"; an absent key means
-		// "use the language default".
-		if yamlManifest.Build != nil {
-			manifest.Build = yamlManifest.Build
+	if manifest != nil {
+		if manifest.Build != nil {
+			info.Build = *manifest.Build
 		}
-		if yamlManifest.Run != "" {
-			manifest.Run = yamlManifest.Run
+		if manifest.Run != "" {
+			info.Run = manifest.Run
 		}
 	}
 
-	if manifest.Run == "" {
+	if info.Run == "" {
 		return nil, fmt.Errorf("worker in %s (%s): no run command (set it in worker.yaml)", abs, lang)
 	}
-
-	return &WorkerInfo{Dir: abs, Language: lang, Manifest: manifest}, nil
+	return info, nil
 }
 
-// Build runs the worker's build command.
-func Build(info *WorkerInfo) error {
-	if info.Manifest.Build == nil || *info.Manifest.Build == "" {
-		return nil // no build needed (e.g. Python, or an explicit `build: ""`)
+// Build runs the worker's build command, if it has one.
+func Build(ctx context.Context, info *WorkerInfo) error {
+	if info.Build == "" {
+		return nil
 	}
 
-	cmd := exec.CommandContext(context.Background(), "sh", "-c", *info.Manifest.Build)
+	cmd := exec.CommandContext(ctx, "sh", "-c", info.Build)
 	cmd.Dir = info.Dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

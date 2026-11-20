@@ -66,7 +66,7 @@ test Order {
 	assert.Equal(t, "Order", order.TypeName)
 	assert.Equal(t, filepath.Join(dir, "order.serify"), order.Path)
 	assert.Equal(t, []string{"binary", "json"}, order.Formats)
-	assert.Equal(t, OracleSemantic, order.OracleFor("json"))
+	assert.Equal(t, OracleSemantic, order.Oracles["json"])
 	require.Len(t, order.Cases, 1)
 	assert.Equal(t, "a buyer at home", order.Cases[0].Description)
 	who := order.Schema[0].Type
@@ -231,8 +231,21 @@ test B {
 }
 `)
 	require.NoError(t, err)
-	assert.Equal(t, OracleBytes, set.Types[0].OracleFor("binary"))
-	assert.Equal(t, OracleSemantic, set.Types[1].OracleFor("binary"))
+	assert.Equal(t, OracleBytes, set.Types[0].Oracles["binary"])
+	assert.Equal(t, OracleSemantic, set.Types[1].Oracles["binary"])
 	assert.True(t, set.Types[1].Faults["binary"])
 	assert.False(t, set.Types[0].Faults["binary"])
+}
+
+func TestLoadWorkerManifest_RejectsUnknownKey(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "worker.yaml"), []byte("biuld: make\nrun: ./worker\n"), 0o644))
+	_, err := LoadWorkerManifest(dir)
+	require.ErrorContains(t, err, "biuld")
+}
+
+func TestLoadWorkerManifest_Absent(t *testing.T) {
+	m, err := LoadWorkerManifest(t.TempDir())
+	require.NoError(t, err)
+	assert.Nil(t, m)
 }

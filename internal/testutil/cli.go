@@ -63,9 +63,9 @@ func buildSerify(t *testing.T) string {
 	return serifyPath
 }
 
-// RunSerify will run the serify tool. The test would build serify CLI once, after that
-// it will automatically use the built binary to run the command. It returns the combined output and exit code.
-// A 2-minute timeout guards against hung workers; on timeout the test is failed with the captured output.
+// RunSerify runs the serify CLI, built once per test binary, and returns its
+// combined output and exit code. serifyTimeout guards against hung workers; on
+// timeout the test fails with the captured output.
 func RunSerify(t *testing.T, args ...string) (string, int) {
 	t.Helper()
 

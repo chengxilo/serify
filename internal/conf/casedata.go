@@ -21,7 +21,6 @@ import (
 // or a map is the type's decision, and an integer is read exactly through
 // big.Int, then range-checked.
 
-// 128-bit integer bounds.
 var (
 	maxUint128 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
 	maxInt128  = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1))
@@ -124,7 +123,7 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 		if v.Kind == idl.VCall && v.Text == "some" {
 			return decodeValue(*ft.Elem, v.Arg)
 		}
-		return decodeValue(*ft.Elem, v) // null was handled above
+		return decodeValue(*ft.Elem, v)
 
 	case kind.List, kind.Array:
 		if v.Kind != idl.VList {
@@ -237,6 +236,9 @@ func decodeFloat(base string, v *idl.Value) (float64, error) {
 	switch {
 	case v.Kind == idl.VInt:
 		f, _ = new(big.Float).SetInt(v.Int).Float64()
+		if math.IsInf(f, 0) {
+			return 0, valueErr(v, "value %s out of range for %s", v.Int, base)
+		}
 	case v.Kind == idl.VFloat:
 		var err error
 		if f, err = strconv.ParseFloat(v.Text, 64); err != nil {
@@ -342,8 +344,8 @@ func checkRefinement(ft FieldType, r *idl.Refinement, v any) error {
 	case kind.Bytes:
 		var n int
 		switch b := v.(type) {
-		case string: // hex, two digits per byte
-			n = len(b) / 2
+		case string:
+			n = len(b) / 2 // hex digits
 		case []any:
 			n = len(b)
 		}

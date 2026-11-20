@@ -192,7 +192,10 @@ func ReadCSV(r io.Reader) ([]Record, error) {
 		}
 	}
 	recs := make([]Record, 0, len(rows)-1)
-	for _, row := range rows[1:] {
+	for i, row := range rows[1:] {
+		if !slices.Contains(statuses, Status(row[6])) {
+			return nil, fmt.Errorf("csv row %d: unknown status %q", i+2, row[6])
+		}
 		recs = append(recs, Record{
 			TestID: row[0], Type: row[1], Format: row[2], Case: row[3],
 			Language: row[4], Operation: row[5], Status: Status(row[6]), Detail: row[7],
@@ -208,7 +211,7 @@ func ReadCSV(r io.Reader) ([]Record, error) {
 // same table. Rows are grouped by case (formats adjacent); the case id is shown
 // once per case and the format once per (case, format).
 //
-//nolint:gocognit // grid layout: row/column grouping with per-cell fallbacks
+//nolint:gocognit // grid layout: row/column grouping, "-" for an empty cell
 func RenderTable(w io.Writer, recs []Record) error {
 	type gkey struct{ caseID, format string }
 
@@ -226,11 +229,7 @@ func RenderTable(w io.Writer, recs []Record) error {
 			seenLang[rec.Language] = true
 			langs = append(langs, rec.Language)
 		}
-		caseID := rec.Case
-		if rec.Type != "" {
-			caseID = rec.Type + "/" + rec.Case
-		}
-		k := gkey{caseID, rec.Format}
+		k := gkey{rec.Type + "/" + rec.Case, rec.Format}
 		if !seenGroup[k] {
 			seenGroup[k] = true
 			order = append(order, k)

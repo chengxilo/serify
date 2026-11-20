@@ -7,6 +7,7 @@
 package cmp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -29,41 +30,33 @@ func HexDiff(expected, got string) string {
 	if err != nil {
 		return fmt.Sprintf("Error decoding got hex: %v", err)
 	}
-
-	if expected == got {
+	if bytes.Equal(expBytes, gotBytes) {
 		return ""
 	}
-
 	return hexOffsetDiff(expBytes, gotBytes)
 }
 
-// DataDiff compares two decoded data maps field by field.
-// Returns a description of differences, or "" if equal.
+// DataDiff compares two decoded data maps field by field, in fieldOrder, and
+// reports any field of got that expected lacks. It returns a description of the
+// differences, or "" if there are none.
 //
 // Fields named in floatFields hold a float32/float64 value in its IEEE-754
 // little-endian wire hex. For those, two values that both decode to NaN compare
 // equal — the bit pattern is not significant under a semantic comparison. Pass
 // nil to compare every field verbatim.
 func DataDiff(expected, got map[string]any, fieldOrder []string, floatFields map[string]bool) string {
-	if len(fieldOrder) == 0 {
-		// fallback: compare all keys in expected (sorted for stable output)
-		fieldOrder = slices.Sorted(maps.Keys(expected))
-	}
-
 	var diffs []string
 	for _, k := range fieldOrder {
 		ev := expected[k]
 		gv := got[k]
-
 		if floatFields[k] && bothNaNHex(ev, gv) {
-			continue // both NaN → equal by value, whatever the bit pattern
+			continue
 		}
-
 		if diff := cmp.Diff(ev, gv); diff != "" {
 			diffs = append(diffs, fmt.Sprintf("  field %q:\n%s", k, diff))
 		}
 	}
-	for k := range got {
+	for _, k := range slices.Sorted(maps.Keys(got)) {
 		if _, ok := expected[k]; !ok {
 			diffs = append(diffs, fmt.Sprintf("  field %q: unexpected (not in expected)", k))
 		}
@@ -96,41 +89,32 @@ func isNaNHex(v any) bool {
 	}
 }
 
-// contextWindow is the number of bytes on each side of the first divergence
-// to include in the diff output.
-const contextWindow = 16
+const (
+	// contextWindow is the number of bytes on each side of the first
+	// divergence to include in the diff output.
+	contextWindow = 16
+	// hexRowSize is the number of bytes displayed per hex-dump row.
+	hexRowSize = 16
+	// hexColPad is the width of one byte in the hex column: two digits and a
+	// space.
+	hexColPad = 3
+)
 
-// hexRowSize is the number of bytes displayed per hex-dump row.
-const hexRowSize = 16
-
-// hexColWidth is the number of characters in the hex column per byte
-// (2 hex digits + 1 space).
-const hexColPad = 3
-
-// hexOffsetDiff produces a purpose-built binary diff with:
-//   - length comparison
-//   - first divergent byte offset
-//   - context window of hex + ASCII for both buffers
-//   - marker on the divergent byte column
+// hexOffsetDiff describes how two unequal buffers differ: their lengths, the
+// offset of the first divergent byte, and a hex + ASCII context window around
+// it in both, with the divergent byte marked.
 func hexOffsetDiff(a, b []byte) string {
 	var sb strings.Builder
 
 	fmt.Fprintf(&sb, "length: expected %d, got %d\n", len(a), len(b))
 
-	firstDiv := -1
-	minLen := min(len(a), len(b))
-	for i := range minLen {
+	// A shorter buffer that is a prefix of the longer diverges where it ends.
+	firstDiv := min(len(a), len(b))
+	for i := range firstDiv {
 		if a[i] != b[i] {
 			firstDiv = i
 			break
 		}
-	}
-	if firstDiv < 0 && len(a) != len(b) {
-		// Lengths differ but common prefix matches: divergence is after the shorter buffer.
-		firstDiv = minLen
-	}
-	if firstDiv < 0 {
-		return "" // shouldn't happen if HexDiff found a diff
 	}
 
 	fmt.Fprintf(&sb, "first divergence at offset %d (0x%x)\n", firstDiv, firstDiv)
@@ -164,7 +148,6 @@ func hexRows(data []byte, start, end, div int) string {
 		// is exactly the case for the shorter of two buffers.
 		rowWidth := min(rowStart+hexRowSize, end) - rowStart
 		if rowStart >= len(data) {
-			// Completely past this buffer's end.
 			fmt.Fprintf(&sb, "%08x  %s\n", rowStart, strings.Repeat("   ", rowWidth))
 			break
 		}
@@ -176,7 +159,7 @@ func hexRows(data []byte, start, end, div int) string {
 		for i := rowStart; i < rowEnd; i++ {
 			h := fmt.Sprintf("%02x", data[i])
 			if i == div {
-				h = "[" + h + "]" // mark the divergent byte
+				h = "[" + h + "]"
 			}
 			hexParts = append(hexParts, h)
 		}

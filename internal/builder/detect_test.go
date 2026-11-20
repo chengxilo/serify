@@ -73,10 +73,8 @@ func TestDetect_NoYAML(t *testing.T) {
 	info, err := Detect(dir)
 	require.NoError(t, err, "unexpected error: %v", err)
 	assert.Equal(t, lang.Go, info.Language, "language = %q, want %q", info.Language, lang.Go)
-	if assert.NotNil(t, info.Manifest.Build, "build = %v, want default %q", info.Manifest.Build, Defaults[lang.Go].Build) {
-		assert.Equal(t, Defaults[lang.Go].Build, *info.Manifest.Build, "build = %v, want default %q", info.Manifest.Build, Defaults[lang.Go].Build)
-	}
-	assert.Equal(t, Defaults[lang.Go].Run, info.Manifest.Run, "run = %q, want default %q", info.Manifest.Run, Defaults[lang.Go].Run)
+	assert.Equal(t, Defaults[lang.Go].Build, info.Build)
+	assert.Equal(t, Defaults[lang.Go].Run, info.Run)
 }
 
 func TestDetect_YAMLOverride(t *testing.T) {
@@ -89,10 +87,8 @@ func TestDetect_YAMLOverride(t *testing.T) {
 	info, err := Detect(dir)
 	require.NoError(t, err, "unexpected error: %v", err)
 	assert.Equal(t, lang.Go, info.Language, "language = %q, want %q", info.Language, lang.Go)
-	if assert.NotNil(t, info.Manifest.Build, "build = %v, want %q", info.Manifest.Build, "custom build") {
-		assert.Equal(t, "custom build", *info.Manifest.Build, "build = %v, want %q", info.Manifest.Build, "custom build")
-	}
-	assert.Equal(t, "custom run", info.Manifest.Run, "run = %q, want %q", info.Manifest.Run, "custom run")
+	assert.Equal(t, "custom build", info.Build)
+	assert.Equal(t, "custom run", info.Run)
 }
 
 func TestDetect_PartialYAML(t *testing.T) {
@@ -105,8 +101,6 @@ func TestDetect_PartialYAML(t *testing.T) {
 	info, err := Detect(dir)
 	require.NoError(t, err, "unexpected error: %v", err)
 	assert.Equal(t, lang.Rust, info.Language, "language = %q, want %q", info.Language, lang.Rust)
-	if assert.NotNil(t, info.Manifest.Build, "build = %v, want %q", info.Manifest.Build, "custom cargo build") {
-		assert.Equal(t, "custom cargo build", *info.Manifest.Build, "build = %v, want %q", info.Manifest.Build, "custom cargo build")
-	}
-	assert.Equal(t, Defaults[lang.Rust].Run, info.Manifest.Run, "run = %q, want default %q", info.Manifest.Run, Defaults[lang.Rust].Run)
+	assert.Equal(t, "custom cargo build", info.Build)
+	assert.Equal(t, Defaults[lang.Rust].Run, info.Run)
 }

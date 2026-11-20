@@ -5,6 +5,7 @@
 // the runner and its tests.
 package lang
 
+// The worker languages.
 const (
 	Go     = "go"
 	Rust   = "rust"
@@ -17,4 +18,5 @@ const (
 	PHP    = "php"
 )
 
+// All lists every worker language.
 var All = []string{Go, Rust, Python, Node, Java, Cpp, CSharp, Elixir, PHP}

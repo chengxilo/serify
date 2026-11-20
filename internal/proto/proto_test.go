@@ -217,3 +217,10 @@ func TestNewRequests_StampOp(t *testing.T) {
 	assert.Equal(t, OpDeserialize, NewDeserializeRequest("", "").Op)
 	assert.Equal(t, OpExit, NewExitRequest().Op)
 }
+
+func TestSchemaFields_ArrayOfStructCarriesFields(t *testing.T) {
+	point := conf.FieldType{Base: kind.Struct, Fields: []conf.Field{field("x", kind.Int32)}}
+	sf := SchemaFields([]conf.Field{{Name: "pts", Type: conf.FieldType{Base: kind.Array, Elem: &point, ArrayN: 2}}})
+	require.Len(t, sf, 1)
+	assert.Equal(t, []SchemaField{{Name: "x", Type: kind.Int32}}, sf[0].Fields)
+}

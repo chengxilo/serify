@@ -105,7 +105,6 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	if err != nil {
 		return fmt.Errorf("load cases: %w", err)
 	}
-	// --ref overrides whatever the suite declared.
 	if opts.refLang != "" {
 		set.ReferenceLanguage = opts.refLang
 	}
@@ -117,7 +116,7 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 		return err
 	}
 
-	workerInfos, err := detectAndBuild(workerDirs, opts.noBuild)
+	workerInfos, err := detectAndBuild(ctx, workerDirs, opts.noBuild)
 	if err != nil {
 		return err
 	}
@@ -166,18 +165,19 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	}
 	orch.CheckGaps(rep, set, set.Gaps)
 
-	rep.Print()
+	if err := rep.Print(); err != nil {
+		return fmt.Errorf("print report: %w", err)
+	}
 
 	if opts.csvPath != "" {
 		records, err := rep.Records()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to get csv record: %v\n", err)
-		} else {
-			if err := writeCSVFile(opts.csvPath, records); err != nil {
-				return fmt.Errorf("write csv: %w", err)
-			}
-			fmt.Printf("Wrote results to %s\n", opts.csvPath)
+			return fmt.Errorf("write csv: %w", err)
 		}
+		if err := writeCSVFile(opts.csvPath, records); err != nil {
+			return fmt.Errorf("write csv: %w", err)
+		}
+		fmt.Printf("Wrote results to %s\n", opts.csvPath)
 	}
 
 	if !rep.Success() {
@@ -186,7 +186,7 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	return nil
 }
 
-func detectAndBuild(workerDirs []string, noBuild bool) ([]*builder.WorkerInfo, error) {
+func detectAndBuild(ctx context.Context, workerDirs []string, noBuild bool) ([]*builder.WorkerInfo, error) {
 	infos := make([]*builder.WorkerInfo, 0, len(workerDirs))
 	// Results are keyed by language everywhere downstream, so a second worker of
 	// the same language would overwrite the first with nothing to say so.
@@ -206,15 +206,15 @@ func detectAndBuild(workerDirs []string, noBuild bool) ([]*builder.WorkerInfo, e
 		fmt.Printf("  %-30s → %-8s", dir, info.Language)
 		infos = append(infos, info)
 
-		if !noBuild {
-			if err := builder.Build(info); err != nil {
-				fmt.Println("  build: FAILED")
-				return nil, err
-			}
-			fmt.Println("  build: ok")
-		} else {
+		if noBuild {
 			fmt.Println("  (no-build)")
+			continue
 		}
+		if err := builder.Build(ctx, info); err != nil {
+			fmt.Println("  build: FAILED")
+			return nil, err
+		}
+		fmt.Println("  build: ok")
 	}
 	return infos, nil
 }
@@ -235,7 +235,7 @@ func startWorkers(
 	for _, info := range infos {
 		w, err := worker.Start(ctx, worker.StartInfo{
 			Dir:      info.Dir,
-			RunCmd:   info.Manifest.Run,
+			RunCmd:   info.Run,
 			Language: info.Language,
 		}, startupTimeoutSec)
 		if err != nil {
