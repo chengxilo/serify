@@ -18,7 +18,7 @@ serify is a cross-language serialization conformance harness. A suite declares t
 
 **Examples**
 - `examples/appdata/` — the shared conformance suite (`cases/`, one `<type>.serify` per tested type) and nine reference workers, checked by `examples/appdata/test/`. Every worker implements every type; each type guards something specific:
-  - `notification` — the `sum` type (`TestExamples_Notification`).
+  - `notification` — the `sum` type.
   - `signals` — `list<T>`/`array<T,N>` over every scalar allowed as an element; three libraries once failed *silently* on element types they did not handle.
   - `telemetry` — the only `optional<scalar>`, `uint128` and NaN/Inf cases. Elixir declares `float_nan`/`float_inf` in the `gaps elixir` block of `cases/.serify` (BEAM floats are always finite) — the suite's only gaps.
   - `customer` — the only `json` format and nested structs.
