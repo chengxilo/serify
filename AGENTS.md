@@ -8,13 +8,15 @@ serify is a cross-language serialization conformance harness. A suite declares t
 
 ## Layout
 
-**The runner** — the `serify` CLI (Go). `cmd/serify/` (cobra: `run`, `validate`, `schema`, `table`) → `internal/`:
+**The runner** — the `serify` CLI (Go). `cmd/serify/` (cobra: `run`, `validate`, `table`) → `internal/`:
 - `idl` — parses and checks the `.serify` type language (`docs/spec/idl.md`). Implements what today's protocol can carry and rejects every other construct by name.
 - `conf` — loads a suite: lowers types to wire types (`schema.go`), decodes each `test` block's values against the tested type (`casedata.go`), collects `gaps`/`known_failures` (`gaps.go`), reads `worker.yaml`.
 - `builder` — detects worker language, resolves build/run commands, builds. The build always runs (unless `--no-build`); each toolchain is already incremental, so serify keeps no cache of its own.
 - `worker` (one subprocess + NDJSON handshake), `proto` (wire format, `EncodeData`), `orch` (runs rounds concurrently, compares), `report` (result model + renderers), `cmp` (hex and data diffs).
 
 **The worker libraries** — `lib/go/serify` (package `serify`, same module as the CLI; Thrift-style path so the last element equals the package name), `lib/rust/serify` + `lib/rust/derive` (`#[derive(SerifyModel)]`), and `lib/<lang>/` for python/node/csharp/cpp/elixir/java/php.
+
+**`lib/vectors/`** — wire-form round-trip vectors (`vectors.json`, generated from its `.serify`) that every library's unit tests decode and re-encode; `TestVectorsMatchTheRunner` in `internal/orch` keeps the JSON in step with what the runner sends (`SERIFY_UPDATE_VECTORS=1` rewrites it). A round trip cannot see a value passed through unconverted (float hex handed to the worker as-is round-trips fine), so checks on the decoded value stay in each library's own tests.
 
 **Examples**
 - `examples/appdata/` — the shared conformance suite (`cases/`, one `<type>.serify` per tested type) and nine reference workers, checked by `examples/appdata/test/`. Every worker implements every type; each type guards something specific:
@@ -153,7 +155,7 @@ php lib/php/test/worker_test.php
 g++ -O2 -std=c++17 -Ilib/cpp -o /tmp/t lib/cpp/test/model_format_test.cpp && /tmp/t
 ```
 
-C# and Java have no unit tests; the compiler and the conformance/meta runs cover them. Library tests add no dependencies.
+C# and Java have no unit tests, so they do not run `lib/vectors/`; the compiler and the conformance/meta runs cover them. Library tests add no dependencies.
 
 Notes:
 - `serify run` builds workers by default, so the toolchains must be on PATH.

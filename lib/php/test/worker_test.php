@@ -61,6 +61,35 @@ class Rec
     }
 }
 
+// ── the shared vectors ───────────────────────────────────────────────────
+//
+// Every library decodes each wire value and encodes it back, and must give the
+// value it came from. The input is decoded the way Worker::run decodes a
+// request; the comparison re-reads both sides as objects, so `{}` and `[]`
+// stay distinct, and compares them as key-sorted JSON, so "0" and 0 do not.
+
+function canonicalJson(string $json): string
+{
+    $sort = function (mixed $v) use (&$sort): mixed {
+        if ($v instanceof stdClass) {
+            $a = (array) $v;
+            ksort($a, SORT_STRING);
+            return (object) array_map($sort, $a);
+        }
+        return is_array($v) ? array_map($sort, $v) : $v;
+    };
+    return json_encode($sort(json_decode($json, false, 512, JSON_THROW_ON_ERROR)), JSON_THROW_ON_ERROR);
+}
+
+$parseSchema = Closure::bind(fn (array $a): array => Worker::parseSchemaFields($a), null, Worker::class);
+$vectorsJson = file_get_contents(__DIR__ . '/../../vectors/vectors.json');
+foreach (json_decode($vectorsJson, false, 512, JSON_THROW_ON_ERROR) as $v) {
+    $data = json_encode($v->data, JSON_THROW_ON_ERROR);
+    $schema = $parseSchema(json_decode(json_encode($v->schema), true));
+    $out = Worker::encodeFieldMap(Worker::decodeFieldMap(json_decode($data, true), $schema), $schema);
+    check(canonicalJson(json_encode($out)) === canonicalJson($data), "vector {$v->name} round-trips");
+}
+
 // ── Worker::resolveRegistered ────────────────────────────────────────────
 //
 // The test a conformance run cannot replace: an unresolved (type, format) is

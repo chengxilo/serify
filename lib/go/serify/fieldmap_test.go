@@ -4,8 +4,6 @@
 package serify
 
 import (
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"math"
 	"testing"
@@ -40,14 +38,6 @@ type testRecord struct {
 }
 
 func strPtr(s string) *string { return &s }
-
-func f32hex(v float32) string {
-	return hex.EncodeToString(binary.LittleEndian.AppendUint32(nil, math.Float32bits(v)))
-}
-
-func f64hex(v float64) string {
-	return hex.EncodeToString(binary.LittleEndian.AppendUint64(nil, math.Float64bits(v)))
-}
 
 func mkRaw(t *testing.T, kv ...any) map[string]json.RawMessage {
 	t.Helper()
