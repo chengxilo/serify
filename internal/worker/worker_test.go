@@ -7,8 +7,8 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,151 +18,170 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// writeStubScript writes a minimal serify stub-worker shell script to a temp
-// file and returns its path. The script answers ping, bind, serialize, and
-// deserialize requests with canned OK responses in a loop (supports bind).
-func writeStubScript() string {
-	f, err := os.CreateTemp("", "serify-stub-*.sh")
-	if err != nil {
-		panic(err)
-	}
-	script := "#!/bin/sh\n" +
-		"while read line; do\n" +
-		"  op=$(echo \"$line\" | sed 's/.*\"op\":\"\\([^\"]*\\)\".*/\\1/')\n" +
-		"  id=$(echo \"$line\" | sed 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/')\n" +
-		"  case \"$op\" in\n" +
-		"    ping)\n" +
-		"      echo '{\"op\":\"ping\",\"protocol_version\":2,\"status\":\"OK\"}' ;;\n" +
-		"    bind)\n" +
-		"      type=$(echo \"$line\" | sed 's/.*\"type\":\"\\([^\"]*\\)\".*/\\1/')\n" +
-		"      format=$(echo \"$line\" | sed 's/.*\"format\":\"\\([^\"]*\\)\".*/\\1/')\n" +
-		"      if [ -z \"$type\" ] || [ -z \"$format\" ]; then\n" +
-		"        echo '{\"op\":\"bind\",\"status\":\"ERROR\",\"error\":\"type and format required\"}'\n" +
-		"      else\n" +
-		"        echo '{\"op\":\"bind\",\"status\":\"OK\"}'\n" +
-		"      fi ;;\n" +
-		"    serialize) echo \"{\\\"id\\\":\\\"$id\\\",\\\"op\\\":\\\"serialize\\\",\\\"status\\\":\\\"OK\\\",\\\"hex\\\":\\\"deadbeef\\\"}\" ;;\n" +
-		"    deserialize) echo \"{\\\"id\\\":\\\"$id\\\",\\\"op\\\":\\\"deserialize\\\",\\\"status\\\":\\\"OK\\\",\\\"data\\\":{\\\"x\\\":1}}\" ;;\n" +
-		"    exit) exit 0 ;;\n" +
-		"  esac\n" +
-		"done\n"
-	if _, err := f.WriteString(script); err != nil {
-		panic(err)
-	}
-	if err := f.Close(); err != nil {
-		panic(err)
-	}
-	if err := os.Chmod(f.Name(), 0755); err != nil {
-		panic(err)
-	}
-	return f.Name()
-}
+const pingOK = `echo '{"op":"ping","protocol_version":2,"status":"OK"}'`
 
-// writeScript writes an executable shell script to the test's temp dir and
-// returns its path.
-func writeScript(t *testing.T, pattern, script string) string {
+// stubScript answers ping, bind (an ERROR unless type and format are both
+// set), serialize and deserialize with canned OK responses.
+const stubScript = `#!/bin/sh
+while read line; do
+  op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
+  id=$(echo "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+  case "$op" in
+    ping) ` + pingOK + ` ;;
+    bind)
+      type=$(echo "$line" | sed 's/.*"type":"\([^"]*\)".*/\1/')
+      format=$(echo "$line" | sed 's/.*"format":"\([^"]*\)".*/\1/')
+      if [ -z "$type" ] || [ -z "$format" ]; then
+        echo '{"op":"bind","status":"ERROR","error":"type and format required"}'
+      else
+        echo '{"op":"bind","status":"OK"}'
+      fi ;;
+    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"deadbeef\"}" ;;
+    deserialize) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":1}}" ;;
+    exit) exit 0 ;;
+  esac
+done
+`
+
+func writeScript(t *testing.T, script string) string {
 	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), pattern)
-	require.NoError(t, err)
-	_, err = f.WriteString(script)
-	require.NoError(t, err)
-	err = f.Close()
-	require.NoError(t, err)
-	err = os.Chmod(f.Name(), 0755)
-	require.NoError(t, err)
-	return f.Name()
+	path := filepath.Join(t.TempDir(), "worker.sh")
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o755))
+	return path
 }
 
-func newStubInfo() StartInfo {
-	return StartInfo{
-		Dir:      os.TempDir(),
-		RunCmd:   writeStubScript(),
-		Language: "stub",
+func startScript(t *testing.T, script string) (*Worker, error) {
+	t.Helper()
+	w, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: writeScript(t, script), Language: "stub"}, 5)
+	if err == nil {
+		t.Cleanup(func() { _ = w.Stop() })
 	}
+	return w, err
 }
 
-// --- Tests ---
-
-func TestStart_HandshakeSuccess(t *testing.T) {
-	info := newStubInfo()
-
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	assert.Equal(t, "stub", w.Language, "Language = %q, want %q", w.Language, "stub")
+func startStub(t *testing.T) *Worker {
+	t.Helper()
+	w, err := startScript(t, stubScript)
+	require.NoError(t, err)
+	return w
 }
 
-// Startup must not bind a type: ping names none, so a worker that would skip
-// every type in the suite still starts.
-func TestStart_BindsNoTypeOrFormat(t *testing.T) {
-	script := "#!/bin/sh\n" +
-		"while read line; do\n" +
-		"  op=$(echo \"$line\" | sed 's/.*\"op\":\"\\([^\"]*\\)\".*/\\1/')\n" +
-		"  case \"$op\" in\n" +
-		"    ping) echo '{\"op\":\"ping\",\"protocol_version\":2,\"status\":\"OK\"}' ;;\n" +
-		"    bind) echo '{\"op\":\"bind\",\"status\":\"SKIPPED\"}' ;;\n" +
-		"    exit) exit 0 ;;\n" +
-		"  esac\n" +
-		"done\n"
-	info := StartInfo{Dir: t.TempDir(), RunCmd: writeScript(t, "skips-all-*.sh", script), Language: "skipper"}
-
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed even though the worker only skips types: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	// The skip surfaces at Bind, where it is a recorded skip rather than a
-	// startup failure.
-	err = w.Bind(context.Background(), nil, "user", "binary", 3, false)
-	assert.ErrorIs(t, err, ErrTypeNotSupported, "Bind error = %v, want ErrTypeNotSupported", err)
-}
-
-func TestSend_SerializeOK(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	resp, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{"x": 1}), 3)
-	require.NoError(t, err, "Send failed: %v", err)
-	assert.Equal(t, proto.StatusOK, resp.Status, "Status = %q, want OK", resp.Status)
-	assert.NotEmpty(t, resp.Hex, "expected non-empty hex")
-}
-
-func TestSend_ResponseIDMismatch(t *testing.T) {
-	// Use a subprocess that responds with a wrong ID.
-	script := "#!/bin/sh\n" +
-		"while read line; do\n" +
-		"  echo '{\"id\":\"wrong\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"aa\"}'\n" +
-		"done\n"
-	f, err := os.CreateTemp(t.TempDir(), "mismatch-*.sh")
+// rawWorker wraps a process that skipped the startup handshake, for tests of
+// Send against a stream the worker controls exactly.
+func rawWorker(t *testing.T, cmd *exec.Cmd) *Worker {
+	t.Helper()
+	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
-	_, err = f.WriteString(script)
+	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
-	err = f.Close()
-	require.NoError(t, err)
-	err = os.Chmod(f.Name(), 0755)
-	require.NoError(t, err)
-
-	cmd := exec.Command(f.Name())
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	_ = cmd.Start()
-	defer func() { _ = cmd.Process.Kill() }()
-
-	w := &Worker{
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	return &Worker{
 		Language: "test",
 		cmd:      cmd,
 		stdin:    stdin,
 		writer:   proto.NewWriter(stdin),
 		reader:   proto.NewReader(stdout),
 	}
+}
 
-	_, err = w.Send(context.Background(), proto.NewSerializeRequest("correct", map[string]any{}), 2)
-	assert.Error(t, err, "expected error for response ID mismatch")
-	if err != nil {
-		assert.Contains(t, strings.ToLower(err.Error()), "id mismatch", "error should mention id mismatch: %v", err)
+var fieldY = []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}
+
+func TestStart_Handshake(t *testing.T) {
+	w := startStub(t)
+	assert.Equal(t, "stub", w.Language)
+	assert.NotNil(t, w.Stderr(), "Stderr() should return a slice, not nil")
+}
+
+func TestStart_BadCommand(t *testing.T) {
+	_, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: "/nonexistent/worker/binary", Language: "bad"}, 2)
+	assert.Error(t, err)
+}
+
+func TestPing_Version(t *testing.T) {
+	tests := map[string]struct {
+		reply string
+		want  []string
+	}{
+		// Both numbers belong in the message: neither alone tells you what to rebuild.
+		"mismatch": {`{"op":"ping","status":"OK","protocol_version":99}`, []string{"protocol version mismatch", "99", strconv.Itoa(proto.ProtocolVersion)}},
+		"missing":  {`{"op":"ping","status":"OK"}`, []string{"protocol_version"}},
 	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := startScript(t, "#!/bin/sh\nread -r _\necho '"+tc.reply+"'\n")
+			require.Error(t, err)
+			for _, s := range tc.want {
+				assert.ErrorContains(t, err, s)
+			}
+		})
+	}
+}
+
+// Startup must not bind a type: ping names none, so a worker that would skip
+// every type in the suite still starts. The skip surfaces at Bind, where it is
+// a recorded skip rather than a startup failure.
+func TestStart_BindsNoTypeOrFormat(t *testing.T) {
+	w, err := startScript(t, `#!/bin/sh
+while read line; do
+  case "$line" in
+    *'"op":"ping"'*) `+pingOK+` ;;
+    *'"op":"bind"'*) echo '{"op":"bind","status":"SKIPPED"}' ;;
+  esac
+done
+`)
+	require.NoError(t, err, "a worker that only skips types must still start")
+	assert.ErrorIs(t, w.Bind(context.Background(), nil, "user", "binary", 3, false), ErrTypeNotSupported)
+}
+
+func TestBind(t *testing.T) {
+	tests := map[string]struct {
+		typ, format string
+		wantErr     string
+	}{
+		"ok": {"order", "binary", ""},
+		// Only ping may name neither type nor format.
+		"no type":   {"", "binary", "type"},
+		"no format": {"user", "", "format"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := startStub(t).Bind(context.Background(), fieldY, tc.typ, tc.format, 3, false)
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestSend_OK(t *testing.T) {
+	w := startStub(t)
+	resp, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{"x": 1}), 3)
+	require.NoError(t, err)
+	assert.Equal(t, proto.StatusOK, resp.Status)
+	assert.Equal(t, "deadbeef", resp.Hex)
+
+	resp, err = w.Send(context.Background(), proto.NewDeserializeRequest("t2", "aabb"), 3)
+	require.NoError(t, err)
+	assert.Equal(t, proto.StatusOK, resp.Status)
+	assert.NotNil(t, resp.Data)
+}
+
+func TestStoppedWorker(t *testing.T) {
+	w := startStub(t)
+	require.NoError(t, w.Stop())
+	require.NoError(t, w.Stop(), "Stop is idempotent")
+	assert.Error(t, w.Bind(context.Background(), nil, "order", "binary", 3, false))
+	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 2)
+	assert.Error(t, err)
+}
+
+func TestSend_ResponseIDMismatch(t *testing.T) {
+	w := rawWorker(t, exec.Command("sh", "-c", `while read line; do echo '{"id":"wrong","op":"serialize","status":"OK","hex":"aa"}'; done`))
+	_, err := w.Send(context.Background(), proto.NewSerializeRequest("correct", map[string]any{}), 2)
+	assert.ErrorContains(t, err, "id mismatch")
 }
 
 // Serialize and deserialize for one case share an id, so a stale serialize
@@ -171,253 +190,45 @@ func TestSend_ResponseIDMismatch(t *testing.T) {
 // the response is accepted, carries hex instead of data, and is reported as a
 // data mismatch — a stream fault disguised as a conformance failure.
 func TestSend_WrongOpSameID(t *testing.T) {
-	script := "#!/bin/sh\n" +
-		"read -r _\n" +
-		"echo '{\"id\":\"c1\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"aa\"}'\n" +
-		"sleep 30\n"
-	cmd := exec.Command(writeScript(t, "wrong-op-*.sh", script))
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	_ = cmd.Start()
-	defer func() { _ = cmd.Process.Kill() }()
-
-	w := &Worker{
-		Language: "test",
-		cmd:      cmd,
-		stdin:    stdin,
-		writer:   proto.NewWriter(stdin),
-		reader:   proto.NewReader(stdout),
-	}
-
-	_, err := w.Send(context.Background(),
-		proto.NewDeserializeRequest("c1", "aa"), 2)
-	require.Error(t, err, "expected an error for a serialize response to a deserialize request")
-	assert.Contains(t, strings.ToLower(err.Error()), "op mismatch", "error should mention op mismatch: %v", err)
-	assert.True(t, w.dead, "worker should be marked dead: the stream is desynced")
+	w := rawWorker(t, exec.Command("sh", "-c", `read -r _; echo '{"id":"c1","op":"serialize","status":"OK","hex":"aa"}'; sleep 30`))
+	_, err := w.Send(context.Background(), proto.NewDeserializeRequest("c1", "aa"), 2)
+	assert.ErrorContains(t, err, "op mismatch")
+	assert.True(t, w.dead, "the stream is desynced")
 }
 
 func TestSend_Timeout(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "sleep 10")
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	_ = cmd.Start()
-	defer func() { _ = cmd.Process.Kill() }()
-
-	w := &Worker{
-		Language: "test",
-		cmd:      cmd,
-		stdin:    stdin,
-		writer:   proto.NewWriter(stdin),
-		reader:   proto.NewReader(stdout),
-	}
-
+	w := rawWorker(t, exec.Command("sh", "-c", "sleep 10"))
 	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 1)
-	assert.Error(t, err, "expected timeout error")
-	assert.True(t, w.dead, "worker should be marked dead after timeout")
+	assert.Error(t, err)
+	assert.True(t, w.dead)
 }
 
 func TestSend_CrashMidRequest(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "read line; exit 1")
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	_ = cmd.Start()
-
-	w := &Worker{
-		Language: "test",
-		cmd:      cmd,
-		stdin:    stdin,
-		writer:   proto.NewWriter(stdin),
-		reader:   proto.NewReader(stdout),
-	}
-
+	w := rawWorker(t, exec.Command("sh", "-c", "read line; exit 1"))
 	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 2)
-	assert.Error(t, err, "expected error from crashed worker")
-}
-
-func TestBind_TimeoutMarksWorkerDead(t *testing.T) {
-	// A worker that answers the startup ping but hangs on bind. If the timed-out
-	// bind did not kill the worker, its abandoned reader goroutine would race a
-	// later request on the shared scanner.
-	script := "#!/bin/sh\n" +
-		"read line\n" +
-		"echo '{\"op\":\"ping\",\"protocol_version\":2,\"status\":\"OK\"}'\n" +
-		"sleep 30\n"
-	info := StartInfo{
-		Dir:      t.TempDir(),
-		RunCmd:   writeScript(t, "hang-bind-*.sh", script),
-		Language: "hang",
-	}
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	err = w.Bind(context.Background(), []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}, "order", "binary", 1, false)
-	require.Error(t, err, "expected timeout error from hung bind")
-	assert.True(t, w.dead, "worker should be marked dead after bind timeout")
-	// A subsequent Bind must refuse immediately instead of racing the
-	// abandoned reader.
-	err = w.Bind(context.Background(), []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}, "order", "binary", 1, false)
-	assert.ErrorContains(t, err, "dead", "second bind should fail fast with a dead-worker error, got: %v", err)
+	assert.Error(t, err)
 }
 
 func TestSend_ContextCancelInterruptsWait(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "sleep 30")
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	_ = cmd.Start()
-	defer func() { _ = cmd.Process.Kill() }()
-
-	w := &Worker{
-		Language: "test",
-		cmd:      cmd,
-		stdin:    stdin,
-		writer:   proto.NewWriter(stdin),
-		reader:   proto.NewReader(stdout),
-	}
-
+	w := rawWorker(t, exec.Command("sh", "-c", "sleep 30"))
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		cancel()
-	}()
+	time.AfterFunc(100*time.Millisecond, cancel)
 
 	start := time.Now()
 	_, err := w.Send(ctx, proto.NewSerializeRequest("t1", map[string]any{}), 30)
-	require.Error(t, err, "expected error from cancelled context")
-	elapsed := time.Since(start)
-	assert.Less(t, elapsed, 5*time.Second, "Send took %v; cancellation should interrupt the wait well before the 30s timeout", elapsed)
-	assert.True(t, w.dead, "worker should be marked dead after a cancelled in-flight request")
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second, "cancellation should interrupt the wait well before the 30s timeout")
+	assert.True(t, w.dead)
 }
 
-func TestBind_Success(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
+// If a timed-out bind did not kill the worker, its abandoned reader goroutine
+// would race a later request on the shared scanner.
+func TestBind_TimeoutMarksWorkerDead(t *testing.T) {
+	w, err := startScript(t, "#!/bin/sh\nread line\n"+pingOK+"\nsleep 30\n")
+	require.NoError(t, err)
 
-	err = w.Bind(context.Background(), []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}, "order", "binary", 3, false)
-	require.NoError(t, err, "Bind failed: %v", err)
-}
-
-func TestBind_WorkerDead(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	err = w.Stop()
-	require.NoError(t, err, "Stop failed: %v", err)
-
-	err = w.Bind(context.Background(), []conf.Field{}, "order", "binary", 3, false)
-	assert.Error(t, err, "expected error from dead worker")
-}
-
-func TestStderr_ReturnsSlice(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	lines := w.Stderr()
-	assert.NotNil(t, lines, "Stderr() should return a slice, not nil")
-}
-
-// Binding an init still requires both halves; only ping may name neither.
-func TestBind_RequiresNonEmptyType(t *testing.T) {
-	w, err := Start(context.Background(), newStubInfo(), 3)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	err = w.Bind(context.Background(), nil, "", "binary", 3, false)
-	require.Error(t, err, "expected error for empty type in bind")
-	assert.ErrorContains(t, err, "type", "error should reference 'type': %v", err)
-}
-
-func TestBind_RequiresNonEmptyFormat(t *testing.T) {
-	w, err := Start(context.Background(), newStubInfo(), 3)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	err = w.Bind(context.Background(), nil, "user", "", 3, false)
-	require.Error(t, err, "expected error for empty format in bind")
-	assert.ErrorContains(t, err, "format", "error should reference 'format': %v", err)
-}
-
-func TestStart_BadCommand(t *testing.T) {
-	info := StartInfo{
-		Dir:      t.TempDir(),
-		RunCmd:   "/nonexistent/worker/binary",
-		Language: "bad",
-	}
-	_, err := Start(context.Background(), info, 2)
-	assert.Error(t, err, "expected error for non-existent worker binary")
-}
-
-func TestLanguage(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	assert.Equal(t, "stub", w.Language, "Language = %q, want stub", w.Language)
-}
-
-func TestSend_DeserializeOK(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	defer func() { _ = w.Stop() }()
-
-	resp, err := w.Send(context.Background(), proto.NewDeserializeRequest("t2", "aabb"), 3)
-	require.NoError(t, err, "Send failed: %v", err)
-	assert.Equal(t, proto.StatusOK, resp.Status, "Status = %q, want OK", resp.Status)
-	assert.NotNil(t, resp.Data, "expected non-nil data")
-}
-
-func TestSend_DeadWorker(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-	err = w.Stop()
-	require.NoError(t, err, "Stop failed: %v", err)
-
-	_, err = w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 2)
-	assert.Error(t, err, "expected error from dead worker")
-}
-
-func TestStop_Idempotent(t *testing.T) {
-	info := newStubInfo()
-	w, err := Start(context.Background(), info, 5)
-	require.NoError(t, err, "Start failed: %v", err)
-
-	err = w.Stop()
-	require.NoError(t, err, "First Stop failed: %v", err)
-	// Second Stop should succeed (idempotent).
-	err = w.Stop()
-	require.NoError(t, err, "Second Stop failed: %v", err)
-}
-
-func TestPing_VersionMismatch(t *testing.T) {
-	script := "#!/bin/sh\nread -r _\necho '{\"op\":\"ping\",\"status\":\"OK\",\"protocol_version\":99}'\n"
-	info := StartInfo{
-		Dir:      t.TempDir(),
-		RunCmd:   writeScript(t, "serify-stub-oldver-*.sh", script),
-		Language: "oldver",
-	}
-	_, err := Start(context.Background(), info, 3)
-	require.Error(t, err, "expected an error for a worker speaking another protocol version")
-	assert.ErrorContains(t, err, "protocol version mismatch", "error should name the mismatch: %v", err)
-	// Both numbers belong in the message: neither alone tells you what to rebuild.
-	assert.Contains(t, err.Error(), "99", "error should report both versions: %v", err)
-	assert.Contains(t, err.Error(), strconv.Itoa(proto.ProtocolVersion), "error should report both versions: %v", err)
-}
-
-func TestPing_MissingVersion(t *testing.T) {
-	script := "#!/bin/sh\nread -r _\necho '{\"op\":\"ping\",\"status\":\"OK\"}'\n"
-	info := StartInfo{
-		Dir:      t.TempDir(),
-		RunCmd:   writeScript(t, "serify-stub-nover-*.sh", script),
-		Language: "nover",
-	}
-	_, err := Start(context.Background(), info, 3)
-	require.Error(t, err, "expected an error when ping omits protocol_version")
-	assert.ErrorContains(t, err, "protocol_version", "error should name the missing field: %v", err)
+	require.Error(t, w.Bind(context.Background(), fieldY, "order", "binary", 1, false))
+	assert.True(t, w.dead)
+	assert.ErrorContains(t, w.Bind(context.Background(), fieldY, "order", "binary", 1, false), "dead",
+		"a later bind must refuse at once instead of racing the abandoned reader")
 }

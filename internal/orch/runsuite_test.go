@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,107 +15,52 @@ import (
 	"github.com/chengxilo/serify/internal/report"
 	"github.com/chengxilo/serify/internal/worker"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// stubScript builds a stub worker that serializes to a fixed hex and
-// deserializes to fixed data — both parameterized so a test can make two workers
-// disagree on bytes while agreeing on the decoded value. deserData must already
-// carry shell-escaped quotes (e.g. `{\"x\":1}`).
-func stubScript(serHex, deserData string) string {
-	return fmt.Sprintf(`#!/bin/sh
+// stub builds a shell worker that answers ping, then handles every other op
+// with arms, a list of `case` arms over $op (with $id holding the request id).
+func stub(arms string) string {
+	return `#!/bin/sh
 while read line; do
   op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
   id=$(echo "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
   case "$op" in
     ping) echo '{"op":"ping","protocol_version":2,"status":"OK"}' ;;
-    bind) echo '{"op":"bind","status":"OK"}' ;;
-    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"%s\"}" ;;
-    deserialize) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":%s}" ;;
     exit) exit 0 ;;
+` + arms + `
   esac
 done
-`, serHex, deserData)
+`
 }
 
-// stubWorkerScript is a minimal shell worker: it answers ping and bind with OK,
-// serialize with fixed hex, and deserialize with the fixed data {"x":1}.
-const stubWorkerScript = `#!/bin/sh
-while read line; do
-  op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
-  id=$(echo "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
-  case "$op" in
-    ping) echo '{"op":"ping","protocol_version":2,"status":"OK"}' ;;
-    bind) echo '{"op":"bind","status":"OK"}' ;;
-    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"deadbeef\"}" ;;
-    deserialize) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":1}}" ;;
-    exit) exit 0 ;;
-  esac
-done
-`
+// okWorker serializes to serHex and deserializes to deserData, so a test can
+// make two workers disagree on bytes while agreeing on the decoded value.
+// deserData must already carry shell-escaped quotes (e.g. `{\"x\":1}`).
+func okWorker(serHex, deserData string) string {
+	return stub(fmt.Sprintf(`    bind) echo '{"op":"bind","status":"OK"}' ;;
+    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"%s\"}" ;;
+    deserialize) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":%s}" ;;`, serHex, deserData))
+}
 
-// hangingWorkerScript answers ping and bind, then hangs on every other request.
-const hangingWorkerScript = `#!/bin/sh
-while read line; do
-  op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
-  case "$op" in
-    ping) echo '{"op":"ping","protocol_version":2,"status":"OK"}' ;;
-    bind) echo '{"op":"bind","status":"OK"}' ;;
-    exit) exit 0 ;;
-    *) sleep 60 ;;
-  esac
-done
-`
-
-// skippingWorkerScript is healthy but declares it does not implement the type.
-// It still answers ping: startup names no type, so there is nothing to skip.
-const skippingWorkerScript = `#!/bin/sh
-while read line; do
-  op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
-  case "$op" in
-    ping) echo '{"op":"ping","protocol_version":2,"status":"OK"}' ;;
-    bind) echo '{"op":"bind","status":"SKIPPED","reason":"type not registered"}' ;;
-    exit) exit 0 ;;
-  esac
-done
-`
-
-// dyingWorkerScript answers the startup ping from worker.Start, then dies on the
-// per-type Bind — the shape of a worker that crashes partway through a run.
-const dyingWorkerScript = `#!/bin/sh
-while read line; do
-  op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
-  case "$op" in
-    ping) echo '{"op":"ping","protocol_version":2,"status":"OK"}' ;;
-    bind) exit 1 ;;
-    exit) exit 0 ;;
-  esac
-done
-`
+var (
+	healthyWorker = okWorker("deadbeef", `{\"x\":1}`)
+	hangingWorker = stub(`    bind) echo '{"op":"bind","status":"OK"}' ;;
+    *) sleep 60 ;;`)
+	// A healthy worker that declares it does not implement the type. It still
+	// answers ping: startup names no type, so there is nothing to skip.
+	skippingWorker = stub(`    bind) echo '{"op":"bind","status":"SKIPPED","reason":"type not registered"}' ;;`)
+	// Answers the startup ping, then dies on the per-type bind: the shape of a
+	// worker that crashes partway through a run.
+	dyingWorker = stub(`    bind) exit 1 ;;`)
+)
 
 func startStubWorker(t *testing.T, lang, script string) *worker.Worker {
 	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "orch-stub-*.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(script); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(f.Name(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	w, err := worker.Start(context.Background(), worker.StartInfo{
-		Dir:      t.TempDir(),
-		RunCmd:   f.Name(),
-		Language: lang,
-	}, 5)
-	if err != nil {
-		t.Fatalf("Start %s: %v", lang, err)
-	}
+	path := filepath.Join(t.TempDir(), "stub.sh")
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o755))
+	w, err := worker.Start(context.Background(), worker.StartInfo{Dir: t.TempDir(), RunCmd: path, Language: lang}, 5)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Stop() })
 	return w
 }
@@ -140,110 +86,58 @@ func newTestReport(set *conf.CasesSet, langs []string) *report.Report {
 	return report.New(langs, set.TestIDs(), "table")
 }
 
-func TestRunSuite_HappyPath(t *testing.T) {
-	workers := map[string]*worker.Worker{
-		"ref":   startStubWorker(t, "ref", stubWorkerScript),
-		"other": startStubWorker(t, "other", stubWorkerScript),
+func TestRunSuite(t *testing.T) {
+	tests := map[string]struct {
+		other   string
+		ref     string
+		oracle  string
+		timeout int
+		ser     report.Status
+		deser   report.Status
+		success bool
+	}{
+		"happy path": {healthyWorker, healthyWorker, conf.OracleBytes, 5, report.StatusPass, report.StatusPass, true},
+		// The hung worker is killed after the timeout; its deserialize round
+		// must fail fast as a dead worker, not hang again.
+		"hung worker": {hangingWorker, healthyWorker, conf.OracleBytes, 1, report.StatusError, report.StatusError, false},
+		// A worker that declares it does not implement a type is not a failure:
+		// the channel an honest worker uses to say "my SDK has no code for these
+		// bytes" instead of hand-rolling the wire format.
+		"declared skip": {skippingWorker, healthyWorker, conf.OracleBytes, 5, report.StatusSkip, report.StatusSkip, true},
+		// A worker that dies during bind must not read as SKIP: that would make
+		// a crashed worker produce an all-green run.
+		"dead worker": {dyingWorker, healthyWorker, conf.OracleBytes, 5, report.StatusError, report.StatusError, false},
+		// Different bytes that decode to the same value fail under the bytes
+		// oracle and pass under the semantic one.
+		"bytes oracle, byte divergence":    {okWorker("bbbb", `{\"x\":1}`), okWorker("aaaa", `{\"x\":1}`), conf.OracleBytes, 5, report.StatusFail, report.StatusPass, false},
+		"semantic oracle, byte divergence": {okWorker("bbbb", `{\"x\":1}`), okWorker("aaaa", `{\"x\":1}`), conf.OracleSemantic, 5, report.StatusPass, report.StatusPass, true},
+		// The reference decodes the candidate's bytes to a different value.
+		"semantic oracle, value mismatch": {okWorker("bbbb", `{\"x\":1}`), okWorker("aaaa", `{\"x\":2}`), conf.OracleSemantic, 5, report.StatusFail, report.StatusPass, false},
 	}
-	set := testCasesSet()
-	rep := newTestReport(set, []string{"ref", "other"})
-
-	err := RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5})
-	if err != nil {
-		t.Fatalf("RunSuite: %v", err)
-	}
-
-	id := conf.TestIDFmt("thing", "binary", "basic")
-	for _, lang := range []string{"ref", "other"} {
-		for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-			res, ok := rep.Results[id][lang][op]
-			if !ok {
-				t.Fatalf("missing result %s/%s/%s", id, lang, op)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			workers := map[string]*worker.Worker{
+				"ref":   startStubWorker(t, "ref", tc.ref),
+				"other": startStubWorker(t, "other", tc.other),
 			}
-			if res.Status != report.StatusPass {
-				t.Errorf("%s %s: status %q (detail %q), want PASS", lang, op, res.Status, res.Detail)
-			}
-		}
-	}
-}
+			set := testCasesSet()
+			set.Types[0].Oracles = map[string]string{"binary": tc.oracle}
+			rep := newTestReport(set, []string{"ref", "other"})
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: tc.timeout}))
 
-func TestRunSuite_HungWorkerIsErrorOthersPass(t *testing.T) {
-	workers := map[string]*worker.Worker{
-		"ref":  startStubWorker(t, "ref", stubWorkerScript),
-		"hang": startStubWorker(t, "hang", hangingWorkerScript),
+			got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
+			assert.Equal(t, report.StatusPass, got["ref"][report.OpSerialize].Status, "ref serialize: %s", got["ref"][report.OpSerialize].Detail)
+			assert.Equal(t, tc.ser, got["other"][report.OpSerialize].Status, "serialize: %s", got["other"][report.OpSerialize].Detail)
+			assert.Equal(t, tc.deser, got["other"][report.OpDeserialize].Status, "deserialize: %s", got["other"][report.OpDeserialize].Detail)
+			assert.Equal(t, tc.success, rep.Success())
+		})
 	}
-	set := testCasesSet()
-	rep := newTestReport(set, []string{"ref", "hang"})
-
-	err := RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 1})
-	if err != nil {
-		t.Fatalf("RunSuite: %v", err)
-	}
-
-	id := conf.TestIDFmt("thing", "binary", "basic")
-	if res := rep.Results[id]["ref"][report.OpSerialize]; res.Status != report.StatusPass {
-		t.Errorf("ref serialize: status %q (detail %q), want PASS", res.Status, res.Detail)
-	}
-	if res := rep.Results[id]["hang"][report.OpSerialize]; res.Status != report.StatusError {
-		t.Errorf("hang serialize: status %q, want ERROR", res.Status)
-	}
-	// The hung worker was killed after the timeout; its deserialize round must
-	// fail fast as a dead worker, not hang again.
-	if res := rep.Results[id]["hang"][report.OpDeserialize]; res.Status != report.StatusError {
-		t.Errorf("hang deserialize: status %q, want ERROR", res.Status)
-	}
-}
-
-// A worker that declares it does not implement a type is not a failure: the run
-// stays green. This is the channel an honest worker uses to say "my SDK has no
-// code for these bytes" instead of hand-rolling the wire format.
-func TestRunSuite_DeclaredSkipIsNotAFailure(t *testing.T) {
-	workers := map[string]*worker.Worker{
-		"ref":  startStubWorker(t, "ref", stubWorkerScript),
-		"skip": startStubWorker(t, "skip", skippingWorkerScript),
-	}
-	set := testCasesSet()
-	rep := newTestReport(set, []string{"ref", "skip"})
-
-	if err := RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}); err != nil {
-		t.Fatalf("RunSuite: %v", err)
-	}
-
-	id := conf.TestIDFmt("thing", "binary", "basic")
-	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-		if res := rep.Results[id]["skip"][op]; res.Status != report.StatusSkip {
-			t.Errorf("skip %s: status %q (detail %q), want SKIP", op, res.Status, res.Detail)
-		}
-	}
-	assert.True(t, rep.Success(), "a declared skip must not fail the run")
-}
-
-// A worker that dies during Bind must not be reported as SKIP: that would make
-// a crashed worker produce an all-green run.
-func TestRunSuite_DeadWorkerIsErrorNotSkip(t *testing.T) {
-	workers := map[string]*worker.Worker{
-		"ref":  startStubWorker(t, "ref", stubWorkerScript),
-		"dead": startStubWorker(t, "dead", dyingWorkerScript),
-	}
-	set := testCasesSet()
-	rep := newTestReport(set, []string{"ref", "dead"})
-
-	if err := RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}); err != nil {
-		t.Fatalf("RunSuite: %v", err)
-	}
-
-	id := conf.TestIDFmt("thing", "binary", "basic")
-	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-		if res := rep.Results[id]["dead"][op]; res.Status != report.StatusError {
-			t.Errorf("dead %s: status %q (detail %q), want ERROR", op, res.Status, res.Detail)
-		}
-	}
-	assert.False(t, rep.Success(), "a worker that died must fail the run")
 }
 
 func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {
 	workers := map[string]*worker.Worker{
-		"ref": startStubWorker(t, "ref", hangingWorkerScript),
+		"ref": startStubWorker(t, "ref", hangingWorker),
 	}
 	set := testCasesSet()
 	rep := newTestReport(set, []string{"ref"})
@@ -262,55 +156,5 @@ func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {
 		// 30s timeout.
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunSuite did not return promptly with a cancelled context")
-	}
-}
-
-// TestRunSuite_SemanticOracle_ByteDivergence pins the core of the oracle switch:
-// two workers that emit different bytes but decode to the same value must FAIL
-// under the bytes oracle and PASS under the semantic oracle.
-func TestRunSuite_SemanticOracle_ByteDivergence(t *testing.T) {
-	id := conf.TestIDFmt("thing", "binary", "basic")
-
-	run := func(t *testing.T, oracle string) report.Result {
-		workers := map[string]*worker.Worker{
-			"ref":   startStubWorker(t, "ref", stubScript("aaaa", `{\"x\":1}`)),
-			"other": startStubWorker(t, "other", stubScript("bbbb", `{\"x\":1}`)),
-		}
-		set := testCasesSet()
-		set.Types[0].Oracles = map[string]string{"binary": oracle}
-		rep := newTestReport(set, []string{"ref", "other"})
-		if err := RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}); err != nil {
-			t.Fatalf("RunSuite: %v", err)
-		}
-		return rep.Results[id]["other"][report.OpSerialize]
-	}
-
-	if got := run(t, conf.OracleBytes); got.Status != report.StatusFail {
-		t.Errorf("bytes oracle: other serialize = %q (%s), want FAIL on byte divergence",
-			got.Status, got.Detail)
-	}
-	if got := run(t, conf.OracleSemantic); got.Status != report.StatusPass {
-		t.Errorf("semantic oracle: other serialize = %q (%s), want PASS (decodes to same value)",
-			got.Status, got.Detail)
-	}
-}
-
-// TestRunSuite_SemanticOracle_ValueMismatchFails: when the reference decodes a
-// candidate's bytes to a different value, the semantic oracle must FAIL.
-func TestRunSuite_SemanticOracle_ValueMismatchFails(t *testing.T) {
-	workers := map[string]*worker.Worker{
-		"ref":   startStubWorker(t, "ref", stubScript("aaaa", `{\"x\":2}`)),
-		"other": startStubWorker(t, "other", stubScript("bbbb", `{\"x\":1}`)),
-	}
-	set := testCasesSet()
-	set.Types[0].Oracles = map[string]string{"binary": conf.OracleSemantic}
-	rep := newTestReport(set, []string{"ref", "other"})
-	if err := RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}); err != nil {
-		t.Fatalf("RunSuite: %v", err)
-	}
-	id := conf.TestIDFmt("thing", "binary", "basic")
-	if got := rep.Results[id]["other"][report.OpSerialize]; got.Status != report.StatusFail {
-		t.Errorf("semantic oracle: other serialize = %q (%s), want FAIL on value mismatch",
-			got.Status, got.Detail)
 	}
 }
