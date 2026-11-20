@@ -190,8 +190,19 @@ func (s *Schema) checkGaps() error {
 }
 
 func (s *Schema) checkKnownFailures() error {
+	langs := map[string]Pos{}
 	for _, k := range s.KnownFailures {
+		if prev, ok := langs[k.Lang]; ok {
+			return errorf(k.Pos, "known failures for %s are already declared at %s", k.Lang, prev)
+		}
+		langs[k.Lang] = k.Pos
+		seen := map[string]Pos{}
 		for _, e := range k.Entries {
+			id := e.Type + "." + e.Format + "." + e.Case
+			if prev, ok := seen[id]; ok {
+				return errorf(e.Pos, "known failure %s is already declared at %s", id, prev)
+			}
+			seen[id] = e.Pos
 			if err := s.member(e.Pos, e.Type, e.Format, e.Case); err != nil {
 				return err
 			}
