@@ -75,7 +75,7 @@ class Worker
 
         $stdin = fopen('php://stdin', 'r');
         if ($stdin === false) {
-            return;
+            throw new \RuntimeException('cannot open php://stdin');
         }
 
         while (($line = fgets($stdin)) !== false) {
@@ -86,6 +86,9 @@ class Worker
 
             $msg = json_decode($line, true);
             if (!is_array($msg)) {
+                // Answered rather than dropped: the runner would otherwise wait
+                // out its timeout.
+                self::emit(['op' => '', 'status' => 'ERROR', 'error' => 'malformed request: ' . json_last_error_msg()]);
                 continue;
             }
 
@@ -112,7 +115,7 @@ class Worker
                         break;
                     }
                     [$serialize, $deserialize] = $pair;
-                    self::emit(['op' => 'bind']);
+                    self::emit(['op' => 'bind', 'status' => 'OK']);
                     break;
 
                 case 'serialize':
@@ -216,6 +219,9 @@ class Worker
 
                 case 'exit':
                     exit(0);
+
+                default:
+                    self::emit(['id' => $id, 'op' => $op, 'status' => 'ERROR', 'error' => "unknown op \"$op\""]);
             }
         }
         fclose($stdin);

@@ -559,7 +559,7 @@ public static class Worker
                         break;
                     }
                     (serialize, deserialize, modelAudit) = pair.Value;
-                    Emit(new { op = "bind" });
+                    Emit(new { op = "bind", status = "OK" });
                     break;
                 }
 
@@ -683,6 +683,10 @@ public static class Worker
 
                 case "exit":
                     Environment.Exit(0);
+                    break;
+
+                default:
+                    Emit(new { id, op, status = "ERROR", error = $"unknown op \"{op}\"" });
                     break;
             }
         }
@@ -1283,13 +1287,19 @@ public static class SerifyModel
             // A nested [SerifyModel] is a struct. Without this it reaches the
             // ToString() default below and goes out as its own type name.
             case { } v when IsModel(v.GetType()): fm.SetStruct(key, ToFieldMapOf(v.GetType(), v)); break;
-            default: fm.SetString(key, val.ToString() ?? ""); break;
+            default:
+                throw new InvalidOperationException($"field {key}: unsupported type {val.GetType()}");
         }
     }
 
     private static object? ConvertValue(object? val, Type targetType)
     {
-        if (val == null) return targetType.IsValueType ? Activator.CreateInstance(targetType) : null;
+        if (val == null)
+        {
+            if (targetType.IsValueType && Nullable.GetUnderlyingType(targetType) == null)
+                throw new InvalidOperationException($"null cannot be assigned to non-nullable {targetType}");
+            return null;
+        }
         if (targetType.IsInstanceOfType(val)) return val;
         if (targetType == typeof(FieldMap) && val is FieldMap fm) return fm;
         // The way back for the two cases above. A struct arrives as a FieldMap
@@ -1320,6 +1330,9 @@ public static class SerifyModel
             return typed;
         }
         try { return Convert.ChangeType(val, targetType); }
-        catch { return val; }
+        catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException)
+        {
+            throw new InvalidOperationException($"cannot convert {val.GetType()} to {targetType}: {e.Message}", e);
+        }
     }
 }

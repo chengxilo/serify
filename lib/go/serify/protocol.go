@@ -7,11 +7,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-
 	"math"
 	"math/big"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,7 +53,13 @@ func findSchemaVariant(vs []SchemaVariant, tag string) *SchemaVariant {
 }
 
 // DecodeFieldMap converts the "data" object from the protocol into a FieldMap.
+// A key the schema does not name is an error.
 func DecodeFieldMap(raw map[string]json.RawMessage, schema []SchemaField) (*FieldMap, error) {
+	for k := range raw {
+		if !slices.ContainsFunc(schema, func(sf SchemaField) bool { return sf.Name == k }) {
+			return nil, fmt.Errorf("field %s is not in the schema", k)
+		}
+	}
 	fm := NewFieldMap()
 	for _, sf := range schema {
 		r, ok := raw[sf.Name]
@@ -133,17 +140,17 @@ func decodeSum(fm *FieldMap, sf SchemaField, r json.RawMessage) error {
 func decodeScalar(typ string, fields []SchemaField, r json.RawMessage) (any, error) {
 	switch typ {
 	case kind.Uint8:
-		return numFromJSON[uint8](r)
+		return jsonValue[uint8](r)
 	case kind.Uint16:
-		return numFromJSON[uint16](r)
+		return jsonValue[uint16](r)
 	case kind.Uint32:
-		return numFromJSON[uint32](r)
+		return jsonValue[uint32](r)
 	case kind.Int8:
-		return numFromJSON[int8](r)
+		return jsonValue[int8](r)
 	case kind.Int16:
-		return numFromJSON[int16](r)
+		return jsonValue[int16](r)
 	case kind.Int32:
-		return numFromJSON[int32](r)
+		return jsonValue[int32](r)
 	case kind.Uint64:
 		return uintFromString(r)
 	case kind.Int64:
@@ -535,22 +542,8 @@ func encodeOptional(sf SchemaField, elemType string, v any) (any, error) {
 	}
 }
 
-// realNumber is the set of fixed-width integer types decoded from a JSON number.
-// 64/128-bit integers are sent as strings, so they are not included here.
-type realNumber interface {
-	~int8 | ~int16 | ~int32 | ~uint8 | ~uint16 | ~uint32
-}
-
-// numFromJSON unmarshals a JSON number into T (small ints encoded as numbers).
-func numFromJSON[T realNumber](r json.RawMessage) (T, error) {
-	var n float64
-	if err := json.Unmarshal(r, &n); err != nil {
-		return 0, err
-	}
-	return T(n), nil
-}
-
-// jsonValue unmarshals a JSON value directly into T (used for bool/string).
+// jsonValue unmarshals a JSON value directly into T. Unmarshaling into an
+// integer type rejects a fraction and an out-of-range value.
 func jsonValue[T any](r json.RawMessage) (T, error) {
 	var v T
 	err := json.Unmarshal(r, &v)
@@ -623,7 +616,7 @@ func bigToString(v any) (string, error) {
 		return "", fmt.Errorf("expected *big.Int for a 128-bit field, got %T", v)
 	}
 	if n == nil {
-		return "0", nil
+		return "", errors.New("128-bit field holds a nil *big.Int")
 	}
 	return n.String(), nil
 }

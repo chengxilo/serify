@@ -273,19 +273,20 @@ func (c reflectCodec) fill(v reflect.Value, fm *FieldMap) error {
 					if elemType.Kind() == reflect.Struct {
 						nested, ok := v.(*FieldMap)
 						if !ok {
-							continue
+							return fmt.Errorf("field %q map[%q]: declared %s but case data decoded as %T", key, k, elemType, v)
 						}
 						elem := reflect.New(elemType).Elem()
 						if err := c.fill(elem, nested); err != nil {
 							return fmt.Errorf("field %q map[%q]: %w", key, k, err)
 						}
 						newMap.SetMapIndex(reflect.ValueOf(k), elem)
-					} else {
-						rv := reflect.ValueOf(v)
-						if rv.IsValid() && rv.Type().ConvertibleTo(elemType) {
-							newMap.SetMapIndex(reflect.ValueOf(k), rv.Convert(elemType))
-						}
+						continue
 					}
+					rv := reflect.ValueOf(v)
+					if !rv.IsValid() || !rv.Type().ConvertibleTo(elemType) {
+						return fmt.Errorf("field %q map[%q]: declared %s but case data decoded as %T", key, k, elemType, v)
+					}
+					newMap.SetMapIndex(reflect.ValueOf(k), rv.Convert(elemType))
 				}
 				fv.Set(newMap)
 			case fv.Kind() == reflect.Pointer:
@@ -341,7 +342,7 @@ func (c reflectCodec) fill(v reflect.Value, fm *FieldMap) error {
 				}
 				fv.Set(rv)
 			default:
-				return fmt.Errorf("ReflectShim: unsupported field type %s for %q", fv.Type(), key)
+				return fmt.Errorf("unsupported field type %s for %q", fv.Type(), key)
 			}
 		}
 	}
@@ -354,13 +355,13 @@ func (c reflectCodec) setArrayElem(dst reflect.Value, v any) error {
 	if dst.Kind() == reflect.Struct {
 		nested, ok := v.(*FieldMap)
 		if !ok || nested == nil {
-			return nil
+			return fmt.Errorf("cannot assign %T to %s", v, dst.Type())
 		}
 		return c.fill(dst, nested)
 	}
 	rv := reflect.ValueOf(v)
 	if !rv.IsValid() {
-		return nil
+		return fmt.Errorf("cannot assign nil to %s", dst.Type())
 	}
 	switch {
 	case rv.Type().AssignableTo(dst.Type()):
@@ -495,6 +496,8 @@ func (c reflectCodec) extract(v reflect.Value, fm *FieldMap) {
 					}
 				}
 				fm.SetMap(key, out)
+			default:
+				panic(fmt.Sprintf("serify: unsupported field type %s for %q", fv.Type(), key))
 			}
 		}
 	}

@@ -533,3 +533,22 @@ func TestProtocol_ListBigElems(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeFieldMap_RejectsWhatTheSchemaCannotHold(t *testing.T) {
+	schema := []SchemaField{{Name: "n", Type: "uint8"}}
+	tests := map[string]string{
+		"out of range": `300`,
+		"fraction":     `1.5`,
+		"negative":     `-1`,
+	}
+	for name, raw := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := DecodeFieldMap(map[string]json.RawMessage{"n": json.RawMessage(raw)}, schema)
+			require.Error(t, err)
+		})
+	}
+	t.Run("unknown field", func(t *testing.T) {
+		_, err := DecodeFieldMap(map[string]json.RawMessage{"n": json.RawMessage(`1`), "x": json.RawMessage(`1`)}, schema)
+		require.ErrorContains(t, err, "field x is not in the schema")
+	})
+}

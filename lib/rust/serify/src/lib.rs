@@ -645,9 +645,15 @@ pub struct SchemaVariant {
 #[cfg(feature = "worker")]
 fn parse_schema_fields(arr: &[Value]) -> Vec<SchemaField> {
     arr.iter()
-        .filter_map(|f| {
-            let name = f["name"].as_str()?.to_string();
-            let typ = f["type"].as_str()?.to_string();
+        .map(|f| {
+            let name = f["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("schema field has no name: {f}"))
+                .to_string();
+            let typ = f["type"]
+                .as_str()
+                .unwrap_or_else(|| panic!("schema field {name} has no type"))
+                .to_string();
             let fields = f["fields"]
                 .as_array()
                 .map(|a| parse_schema_fields(a))
@@ -664,13 +670,13 @@ fn parse_schema_fields(arr: &[Value]) -> Vec<SchemaField> {
                         .collect()
                 })
                 .unwrap_or_default();
-            Some(SchemaField {
+            SchemaField {
                 name,
                 typ,
                 fields,
                 variants,
                 tags,
-            })
+            }
         })
         .collect()
 }
@@ -678,18 +684,16 @@ fn parse_schema_fields(arr: &[Value]) -> Vec<SchemaField> {
 #[cfg(feature = "worker")]
 fn parse_schema_variants(arr: &[Value]) -> Vec<SchemaVariant> {
     arr.iter()
-        .filter_map(|v| {
-            let name = v["name"].as_str()?.to_string();
+        .map(|v| {
+            let name = v["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("schema variant has no name: {v}"))
+                .to_string();
             let payload = v.get("payload").filter(|p| !p.is_null()).map(|p| {
                 // A payload is one SchemaField; reuse the field parser via a 1-elem slice.
-                Box::new(
-                    parse_schema_fields(std::slice::from_ref(p))
-                        .into_iter()
-                        .next()
-                        .unwrap_or_default(),
-                )
+                Box::new(parse_schema_fields(std::slice::from_ref(p)).remove(0))
             });
-            Some(SchemaVariant { name, payload })
+            SchemaVariant { name, payload }
         })
         .collect()
 }
@@ -1592,20 +1596,10 @@ pub fn run_suite(suite: Suite) {
     let mut audit_enabled = false;
 
     for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break,
-        };
+        let line = line.expect("read request from stdin");
         if line.is_empty() {
             continue;
         }
-
-        let msg: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let op = msg["op"].as_str().unwrap_or("");
-        let id = msg["id"].as_str().unwrap_or("").to_string();
 
         macro_rules! emit {
             ($v:expr) => {{
@@ -1613,6 +1607,19 @@ pub fn run_suite(suite: Suite) {
                 out.flush().unwrap();
             }};
         }
+
+        let msg: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(e) => {
+                // Answered rather than dropped: the runner would otherwise wait
+                // out its timeout.
+                emit!(json!({"op": "", "status": "ERROR",
+                    "error": format!("malformed request: {e}")}));
+                continue;
+            }
+        };
+        let op = msg["op"].as_str().unwrap_or("");
+        let id = msg["id"].as_str().unwrap_or("").to_string();
 
         match op {
             "ping" => {
@@ -1661,7 +1668,7 @@ pub fn run_suite(suite: Suite) {
                 bound = true;
                 audit_enabled = msg["audit"].as_bool().unwrap_or(false);
 
-                emit!(json!({"op": "bind"}));
+                emit!(json!({"op": "bind", "status": "OK"}));
             }
 
             "serialize" => {
@@ -1851,7 +1858,8 @@ pub fn run_suite(suite: Suite) {
             }
 
             "exit" => std::process::exit(0),
-            _ => {}
+            _ => emit!(json!({"id": id, "op": op, "status": "ERROR",
+                "error": format!("unknown op {op:?}")})),
         }
     }
 }

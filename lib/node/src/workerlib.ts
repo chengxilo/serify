@@ -879,7 +879,13 @@ export function runSuite(
     line = line.trim();
     if (!line) return;
     let msg: Record<string, unknown>;
-    try { msg = JSON.parse(line); } catch { return; }
+    try {
+      msg = JSON.parse(line);
+    } catch (e) {
+      // Answered rather than dropped: the runner would otherwise wait out its timeout.
+      emit({ op: '', status: 'ERROR', error: `malformed request: ${String(e)}` });
+      return;
+    }
 
     const op = msg['op'] as string;
     const id = (msg['id'] as string) ?? '';
@@ -903,7 +909,7 @@ export function runSuite(
         }
         serialize = pair.serialize;
         deserialize = pair.deserialize;
-        emit({ op: 'bind' });
+        emit({ op: 'bind', status: 'OK' });
         break;
       }
 
@@ -1036,6 +1042,9 @@ export function runSuite(
 
       case 'exit':
         process.exit(0);
+
+      default:
+        emit({ id, op, status: 'ERROR', error: `unknown op ${JSON.stringify(op)}` });
     }
   });
 }

@@ -151,11 +151,20 @@ func Run(suite Suite) {
 	var auditEnabled bool
 	var currentSerHolder *serializeAuditHolder
 
+	// A response that cannot reach the runner leaves it waiting out its
+	// timeout, so a write failure ends the worker instead.
 	emit := func(v any) {
-		b, _ := json.Marshal(v)
-		_, _ = writer.Write(b)
-		_ = writer.WriteByte('\n')
-		_ = writer.Flush()
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic(fmt.Sprintf("serify: encode response: %v", err))
+		}
+		b = append(b, '\n')
+		if _, err := writer.Write(b); err != nil {
+			panic(fmt.Sprintf("serify: write response: %v", err))
+		}
+		if err := writer.Flush(); err != nil {
+			panic(fmt.Sprintf("serify: write response: %v", err))
+		}
 	}
 	emitErr := func(id *string, op proto.Op, status proto.Status, msg string) {
 		m := map[string]any{"op": op, wireStatus: status, "error": msg}
@@ -189,6 +198,7 @@ func Run(suite Suite) {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(line, &base); err != nil {
+			emitErr(nil, "", proto.StatusError, fmt.Sprintf("malformed request: %v", err))
 			continue
 		}
 
@@ -241,7 +251,8 @@ func Run(suite Suite) {
 			}
 
 			emit(map[string]any{
-				"op": proto.OpBind,
+				"op":       proto.OpBind,
+				wireStatus: proto.StatusOK,
 			})
 
 		case string(proto.OpSerialize):
@@ -364,5 +375,8 @@ func Run(suite Suite) {
 			emitErr(&id, proto.Op(base.Op), proto.StatusError,
 				fmt.Sprintf("unknown op %q", base.Op))
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		panic(fmt.Sprintf("serify: read request: %v", err))
 	}
 }
