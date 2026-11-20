@@ -234,230 +234,91 @@ pub struct FieldMap {
     fields: HashMap<String, FieldValue>,
 }
 
+/// Generates a typed getter/setter pair per FieldValue variant. `copy` getters
+/// return the value, `ref` getters borrow it.
+macro_rules! accessors {
+    ($($mode:ident $get:ident, $set:ident: $variant:ident($ty:ty);)*) => {
+        $(accessors!(@get $mode $get $variant $ty);
+        pub fn $set(&mut self, k: &str, v: $ty) {
+            self.fields.insert(k.into(), FieldValue::$variant(v));
+        })*
+    };
+    (@get copy $get:ident $variant:ident $ty:ty) => {
+        pub fn $get(&self, k: &str) -> Option<$ty> {
+            match self.fields.get(k) {
+                Some(FieldValue::$variant(v)) => Some(*v),
+                _ => None,
+            }
+        }
+    };
+    (@get ref $get:ident $variant:ident $ty:ty) => {
+        pub fn $get(&self, k: &str) -> Option<&$ty> {
+            match self.fields.get(k) {
+                Some(FieldValue::$variant(v)) => Some(v),
+                _ => None,
+            }
+        }
+    };
+}
+
 impl FieldMap {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn get_u8(&self, k: &str) -> Option<u8> {
-        if let Some(FieldValue::U8(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
+    accessors! {
+        copy get_u8, set_u8: U8(u8);
+        copy get_u16, set_u16: U16(u16);
+        copy get_u32, set_u32: U32(u32);
+        copy get_u64, set_u64: U64(u64);
+        copy get_i8, set_i8: I8(i8);
+        copy get_i16, set_i16: I16(i16);
+        copy get_i32, set_i32: I32(i32);
+        copy get_i64, set_i64: I64(i64);
+        copy get_u128, set_u128: U128(u128);
+        copy get_i128, set_i128: I128(i128);
+        copy get_f32, set_f32: F32(f32);
+        copy get_f64, set_f64: F64(f64);
+        copy get_bool, set_bool: Bool(bool);
+        ref get_list_string, set_list_string: ListString(Vec<String>);
+        // A `list<uint8>` and a `bytes` are the same `Vec<u8>`, and a Rust model
+        // spells both `Vec<u8>`, so they share the `Bytes` variant rather than
+        // being indistinguishable at the type level but distinct in the FieldMap.
+        ref get_list_u8, set_list_u8: Bytes(Vec<u8>);
+        ref get_list_u16, set_list_u16: ListU16(Vec<u16>);
+        ref get_list_u32, set_list_u32: ListU32(Vec<u32>);
+        ref get_list_u64, set_list_u64: ListU64(Vec<u64>);
+        ref get_list_i8, set_list_i8: ListI8(Vec<i8>);
+        ref get_list_i16, set_list_i16: ListI16(Vec<i16>);
+        ref get_list_i32, set_list_i32: ListI32(Vec<i32>);
+        ref get_list_i64, set_list_i64: ListI64(Vec<i64>);
+        ref get_list_u128, set_list_u128: ListU128(Vec<u128>);
+        ref get_list_i128, set_list_i128: ListI128(Vec<i128>);
+        ref get_list_f32, set_list_f32: ListF32(Vec<f32>);
+        ref get_list_f64, set_list_f64: ListF64(Vec<f64>);
+        ref get_list_bool, set_list_bool: ListBool(Vec<bool>);
+        ref get_list_bytes, set_list_bytes: ListBytes(Vec<Vec<u8>>);
+        ref get_list_struct, set_list_struct: ListStruct(Vec<FieldMap>);
+        ref get_map, set_map: Map(HashMap<String, FieldValue>);
     }
-    pub fn get_u16(&self, k: &str) -> Option<u16> {
-        if let Some(FieldValue::U16(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_u32(&self, k: &str) -> Option<u32> {
-        if let Some(FieldValue::U32(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_u64(&self, k: &str) -> Option<u64> {
-        if let Some(FieldValue::U64(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_i8(&self, k: &str) -> Option<i8> {
-        if let Some(FieldValue::I8(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_i16(&self, k: &str) -> Option<i16> {
-        if let Some(FieldValue::I16(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_i32(&self, k: &str) -> Option<i32> {
-        if let Some(FieldValue::I32(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_i64(&self, k: &str) -> Option<i64> {
-        if let Some(FieldValue::I64(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_u128(&self, k: &str) -> Option<u128> {
-        if let Some(FieldValue::U128(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_i128(&self, k: &str) -> Option<i128> {
-        if let Some(FieldValue::I128(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_f32(&self, k: &str) -> Option<f32> {
-        if let Some(FieldValue::F32(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_f64(&self, k: &str) -> Option<f64> {
-        if let Some(FieldValue::F64(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
-    pub fn get_bool(&self, k: &str) -> Option<bool> {
-        if let Some(FieldValue::Bool(v)) = self.fields.get(k) {
-            Some(*v)
-        } else {
-            None
-        }
-    }
+
     pub fn get_string(&self, k: &str) -> Option<&str> {
-        if let Some(FieldValue::Str(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
+        match self.fields.get(k) {
+            Some(FieldValue::Str(v)) => Some(v),
+            _ => None,
         }
+    }
+    pub fn set_string(&mut self, k: &str, v: String) {
+        self.fields.insert(k.into(), FieldValue::Str(v));
     }
     pub fn get_bytes(&self, k: &str) -> Option<&[u8]> {
-        if let Some(FieldValue::Bytes(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
+        match self.fields.get(k) {
+            Some(FieldValue::Bytes(v)) => Some(v),
+            _ => None,
         }
     }
-    pub fn get_list_string(&self, k: &str) -> Option<&Vec<String>> {
-        if let Some(FieldValue::ListString(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    /// A `list<uint8>` and a `bytes` are the same `Vec<u8>`, and a Rust model
-    /// spells both `Vec<u8>`, so they share the `Bytes` variant rather than
-    /// being indistinguishable at the type level but distinct in the FieldMap.
-    pub fn get_list_u8(&self, k: &str) -> Option<&Vec<u8>> {
-        if let Some(FieldValue::Bytes(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_u16(&self, k: &str) -> Option<&Vec<u16>> {
-        if let Some(FieldValue::ListU16(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_u32(&self, k: &str) -> Option<&Vec<u32>> {
-        if let Some(FieldValue::ListU32(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_u64(&self, k: &str) -> Option<&Vec<u64>> {
-        if let Some(FieldValue::ListU64(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_i8(&self, k: &str) -> Option<&Vec<i8>> {
-        if let Some(FieldValue::ListI8(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_i16(&self, k: &str) -> Option<&Vec<i16>> {
-        if let Some(FieldValue::ListI16(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_i32(&self, k: &str) -> Option<&Vec<i32>> {
-        if let Some(FieldValue::ListI32(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_i64(&self, k: &str) -> Option<&Vec<i64>> {
-        if let Some(FieldValue::ListI64(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_u128(&self, k: &str) -> Option<&Vec<u128>> {
-        if let Some(FieldValue::ListU128(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_i128(&self, k: &str) -> Option<&Vec<i128>> {
-        if let Some(FieldValue::ListI128(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_f32(&self, k: &str) -> Option<&Vec<f32>> {
-        if let Some(FieldValue::ListF32(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_f64(&self, k: &str) -> Option<&Vec<f64>> {
-        if let Some(FieldValue::ListF64(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_bool(&self, k: &str) -> Option<&Vec<bool>> {
-        if let Some(FieldValue::ListBool(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_bytes(&self, k: &str) -> Option<&Vec<Vec<u8>>> {
-        if let Some(FieldValue::ListBytes(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
-    }
-    pub fn get_list_struct(&self, k: &str) -> Option<&Vec<FieldMap>> {
-        if let Some(FieldValue::ListStruct(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
-        }
+    pub fn set_bytes(&mut self, k: &str, v: Vec<u8>) {
+        self.fields.insert(k.into(), FieldValue::Bytes(v));
     }
     pub fn get_optional_string(&self, k: &str) -> Option<Option<&str>> {
         match self.fields.get(k) {
@@ -465,12 +326,18 @@ impl FieldMap {
             _ => None,
         }
     }
+    pub fn set_optional_string(&mut self, k: &str, v: Option<String>) {
+        self.fields.insert(k.into(), FieldValue::OptionalString(v));
+    }
     pub fn get_struct(&self, k: &str) -> Option<&FieldMap> {
-        if let Some(FieldValue::Struct(v)) = self.fields.get(k) {
-            Some(v)
-        } else {
-            None
+        match self.fields.get(k) {
+            Some(FieldValue::Struct(v)) => Some(v),
+            _ => None,
         }
+    }
+    pub fn set_struct(&mut self, k: &str, v: FieldMap) {
+        self.fields
+            .insert(k.into(), FieldValue::Struct(Box::new(v)));
     }
     pub fn get_optional_struct(&self, k: &str) -> Option<Option<&FieldMap>> {
         match self.fields.get(k) {
@@ -478,111 +345,14 @@ impl FieldMap {
             _ => None,
         }
     }
-
-    pub fn set_u8(&mut self, k: &str, v: u8) {
-        self.fields.insert(k.into(), FieldValue::U8(v));
-    }
-    pub fn set_u16(&mut self, k: &str, v: u16) {
-        self.fields.insert(k.into(), FieldValue::U16(v));
-    }
-    pub fn set_u32(&mut self, k: &str, v: u32) {
-        self.fields.insert(k.into(), FieldValue::U32(v));
-    }
-    pub fn set_u64(&mut self, k: &str, v: u64) {
-        self.fields.insert(k.into(), FieldValue::U64(v));
-    }
-    pub fn set_i8(&mut self, k: &str, v: i8) {
-        self.fields.insert(k.into(), FieldValue::I8(v));
-    }
-    pub fn set_i16(&mut self, k: &str, v: i16) {
-        self.fields.insert(k.into(), FieldValue::I16(v));
-    }
-    pub fn set_i32(&mut self, k: &str, v: i32) {
-        self.fields.insert(k.into(), FieldValue::I32(v));
-    }
-    pub fn set_i64(&mut self, k: &str, v: i64) {
-        self.fields.insert(k.into(), FieldValue::I64(v));
-    }
-    pub fn set_u128(&mut self, k: &str, v: u128) {
-        self.fields.insert(k.into(), FieldValue::U128(v));
-    }
-    pub fn set_i128(&mut self, k: &str, v: i128) {
-        self.fields.insert(k.into(), FieldValue::I128(v));
-    }
-    pub fn set_f32(&mut self, k: &str, v: f32) {
-        self.fields.insert(k.into(), FieldValue::F32(v));
-    }
-    pub fn set_f64(&mut self, k: &str, v: f64) {
-        self.fields.insert(k.into(), FieldValue::F64(v));
-    }
-    pub fn set_bool(&mut self, k: &str, v: bool) {
-        self.fields.insert(k.into(), FieldValue::Bool(v));
-    }
-    pub fn set_string(&mut self, k: &str, v: String) {
-        self.fields.insert(k.into(), FieldValue::Str(v));
-    }
-    pub fn set_bytes(&mut self, k: &str, v: Vec<u8>) {
-        self.fields.insert(k.into(), FieldValue::Bytes(v));
-    }
-    pub fn set_list_string(&mut self, k: &str, v: Vec<String>) {
-        self.fields.insert(k.into(), FieldValue::ListString(v));
-    }
-    pub fn set_list_u8(&mut self, k: &str, v: Vec<u8>) {
-        self.fields.insert(k.into(), FieldValue::Bytes(v));
-    }
-    pub fn set_list_u16(&mut self, k: &str, v: Vec<u16>) {
-        self.fields.insert(k.into(), FieldValue::ListU16(v));
-    }
-    pub fn set_list_u32(&mut self, k: &str, v: Vec<u32>) {
-        self.fields.insert(k.into(), FieldValue::ListU32(v));
-    }
-    pub fn set_list_u64(&mut self, k: &str, v: Vec<u64>) {
-        self.fields.insert(k.into(), FieldValue::ListU64(v));
-    }
-    pub fn set_list_i8(&mut self, k: &str, v: Vec<i8>) {
-        self.fields.insert(k.into(), FieldValue::ListI8(v));
-    }
-    pub fn set_list_i16(&mut self, k: &str, v: Vec<i16>) {
-        self.fields.insert(k.into(), FieldValue::ListI16(v));
-    }
-    pub fn set_list_i32(&mut self, k: &str, v: Vec<i32>) {
-        self.fields.insert(k.into(), FieldValue::ListI32(v));
-    }
-    pub fn set_list_i64(&mut self, k: &str, v: Vec<i64>) {
-        self.fields.insert(k.into(), FieldValue::ListI64(v));
-    }
-    pub fn set_list_u128(&mut self, k: &str, v: Vec<u128>) {
-        self.fields.insert(k.into(), FieldValue::ListU128(v));
-    }
-    pub fn set_list_i128(&mut self, k: &str, v: Vec<i128>) {
-        self.fields.insert(k.into(), FieldValue::ListI128(v));
-    }
-    pub fn set_list_f32(&mut self, k: &str, v: Vec<f32>) {
-        self.fields.insert(k.into(), FieldValue::ListF32(v));
-    }
-    pub fn set_list_f64(&mut self, k: &str, v: Vec<f64>) {
-        self.fields.insert(k.into(), FieldValue::ListF64(v));
-    }
-    pub fn set_list_bool(&mut self, k: &str, v: Vec<bool>) {
-        self.fields.insert(k.into(), FieldValue::ListBool(v));
-    }
-    pub fn set_list_bytes(&mut self, k: &str, v: Vec<Vec<u8>>) {
-        self.fields.insert(k.into(), FieldValue::ListBytes(v));
-    }
-    pub fn set_list_struct(&mut self, k: &str, v: Vec<FieldMap>) {
-        self.fields.insert(k.into(), FieldValue::ListStruct(v));
-    }
-    pub fn set_optional_string(&mut self, k: &str, v: Option<String>) {
-        self.fields.insert(k.into(), FieldValue::OptionalString(v));
+    pub fn set_optional_struct(&mut self, k: &str, v: Option<FieldMap>) {
+        self.fields
+            .insert(k.into(), FieldValue::OptionalStruct(v.map(Box::new)));
     }
     /// Write an absent `optional<T>` for a T with no `Option` alternative of its
     /// own — every scalar. `get_<scalar>` already reads this back as `None`.
     pub fn set_null(&mut self, k: &str) {
         self.fields.insert(k.into(), FieldValue::Null);
-    }
-    pub fn set_struct(&mut self, k: &str, v: FieldMap) {
-        self.fields
-            .insert(k.into(), FieldValue::Struct(Box::new(v)));
     }
 
     /// Store a sum value: the active variant's tag and payload (None for a
@@ -602,20 +372,6 @@ impl FieldMap {
     pub fn get_variant(&self, k: &str) -> Option<(&str, Option<&FieldValue>)> {
         if let Some(FieldValue::Variant { tag, value }) = self.fields.get(k) {
             Some((tag, value.as_deref()))
-        } else {
-            None
-        }
-    }
-    pub fn set_optional_struct(&mut self, k: &str, v: Option<FieldMap>) {
-        self.fields
-            .insert(k.into(), FieldValue::OptionalStruct(v.map(Box::new)));
-    }
-    pub fn set_map(&mut self, k: &str, v: HashMap<String, FieldValue>) {
-        self.fields.insert(k.into(), FieldValue::Map(v));
-    }
-    pub fn get_map(&self, k: &str) -> Option<&HashMap<String, FieldValue>> {
-        if let Some(FieldValue::Map(v)) = self.fields.get(k) {
-            Some(v)
         } else {
             None
         }
