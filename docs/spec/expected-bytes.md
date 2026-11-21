@@ -94,18 +94,19 @@ the notation cannot say is written as hex.
 
 ## What the runner does with it
 
-| Format oracle | Case has `bytes` for this format | Serialize check | Deserialize check |
+| Format oracle | Case has an `expect` block for this format | Serialize check | Deserialize check |
 |---|---|---|---|
-| `bytes` | yes | every worker's output equals the case bytes; the reference worker is not consulted | every worker decodes the case bytes to `data` |
-| `semantic` | yes | unchanged: the reference decodes each worker's output | every worker decodes the case bytes to `data` |
+| `bytes` | yes | every worker's output equals the case bytes; the reference worker is not consulted | every worker decodes the case bytes to the case value |
+| `semantic` | yes | unchanged: the reference decodes each worker's output | every worker decodes the case bytes to the case value |
 | either | no | unchanged | unchanged |
 
 The bytes are therefore checked from both directions. A mistake in them shows
-up as every worker failing to match them and failing to decode them to `data`.
+up as every worker failing to match them and failing to decode them to the case
+value.
 
 A format whose output differs on every call — encryption with a fresh nonce —
-uses `oracle: semantic` and still gains from `bytes`: every worker must decode a
-known ciphertext correctly.
+uses the `semantic` oracle and still gains from an `expect` block: every worker
+must decode a known ciphertext correctly.
 
 ## Diagnostics
 
@@ -148,20 +149,20 @@ user/typical  python  serialize  FAIL (vs case bytes)
 - It does not make a suite thorough. Cases are still hand-written; generating
   values from the IDL types (boundary values from refinements, exhaustive small
   values) is a separate mechanism.
-- It does not replace the reference worker. A case without `bytes` is judged
-  exactly as today.
+- It does not replace the reference worker. A case without an `expect` block is
+  judged exactly as today.
 
 ## Later: cases that must be rejected
 
-The same notation gives negative cases: `bytes` with no `data`, plus
-`reject: true`, meaning every worker's decoder must return an error rather than
-a value or a crash. Truncated input, a wrong length prefix and a non-canonical
-encoding of a canonical format are the usual ones. Not part of the first
-version.
+The same notation gives negative cases: an `expect` block with no case value,
+marked as one to reject, meaning every worker's decoder must return an error
+rather than a value or a crash. Truncated input, a wrong length prefix and a
+non-canonical encoding of a canonical format are the usual ones. Not part of the
+first version.
 
 ## Implementation footprint
 
-Runner only. The loader parses `bytes:`; the orchestrator swaps the serialize
-comparison target and feeds the case bytes to deserialize; the report gains the
-annotated diff and the all-agree diagnostic. Deserialize requests already carry
-hex, so the protocol and the nine libraries do not change.
+Runner only. The loader parses `expect` blocks; the orchestrator swaps the
+serialize comparison target and feeds the case bytes to deserialize; the report
+gains the annotated diff and the all-agree diagnostic. Deserialize requests
+already carry hex, so the protocol and the nine libraries do not change.
