@@ -132,6 +132,33 @@ jobs:
       - name: Unit tests (workerlib)
         run: php lib/php/test/worker_test.php
 
+  # C# and Java have no unit-test framework, to keep their tests free of
+  # dependencies; each runs the shared vectors from a plain entry point.
+  test-csharp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0"
+      - name: Shared vectors
+        run: dotnet run --project lib/csharp/test -- lib/vectors/vectors.json
+
+  test-java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Shared vectors
+        working-directory: lib/java
+        run: >-
+          mvn -q test-compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java
+          -Dexec.mainClass=io.serify.VectorsCheck -Dexec.classpathScope=test
+          -Dexec.args=../vectors/vectors.json
+
   test-rust:
     runs-on: ubuntu-latest
     steps:

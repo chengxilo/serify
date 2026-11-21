@@ -162,7 +162,8 @@ public final class WorkerLib {
         }
     }
 
-    private static List<SchemaField> parseSchemaFields(JsonNode arr) {
+    // Package-private for VectorsCheck, which runs the shared vectors.
+    static List<SchemaField> parseSchemaFields(JsonNode arr) {
         var result = new ArrayList<SchemaField>();
         for (var f : arr) {
             var name = f.path("name").asText();
