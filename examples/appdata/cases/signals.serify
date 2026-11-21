@@ -3,7 +3,7 @@
 
 // A capture from a multi-channel instrument. It is the all-nine regression guard
 // for the type-system corners that were silently mishandled per language: every
-// scalar as a `list<T>` element, two `array<T,N>` shapes, one `optional<scalar>`,
+// scalar as a `list<T>` element, two `list<T>[N]` shapes, one `option<scalar>`,
 // and one `enum`.
 //
 // That exhaustiveness is the point. `list<T>` used to accept only a subset of
@@ -11,7 +11,7 @@
 // because the runner's encoder is generic, so the gap only showed up once a
 // worker ran, and in three languages it showed up as silently wrong data rather
 // than an error. This type exists so that can never regress unnoticed: a library
-// that drops an element type — or mishandles an array length or a null optional —
+// that drops an element type — or mishandles an array length or a null option —
 // fails here, byte-for-byte, in every language at once.
 test Signals {
   formats: binary(bytes)
