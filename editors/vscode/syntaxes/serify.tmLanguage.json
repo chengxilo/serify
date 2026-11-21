@@ -22,6 +22,12 @@
       "include": "#keywords"
     },
     {
+      "include": "#arms"
+    },
+    {
+      "include": "#keys"
+    },
+    {
       "include": "#builtin-types"
     },
     {
@@ -31,13 +37,7 @@
       "include": "#numbers"
     },
     {
-      "include": "#arms"
-    },
-    {
       "include": "#type-names"
-    },
-    {
-      "include": "#keys"
     },
     {
       "include": "#operators"
@@ -118,7 +118,7 @@
           }
         },
         {
-          "match": "^\\s*(format)\\s+([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)\\s*$",
+          "match": "^\\s*(format)\\s+([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)(?=\\s*(?://|$))",
           "captures": {
             "1": {
               "name": "keyword.declaration.format.serify"
@@ -156,15 +156,48 @@
           }
         },
         {
-          "match": "\\b(formats)\\s*(:)",
-          "captures": {
+          "begin": "\\b(formats)\\s*(:)",
+          "beginCaptures": {
             "1": {
               "name": "keyword.other.formats.serify"
             },
             "2": {
               "name": "punctuation.separator.serify"
             }
-          }
+          },
+          "end": "$",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "match": "\\b([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)\\s*(\\()\\s*(bytes|semantic)\\s*(?:(,)\\s*(fault)\\s*)?(\\))",
+              "captures": {
+                "1": {
+                  "name": "entity.name.tag.format.serify"
+                },
+                "2": {
+                  "name": "punctuation.section.parens.serify"
+                },
+                "3": {
+                  "name": "keyword.other.oracle.serify"
+                },
+                "4": {
+                  "name": "punctuation.separator.serify"
+                },
+                "5": {
+                  "name": "keyword.other.flag.serify"
+                },
+                "6": {
+                  "name": "punctuation.section.parens.serify"
+                }
+              }
+            },
+            {
+              "name": "punctuation.separator.serify",
+              "match": ","
+            }
+          ]
         },
         {
           "match": "\\b(reference)\\s*(:)",
@@ -181,14 +214,6 @@
     },
     "keywords": {
       "patterns": [
-        {
-          "name": "keyword.other.oracle.serify",
-          "match": "(?<=\\(|,\\s)(bytes|semantic)(?=\\s*[,)])"
-        },
-        {
-          "name": "keyword.other.flag.serify",
-          "match": "\\bfault\\b(?=\\s*\\))"
-        },
         {
           "name": "storage.modifier.refinement.serify",
           "match": "\\bfinite\\b"
