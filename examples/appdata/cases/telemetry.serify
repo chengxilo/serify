@@ -4,7 +4,7 @@
 // A package-tracker sensor reading. Covers the small/signed integers the
 // commerce types don't: int8/int16/int32, uint16, uint128 (IPv6 as one
 // integer), plus float32/float64 special values (NaN, ±Inf, -0.0, subnormals),
-// array<int16,N>, list<uint32>, map<string,uint64>, optional<float32>.
+// list<int16>[N], list<uint32>, map<string,uint64>, option<float32>.
 test Telemetry {
   // Binary only: NaN/Inf have no JSON representation.
   formats: binary(semantic)

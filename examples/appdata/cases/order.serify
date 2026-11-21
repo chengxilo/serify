@@ -3,7 +3,7 @@
 
 // A placed order. Covers: uint8/uint16/uint64, int64, bool, string, deep
 // struct nesting (line_item → money), list<struct>, list<string>,
-// optional<struct>, optional<string>, map<string,struct>.
+// option<struct>, option<string>, map<string,struct>.
 test Order {
   formats: binary(semantic)
 

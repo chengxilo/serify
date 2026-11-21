@@ -21,10 +21,10 @@ serify is a cross-language serialization conformance harness. A suite declares t
 **Examples**
 - `examples/appdata/` — the shared conformance suite (`cases/`, one `<type>.serify` per tested type) and nine reference workers, checked by `examples/appdata/test/`. Every worker implements every type; each type guards something specific:
   - `notification` — the `sum` type.
-  - `signals` — `list<T>`/`array<T,N>` over every scalar allowed as an element; three libraries once failed *silently* on element types they did not handle.
-  - `telemetry` — the only `optional<scalar>`, `uint128` and NaN/Inf cases. Elixir declares `float_nan`/`float_inf` in the `gaps elixir` block of `cases/.serify` (BEAM floats are always finite) — the suite's only gaps.
+  - `signals` — `list<T>`/`list<T>[N]` over every scalar allowed as an element; three libraries once failed *silently* on element types they did not handle.
+  - `telemetry` — the only `option<scalar>`, `uint128` and NaN/Inf cases. Elixir declares `float_nan`/`float_inf` in the `gaps elixir` block of `cases/.serify` (BEAM floats are always finite) — the suite's only gaps.
   - `customer` — the only `json` format and nested structs.
-  - `order` — the only mix of `enum`, `list<struct>`, `map<string,struct>`, `optional<struct>`, and struct-in-struct.
+  - `order` — the only mix of `enum`, `list<struct>`, `map<string,struct>`, `option<struct>`, and struct-in-struct.
 - `examples/hello/` — the README quick start: one type, one format, Go/Python/Rust workers of ~50 lines. Keep it that small; features belong in `appdata`.
 - `examples/taskstore/` — a small TCP CRUD server in Go; all nine languages ship a codec, a conformance worker and a socket client. The Go conformance worker registers the **server's own** `MarshalBinary`, so followers are checked against the bytes the server actually writes. `test/` runs the suite plus an end-to-end run against the real server (the only thing that notices the server being rewired to a private encoder). Every format uses the `bytes` oracle.
   - `Task` is `TaskItem` everywhere: it collides with Elixir's `Task` (breaks `mix`) and C#'s `System.Threading.Tasks.Task`.
@@ -73,7 +73,7 @@ function instead. Limit such refactors to code you're already changing.
 
 - A suite is a directory of `.serify` files in one scope, no imports; the file named `.serify` holds the `suite` block. Files declare types, `format`s, `test` blocks (a formats line + cases), `gaps` and `known_failures`.
 - A type's wire name is its declared name in snake_case (`LineItem` → `line_item`). Refinements ride on `FieldType.Refine`, for the loader only.
-- Case values are parsed untyped (`idl.Value`) and decoded **against** the type (`casedata.go`). Integers are exact via `big.Int` (decimal, hex, `2^64-1`, quoted or bare). Loading rejects unknown fields, bad enum variants, floats in integer fields, out-of-range values, `null` outside `optional<T>`, shape mismatches and refinement violations — all with file:line:col. Map keys are scalar or enum and travel as text.
+- Case values are parsed untyped (`idl.Value`) and decoded **against** the type (`casedata.go`). Integers are exact via `big.Int` (decimal, hex, `2^64-1`, quoted or bare). Loading rejects unknown fields, bad enum variants, floats in integer fields, out-of-range values, `null` outside `option<T>`, shape mismatches and refinement violations — all with file:line:col. Map keys are scalar or enum and travel as text.
 - The runner iterates **type × format**: rebind every worker, then per case serialize on all → compare against the reference → deserialize the reference bytes everywhere → compare data. `--full-matrix` adds N×N cross-deserialize. Test id is `type/format/case`.
 - **Test data travels encoded**: 64/128-bit ints → decimal strings, floats → IEEE-754 LE hex, `bytes` → hex. Keep runner encode and library decode in lockstep when adding types.
 - Language is **auto-detected** from markers (`go.mod`/`*.go`, `Cargo.toml`, `pom.xml`, `mix.exs`, `*.csproj`, `package.json`, `*.py`, `*.cpp`, `composer.json`/`*.php`). Defaults live in `internal/builder/defaults.go`; an optional `worker.yaml` overrides `build:`/`run:` only.

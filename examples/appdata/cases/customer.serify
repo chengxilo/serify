@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A store account. Covers: uint8/uint32/uint64, int64, float32, bool, string,
-// bytes, array<uint8,N>, optional<string>, struct (money), list<struct>
+// bytes, list<uint8>[N], option<string>, struct (money), list<struct>
 // (address), list<string>, map<string,string>, map<string,struct> (address).
 test Customer {
   formats: binary(semantic), json(semantic)
