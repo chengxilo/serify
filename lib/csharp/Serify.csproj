@@ -24,4 +24,10 @@
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
+
+  <!-- test/ is its own project, which references this one. -->
+  <ItemGroup>
+    <Compile Remove="test/**" />
+    <None Remove="test/**" />
+  </ItemGroup>
 </Project>

@@ -153,9 +153,12 @@ npm test                                # node, from the repo root
 (cd lib/elixir && mix deps.get && mix test)
 php lib/php/test/worker_test.php
 g++ -O2 -std=c++17 -Ilib/cpp -o /tmp/t lib/cpp/test/model_format_test.cpp && /tmp/t
+dotnet run --project lib/csharp/test -- lib/vectors/vectors.json
+(cd lib/java && mvn -q test-compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
+   -Dexec.mainClass=io.serify.VectorsCheck -Dexec.classpathScope=test -Dexec.args=../vectors/vectors.json)
 ```
 
-C# and Java have no unit tests, so they do not run `lib/vectors/`; the compiler and the conformance/meta runs cover them. Library tests add no dependencies.
+Library tests add no dependencies. C# and Java therefore have no test framework: each runs `lib/vectors/` from a plain entry point, and the compiler plus the conformance/meta runs cover the rest. Java's is named `VectorsCheck`, not `*Test`, so surefire does not pick it up during `mvn package`.
 
 Notes:
 - `serify run` builds workers by default, so the toolchains must be on PATH.
