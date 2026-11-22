@@ -1,6 +1,6 @@
 # Expected bytes in cases (draft)
 
-**Status: proposal, not implemented.**
+**Status: implemented**, except negative cases ([Later](#later-cases-that-must-be-rejected)).
 
 A case may state the exact bytes a format must produce for it. Those bytes are
 then both the expected serialize output and an input every worker must decode.
@@ -84,8 +84,11 @@ float_t = ( "f32" | "f64" ) ( "le" | "be" ) ;
 - **A primitive is a type followed by its value.** Integer values are decimal or
   `0x` hex and must fit the type. Float values are decimal literals, `nan`,
   `inf` or `-inf`; a specific bit pattern (a NaN payload) is written as hex.
-- **`utf8`** takes `"…"` with JSON escapes, or `'…'` taken literally (`''` for a
-  single quote), so JSON text can be written without escaping its quotes.
+- **`utf8`** takes `"…"` with the escapes of any `.serify` string, or `'…'`
+  taken literally (`''` for a single quote), so JSON text can be written
+  without escaping its quotes.
+- **A comment labels its line.** The bytes a line writes are reported by its
+  comment when something goes wrong there.
 - **`//` starts a comment**, as everywhere in a `.serify` file.
 
 The primitives match the IDL's fixed-width scalars one for one. There is
@@ -110,29 +113,28 @@ must decode a known ciphertext correctly.
 
 ## Diagnostics
 
-**When every worker agrees with each other but not with the case bytes**, the
-bytes are the likelier culprit. The result stays FAIL — nine implementations can
-share one misreading — but the report says where to look first:
+A serialize FAIL against case bytes and one against the reference worker mean
+different things, so the detail always says which it was, and names the line of
+the expect block where the output first departs from it, by that line's
+comment. The usual hex dump of both buffers follows:
 
 ```
-user/unicode  binary: all 9 workers produce the same bytes, which differ from the case bytes
-  → check the case bytes first: line 2 declares length 3, but "周树人" is 9 bytes in UTF-8
+[notification/binary/scalar_payload / python / serialize]
+  vs case bytes: offset 5, in the line at cases/notification.serify:46:7 (length in bytes: ☎ is three)
+  length: expected 25, got 25
+  first divergence at offset 5 (0x5)
+  …
 ```
 
-**The comparison target is always stated.** A serialize FAIL against case bytes
-and one against the reference worker mean different things, so the CSV
-`detail` column and the table say which it was.
+A deserialize FAIL on case bytes starts `decoding the case bytes:`.
 
-**Failures are annotated by line.** The parser keeps each line's byte offset and
-comment, so a mismatch is shown against the author's own labels:
+**When every worker produces the same bytes and they differ from the case
+bytes**, the bytes are the likelier culprit. The result stays FAIL — nine
+implementations can share one misreading — but the detail says where to look
+first:
 
 ```
-user/typical  python  serialize  FAIL (vs case bytes)
-  offset  expected      actual        line
-  0000    2a 00 00 00   2a 00 00 00   id
-  0004    03 00 00 00   03 00 00 00   name length in bytes
-  0008    41 64 61      41 64 61      name
-  000b    01            00            active   ✗
+  all 9 workers that serialized produce these bytes, which differ from the case bytes: check the case bytes first
 ```
 
 ## Using it well
