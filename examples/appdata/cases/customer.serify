@@ -191,7 +191,7 @@ test Customer {
         postal_code: "LS1 1AB",
       },
     },
-    wishlist_skus: ["SKU-<1>", "SKU&2", " line-sep", " para-sep"],
+    wishlist_skus: ["SKU-<1>", "SKU&2", "\u{2028}line-sep", "\u{2029}para-sep"],
     preferences: { "note<key>": "a & b", "html": "<script>alert(1)</script>" },
   }
 
