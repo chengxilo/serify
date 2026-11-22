@@ -152,7 +152,8 @@ format   = "format" fname ;
 fname    = ident { "-" ident } ;                   (* no space around "-": zero-copy *)
 test     = "test" TypeName "{" [ "formats" ":" use { "," use } ] { case } "}" ;
 use      = fname "(" ( "bytes" | "semantic" ) [ "," "fault" ] ")" ;
-case     = { DOC } "case" ident "=" value ;
+case     = { DOC } "case" ident "=" ( value | ident "with" value ) { expect } ;
+expect   = "expect" fname "{" BYTES "}" ;          (* expected-bytes.md § Notation *)
 gaps     = "gaps" ident "{" { gap } "}" ;
 gap      = ( "type" | "serialize" | "deserialize" ) TypeName ":" STRING
          | "format" TypeName "." fname ":" STRING
@@ -207,6 +208,9 @@ Lexical rules:
 - `REGEX` is `/…/` in RE2 syntax: linear-time matching, and inclusion between two
   patterns is decidable, which `serify compat` will need.
 - A tuple has at least two elements; parentheses do no other grouping.
+- `BYTES` is the body of an expect block, in a notation of its own: bare hex
+  such as `2a000000` is no token of the language. `expect <format> {` opens one
+  only after a case, so a field may still be named `expect` or `with`.
 
 What a refinement constrains depends on the type it follows:
 
@@ -243,8 +247,8 @@ What a refinement constrains depends on the type it follows:
 
 ### Equality
 
-Each type has one equivalence `≈`. `oracle: semantic` compares under `≈`;
-`oracle: bytes` compares encoded bytes.
+Each type has one equivalence `≈`. The `semantic` oracle compares under `≈`;
+the `bytes` oracle compares encoded bytes.
 
 | Type | `≈` |
 |---|---|
@@ -347,6 +351,13 @@ so the type decides what a bare word or a `{ … }` means:
 | a prelude time or decimal type | also a text form, which the loader converts | `"2025-07-03T00:00:00Z"`, `"12.30"` (see [Prelude](#prelude)) |
 
 A type under test that is a sum is written directly: `case text = sms("hi")`.
+
+A case that differs from an earlier case of the same test in a few fields is
+written as that case `with` those fields:
+`case max_id = typical with { order_id: 2^64-1 }`. Each field named must be one
+the earlier case sets, and is replaced whole. Below a case, `expect <format> {
+… }` blocks give the bytes it must encode to (see
+[expected-bytes.md](expected-bytes.md)).
 
 Stage 1 implements the rows whose type stage 1 has. `some(…)` for nested
 options, non-text map keys, `ieee(…)` and `bits` arrive in stage 2, with the

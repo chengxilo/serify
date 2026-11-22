@@ -380,16 +380,21 @@ decodes each worker's output (checks the worker's **serializer**), and each work
 decodes the reference's output (checks its **deserializer** — the deserialize round
 below). No byte equality is required.
 
+A case with an `expect` block for the format brings bytes of its own
+([spec/expected-bytes.md](spec/expected-bytes.md)): every worker decodes them
+instead of the reference's, and under `bytes` every worker, the reference
+included, is compared against them instead of against the reference.
+
 ### Maps: the format decides, not serify
 
 A `map<K,V>` is unordered, so entry order is a property of the **format**, and
-the `oracle:` declaration is where the format says which it is. Both are
+the oracle in the `formats:` line is where the format says which it is. Both are
 first-class:
 
 | The format is… | Declare | The worker |
 |----------------|---------|-----------|
-| canonical over maps — its spec fixes entry order | `oracle: bytes` | sorts, explicitly, and every worker agrees byte-for-byte |
-| not canonical — entry order is free | `oracle: semantic` | emits its own map's order and never sorts |
+| canonical over maps — its spec fixes entry order | `name(bytes)` | sorts, explicitly, and every worker agrees byte-for-byte |
+| not canonical — entry order is free | `name(semantic)` | emits its own map's order and never sorts |
 
 `examples/appdata` uses both: `ledger`'s `binary` is canonical (`bytes`), while
 `customer` and `order` hold maps and leave their order free (`semantic`). The

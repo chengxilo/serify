@@ -60,6 +60,8 @@ agreement by hand.
   - [Refinements](#refinements)
   - [Writing a test](#writing-a-test)
   - [Writing values](#writing-values)
+  - [Deriving a case](#deriving-a-case)
+  - [Expected bytes](#expected-bytes)
   - [Testing formats](#testing-formats)
   - [Sum types](#sum-types)
 - [Audit mode](#audit-mode)
@@ -686,6 +688,42 @@ A value is read against its type, so the type decides what a bare word means:
 
 A mistake is reported with its position: `cases/user.serify:14:15: value 300 out
 of range for uint8`.
+
+### Deriving a case
+
+A case that differs from an earlier one in a few fields says only those:
+
+```
+  case renamed = basic with { username: "Bob", nickname: "b" }
+```
+
+`basic` must be an earlier case of the same test, and each field named must be
+one `basic` sets; the fields are replaced whole.
+
+### Expected bytes
+
+By default a worker's bytes are compared with the reference worker's, which
+cannot catch a mistake every worker shares. A case can pin down the bytes a
+format must produce, written by hand below the case:
+
+```
+  case basic = { id: 42, name: "Ada", active: true }
+    expect binary {
+      u32le 42       // id
+      u32le 3        // name length in bytes
+      utf8 "Ada"     // name
+      01             // active: bare hex
+    }
+    expect json { utf8 '{"active":true,"id":42,"name":"Ada"}' }
+```
+
+A bare word is hex (`2a000000`); a primitive is a type and a value: `u8`/`i8`,
+`u16le` … `i128be`, `f32le`/`f64be` (with `nan`, `inf`, `-inf`) and `utf8`
+(`"…"` with the usual escapes, or `'…'` taken literally). Every worker decodes
+these bytes instead of the reference's, and under the `bytes` oracle every
+worker, the reference included, must produce them. A mismatch is reported
+against the line of the block where it starts, by that line's comment. See
+[`docs/spec/expected-bytes.md`](docs/spec/expected-bytes.md).
 
 ### Testing formats
 
