@@ -111,63 +111,36 @@ test Telemetry {
     signature: [],
   }
 
-  case float_nan = {
+  case float_nan = float_extremes with {
     device_id: 3,
     ipv6: 3,
     local_ip: [10, 0, 0, 3],
-    firmware: "fw",
     boot_count: 3,
-    rssi_dbm: -80,
-    temperature_dc: 0,
-    clock_drift_ms: 0,
     battery_volts: nan,
     latitude: nan, // no fix: position undefined
     longitude: nan,
     humidity_pct: null,
-    accel_mg: [0, 0, 0],
-    visible_cells: [],
-    packet_counts: {},
-    gps_fix: false,
-    signature: [],
   }
 
-  case float_inf = {
+  case float_inf = float_extremes with {
     device_id: 4,
     ipv6: 4,
     local_ip: [10, 0, 0, 4],
-    firmware: "fw",
     boot_count: 4,
-    rssi_dbm: -80,
-    temperature_dc: 0,
-    clock_drift_ms: 0,
     battery_volts: inf,
     latitude: inf,
     longitude: -inf,
     humidity_pct: -inf,
-    accel_mg: [0, 0, 0],
-    visible_cells: [],
-    packet_counts: {},
-    gps_fix: false,
-    signature: [],
   }
 
-  case float_neg_zero = {
+  case float_neg_zero = float_extremes with {
     device_id: 5,
     ipv6: 5,
     local_ip: [10, 0, 0, 5],
-    firmware: "fw",
     boot_count: 5,
-    rssi_dbm: -80,
-    temperature_dc: 0,
-    clock_drift_ms: 0,
     battery_volts: -0.0,
     latitude: -0.0,
     longitude: -0.0,
     humidity_pct: -0.0,
-    accel_mg: [0, 0, 0],
-    visible_cells: [],
-    packet_counts: {},
-    gps_fix: false,
-    signature: [],
   }
 }

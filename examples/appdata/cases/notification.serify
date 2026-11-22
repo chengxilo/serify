@@ -28,6 +28,11 @@ test Notification {
     channel: silent,
     urgent: false,
   }
+    expect binary {
+      u32le 1      // notification_id
+      u8 0         // tag: silent
+      u8 0         // urgent
+    }
 
   // A scalar payload. Non-ASCII so the length prefix is bytes, not characters.
   case scalar_payload = {
@@ -35,6 +40,13 @@ test Notification {
     channel: sms("+1-555-0142 ☎"),
     urgent: true,
   }
+    expect binary {
+      u32le 2                 // notification_id
+      u8 1                    // tag: sms
+      u32le 15                // length in bytes: ☎ is three
+      utf8 "+1-555-0142 ☎"    // the text
+      u8 1                    // urgent
+    }
 
   // A u64 payload past 2^53: it must survive as a decimal string on the wire,
   // not as a JSON number.
@@ -43,6 +55,12 @@ test Notification {
     channel: push(9007199254740993),
     urgent: false,
   }
+    expect binary {
+      u32le 3                  // notification_id
+      u8 2                     // tag: push
+      u64le 9007199254740993   // 2^53 + 1
+      u8 0                     // urgent
+    }
 
   // A struct payload — the arity-N case, with a negative amount (a refund).
   case struct_payload = {
@@ -50,4 +68,12 @@ test Notification {
     channel: invoice({ currency: "USD", amount_minor: -2500 }),
     urgent: true,
   }
+    expect binary {
+      u32le 4       // notification_id
+      u8 3          // tag: invoice
+      u32le 3       // currency length
+      utf8 "USD"    // currency
+      i64le -2500   // amount_minor
+      u8 1          // urgent
+    }
 }
