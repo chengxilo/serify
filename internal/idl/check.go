@@ -134,6 +134,11 @@ func (s *Schema) checkTests() error {
 				return errorf(c.Pos, "case %s is already defined at %s, and a test id must name one case", c.Name, prev)
 			}
 			names[c.Name] = c.Pos
+			for _, e := range c.Expects {
+				if !slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == e.Format }) {
+					return errorf(e.Pos, "case %s expects bytes in format %s, which test %s is not tested in", c.Name, e.Format, t.Type)
+				}
+			}
 		}
 	}
 	return nil

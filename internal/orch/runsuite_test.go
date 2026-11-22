@@ -5,13 +5,16 @@ package orch
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/report"
 	"github.com/chengxilo/serify/internal/worker"
 	"github.com/stretchr/testify/assert"
@@ -157,5 +160,77 @@ func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {
 		assert.ErrorIs(t, err, context.Canceled)
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunSuite did not return promptly with a cancelled context")
+	}
+}
+
+// decodesOnly serializes to serHex and decodes the case's value only from the
+// bytes in want, so a test can tell which bytes it was given.
+func decodesOnly(serHex, want string) string {
+	return stub(fmt.Sprintf(`    bind) echo '{"op":"bind","status":"OK"}' ;;
+    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"%s\"}" ;;
+    deserialize) case "$line" in
+        *'"hex":"%s"'*) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":1}}" ;;
+        *) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":9}}" ;;
+      esac ;;`, serHex, want))
+}
+
+func TestRunSuite_CaseBytes(t *testing.T) {
+	type cell struct{ ser, deser report.Status }
+	tests := map[string]struct {
+		ref, other string
+		oracle     string
+		want       string
+		cells      map[string]cell
+		detail     string
+	}{
+		// The reference is judged too: the case bytes, not its output, are what
+		// every worker must produce.
+		"bytes oracle, reference wrong": {
+			ref: decodesOnly("bbbb", "cafe"), other: decodesOnly("cafe", "cafe"),
+			oracle: conf.OracleBytes, want: "cafe",
+			cells:  map[string]cell{"ref": {report.StatusFail, report.StatusPass}, "other": {report.StatusPass, report.StatusPass}},
+			detail: "vs case bytes: offset 0",
+		},
+		"bytes oracle, every worker agrees on other bytes": {
+			ref: decodesOnly("bbbb", "cafe"), other: decodesOnly("bbbb", "cafe"),
+			oracle: conf.OracleBytes, want: "cafe",
+			cells:  map[string]cell{"ref": {report.StatusFail, report.StatusPass}, "other": {report.StatusFail, report.StatusPass}},
+			detail: "check the case bytes first",
+		},
+		// Under the semantic oracle the case bytes only change what is decoded.
+		"semantic oracle, decodes the case bytes": {
+			ref: decodesOnly("bbbb", "bbbb"), other: decodesOnly("cafe", "cafe"),
+			oracle: conf.OracleSemantic, want: "cafe",
+			cells:  map[string]cell{"ref": {report.StatusPass, report.StatusFail}, "other": {report.StatusFail, report.StatusPass}},
+			detail: "decoding the case bytes",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			workers := map[string]*worker.Worker{
+				"ref":   startStubWorker(t, "ref", tc.ref),
+				"other": startStubWorker(t, "other", tc.other),
+			}
+			set := testCasesSet()
+			set.Types[0].Oracles = map[string]string{"binary": tc.oracle}
+			raw, err := hex.DecodeString(tc.want)
+			require.NoError(t, err)
+			set.Types[0].Cases[0].Expects = map[string]*idl.Expect{"binary": {
+				Format: "binary", Bytes: raw, Spans: []idl.Span{{Off: 0, Len: len(raw), Label: "x"}},
+			}}
+			rep := newTestReport(set, []string{"ref", "other"})
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}))
+
+			got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
+			var details []string
+			for lang, want := range tc.cells {
+				ser, deser := got[lang][report.OpSerialize], got[lang][report.OpDeserialize]
+				assert.Equal(t, want.ser, ser.Status, "%s serialize: %s", lang, ser.Detail)
+				assert.Equal(t, want.deser, deser.Status, "%s deserialize: %s", lang, deser.Detail)
+				details = append(details, ser.Detail, deser.Detail)
+			}
+			assert.Contains(t, strings.Join(details, "\n"), tc.detail)
+		})
 	}
 }

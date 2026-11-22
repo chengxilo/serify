@@ -19,6 +19,9 @@ const (
 	tokRegex
 	tokString
 	tokFloat
+	// tokBlock is the raw body of an `expect format { … }` block, which has a
+	// notation of its own (see expect.go).
+	tokBlock
 )
 
 type token struct {
@@ -35,6 +38,8 @@ func (t token) String() string {
 		return "end of file"
 	case tokRegex:
 		return "a pattern"
+	case tokBlock:
+		return "an expect block"
 	}
 	return fmt.Sprintf("%q", t.text)
 }
@@ -43,9 +48,10 @@ func (t token) is(punct string) bool { return t.kind == tokPunct && t.text == pu
 
 const punctuation = "{}()<>[],:=|~-+^"
 
-// lex splits a .serify source into tokens. A pattern is the one token whose
-// lexing depends on what came before it: `/…/` after `~`, where `//` would
-// otherwise start a comment.
+// lex splits a .serify source into tokens. Two tokens depend on what came
+// before them: a pattern, `/…/` after `~`, where `//` would otherwise start a
+// comment; and the body of an expect block, whose bare hex such as `2a000000`
+// is no token of the language.
 func lex(file string, src []byte) ([]token, error) {
 	l := &lexer{file: file, src: src, line: 1, col: 1}
 	var toks []token
@@ -60,7 +66,60 @@ func lex(file string, src []byte) ([]token, error) {
 			return toks, nil
 		}
 		afterTilde = t.is("~")
+		if opensExpect(toks) {
+			b, err := l.block()
+			if err != nil {
+				return nil, err
+			}
+			toks = append(toks, b)
+		}
 	}
+}
+
+// opensExpect reports whether toks end in `expect <format name> {`.
+func opensExpect(toks []token) bool {
+	n := len(toks)
+	if n < 3 || !toks[n-1].is("{") {
+		return false
+	}
+	j := n - 2
+	if toks[j].kind != tokIdent {
+		return false
+	}
+	for j >= 3 && toks[j-1].is("-") && toks[j-1].end == toks[j].off && toks[j-2].kind == tokIdent && toks[j-2].end == toks[j-1].off {
+		j -= 2
+	}
+	return j >= 1 && toks[j-1].kind == tokIdent && toks[j-1].text == "expect"
+}
+
+// block reads an expect block's body up to its closing `}`, which is left for
+// the next token. A `}` inside a string or a comment does not close it.
+func (l *lexer) block() (token, error) {
+	start, off := l.pos(), l.off
+	for l.off < len(l.src) {
+		switch c := l.src[l.off]; {
+		case c == '}':
+			return token{kind: tokBlock, text: string(l.src[off:l.off]), pos: start, off: off, end: l.off}, nil
+		case c == '/' && l.peekByte(1) == '/':
+			for l.off < len(l.src) && l.src[l.off] != '\n' {
+				l.advance()
+			}
+		case c == '"' || c == '\'':
+			l.advance()
+			for l.off < len(l.src) && l.src[l.off] != c && l.src[l.off] != '\n' {
+				if c == '"' && l.src[l.off] == '\\' && l.off+1 < len(l.src) {
+					l.advance()
+				}
+				l.advance()
+			}
+			if l.off < len(l.src) && l.src[l.off] == c {
+				l.advance()
+			}
+		default:
+			l.advance()
+		}
+	}
+	return token{}, errorf(start, "unterminated expect block: it must close with }")
 }
 
 type lexer struct {
