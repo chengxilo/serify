@@ -6,6 +6,7 @@ package orch
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/chengxilo/serify/internal/cmp"
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 	"github.com/chengxilo/serify/internal/proto"
 	"github.com/chengxilo/serify/internal/report"
@@ -180,7 +182,8 @@ func Run(
 			}
 			continue
 		}
-		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs}
+		_, format, _ := conf.ParseTestID(tc.Name)
+		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs, want: tc.Expects[format]}
 		if err := c.run(ctx); err != nil {
 			return err
 		}
@@ -211,6 +214,16 @@ type caseRun struct {
 	testID  string
 	encoded map[string]any
 	langs   []string
+	// want is the case's own bytes for this format, or nil. They replace the
+	// reference's bytes as the input every worker decodes and, under the bytes
+	// oracle, as the output every worker, the reference included, must match.
+	want *idl.Expect
+}
+
+// judgesReference reports whether the reference's serialize output is judged
+// against something, rather than passing whenever it answers OK.
+func (c *caseRun) judgesReference() bool {
+	return c.want != nil && c.opts.Oracle == conf.OracleBytes
 }
 
 func (c *caseRun) add(lang, op string, status report.Status, detail string) {
@@ -223,12 +236,15 @@ func (c *caseRun) run(ctx context.Context) error {
 		return err
 	}
 	c.judgeSerialized(ctx, hexes)
-	refHex, ok := hexes[c.refLang]
+	input, ok := hexes[c.refLang]
+	if c.want != nil {
+		input, ok = hex.EncodeToString(c.want.Bytes), true
+	}
 	if !ok {
 		c.skipDeserialize()
 		return nil
 	}
-	if err := c.deserialize(ctx, refHex); err != nil {
+	if err := c.deserialize(ctx, input); err != nil {
 		return err
 	}
 	if c.opts.FullMatrix {
@@ -258,7 +274,7 @@ func (c *caseRun) serialize(ctx context.Context) (map[string]string, error) {
 				mu.Lock()
 				hexes[lang] = resp.Hex
 				mu.Unlock()
-				if lang != c.refLang {
+				if lang != c.refLang || c.judgesReference() {
 					return nil
 				}
 			}
@@ -274,6 +290,10 @@ func (c *caseRun) serialize(ctx context.Context) (map[string]string, error) {
 // format's oracle. A known failure is settled here too, since only the
 // comparison can say whether it held.
 func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) {
+	if c.judgesReference() {
+		c.judgeAgainstCaseBytes(hexes)
+		return
+	}
 	refHex, refOK := hexes[c.refLang]
 	for _, lang := range c.langs {
 		hex, ok := hexes[lang]
@@ -295,6 +315,62 @@ func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) 
 		status, detail := verdict(diff, reason, known)
 		c.add(lang, report.OpSerialize, status, detail)
 	}
+}
+
+// judgeAgainstCaseBytes settles every worker that serialized OK, the reference
+// included, by the case's own bytes.
+func (c *caseRun) judgeAgainstCaseBytes(hexes map[string]string) {
+	want := hex.EncodeToString(c.want.Bytes)
+	var agreed string
+	for _, lang := range c.langs {
+		if h, ok := hexes[lang]; ok {
+			agreed = h
+		}
+	}
+	for _, h := range hexes {
+		if h != agreed {
+			agreed = ""
+		}
+	}
+	for _, lang := range c.langs {
+		h, ok := hexes[lang]
+		if !ok {
+			continue
+		}
+		diff := ""
+		if d := cmp.HexDiff(want, h); d != "" {
+			diff = "vs case bytes: " + c.located(h) + "\n" + d
+			if agreed != "" && len(hexes) > 1 {
+				diff = fmt.Sprintf("all %d workers that serialized produce these bytes, which differ from the case bytes: check the case bytes first\n%s", len(hexes), diff)
+			}
+		}
+		reason, known := c.opts.KnownFails[lang][c.testID]
+		status, detail := verdict(diff, reason, known)
+		c.add(lang, report.OpSerialize, status, detail)
+	}
+}
+
+// located names the line of the expect block where got first departs from the
+// case bytes, by its comment when it has one.
+func (c *caseRun) located(gotHex string) string {
+	got, _ := hex.DecodeString(gotHex)
+	want := c.want.Bytes
+	off := min(len(want), len(got))
+	for i := range off {
+		if want[i] != got[i] {
+			off = i
+			break
+		}
+	}
+	span, ok := c.want.SpanAt(off)
+	if !ok {
+		return fmt.Sprintf("%d bytes past the end of the expect block at %s", len(got)-len(want), c.want.Pos)
+	}
+	where := fmt.Sprintf("offset %d, in the line at %s", off, span.Pos)
+	if span.Label != "" {
+		where += " (" + span.Label + ")"
+	}
+	return where
 }
 
 // semanticSerializeDiff asks the reference worker to deserialize a candidate's
@@ -335,6 +411,9 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 			if err == nil && resp.Status == proto.StatusOK {
 				reason, known := c.opts.KnownFails[lang][c.testID]
 				status, detail = verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
+			}
+			if status == report.StatusFail && c.want != nil {
+				detail = "decoding the case bytes: " + detail
 			}
 			c.add(lang, report.OpDeserialize, status, detail)
 			if c.opts.Audit && err == nil && resp.Audit != nil {

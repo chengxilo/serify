@@ -175,12 +175,25 @@ type FormatUse struct {
 	Fault  bool
 }
 
-// Case is one `case name = value`, with the `///` comment above it.
+// Case is one `case name = value`, with the `///` comment above it and the
+// bytes it must encode to in some of its test's formats. A case written
+// `base with { … }` holds the derived value.
 type Case struct {
-	Pos   Pos
-	Name  string
-	Doc   string
-	Value *Value
+	Pos     Pos
+	Name    string
+	Doc     string
+	Value   *Value
+	Expects []*Expect
+}
+
+// ExpectFor returns the case's expect block for format, or nil.
+func (c *Case) ExpectFor(format string) *Expect {
+	for _, e := range c.Expects {
+		if e.Format == format {
+			return e
+		}
+	}
+	return nil
 }
 
 // GapsDecl is one `gaps lang { … }` block: what that language's worker cannot

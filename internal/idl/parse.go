@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/chengxilo/serify/internal/kind"
 )
@@ -280,7 +281,7 @@ func (p *parser) test(kw token) (*Test, error) {
 				p.next()
 			}
 		case t.kind == tokIdent && t.text == "case":
-			c, err := p.testCase(t)
+			c, err := p.testCase(t, tb.Cases)
 			if err != nil {
 				return nil, err
 			}
@@ -326,7 +327,10 @@ func (p *parser) formatUse() (*FormatUse, error) {
 	return fu, nil
 }
 
-func (p *parser) testCase(kw token) (*Case, error) {
+// testCase reads `case name = value` or `case name = base with { … }`, then
+// the case's expect blocks. earlier are the test's cases before it, the ones a
+// `with` may derive from.
+func (p *parser) testCase(kw token, earlier []*Case) (*Case, error) {
 	name, err := p.ident("a case name")
 	if err != nil {
 		return nil, err
@@ -338,7 +342,96 @@ func (p *parser) testCase(kw token) (*Case, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Case{Pos: name.pos, Name: name.text, Doc: kw.doc, Value: v}, nil
+	if w := p.peek(); w.kind == tokIdent && w.text == "with" {
+		p.next()
+		changes, err := p.value()
+		if err != nil {
+			return nil, err
+		}
+		if v, err = derive(v, changes, earlier); err != nil {
+			return nil, err
+		}
+	}
+	c := &Case{Pos: name.pos, Name: name.text, Doc: kw.doc, Value: v}
+	for e := p.peek(); e.kind == tokIdent && e.text == "expect"; e = p.peek() {
+		p.next()
+		format, err := p.formatName()
+		if err != nil {
+			return nil, err
+		}
+		if c.ExpectFor(format) != nil {
+			return nil, errorf(e.pos, "case %s already expects bytes in format %s", c.Name, format)
+		}
+		if _, err := p.expect("{"); err != nil {
+			return nil, err
+		}
+		x, err := parseExpect(e.pos, format, p.next())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect("}"); err != nil {
+			return nil, err
+		}
+		c.Expects = append(c.Expects, x)
+	}
+	return c, nil
+}
+
+// derive applies `base with { field: value, … }`: base's value with the named
+// fields replaced. Each field must be one base sets, so a typo cannot add a
+// field that the loader would then report against the wrong case.
+func derive(base, changes *Value, earlier []*Case) (*Value, error) {
+	var from *Case
+	if base.Kind == VWord && !base.Neg {
+		for _, c := range earlier {
+			if c.Name == base.Text {
+				from = c
+			}
+		}
+	}
+	if from == nil {
+		return nil, errorf(base.Pos, "`with` derives a case from an earlier case of the same test; %s is not one", describe(base))
+	}
+	if from.Value.Kind != VMap {
+		return nil, errorf(base.Pos, "case %s is not a record, so `with` cannot replace its fields", from.Name)
+	}
+	if changes.Kind != VMap || len(changes.Entries) == 0 {
+		return nil, errorf(changes.Pos, "`with` takes the fields to replace: %s with { field: value }", from.Name)
+	}
+	out := &Value{Pos: from.Value.Pos, Kind: VMap, Entries: slices.Clone(from.Value.Entries)}
+	seen := map[string]bool{}
+	for _, ch := range changes.Entries {
+		if ch.Key.Kind != VWord || ch.Key.Neg {
+			return nil, errorf(ch.Key.Pos, "`with` replaces fields by name; %s is not a field name", describe(ch.Key))
+		}
+		if seen[ch.Key.Text] {
+			return nil, errorf(ch.Key.Pos, "field %s is replaced twice", ch.Key.Text)
+		}
+		seen[ch.Key.Text] = true
+		i := slices.IndexFunc(out.Entries, func(e *Entry) bool { return e.Key.Kind == VWord && e.Key.Text == ch.Key.Text })
+		if i < 0 {
+			return nil, errorf(ch.Key.Pos, "case %s sets no field %s to replace", from.Name, ch.Key.Text)
+		}
+		out.Entries[i] = ch
+	}
+	return out, nil
+}
+
+// describe names a value literal in a message.
+func describe(v *Value) string {
+	switch v.Kind {
+	case VWord:
+		return strconv.Quote(v.Text)
+	case VString:
+		return "a string"
+	case VMap:
+		return "a { … } value"
+	case VList:
+		return "a list"
+	case VCall:
+		return strconv.Quote(v.Text + "(…)")
+	}
+	return "a number"
 }
 
 func (p *parser) gaps(kw token) (*GapsDecl, error) {

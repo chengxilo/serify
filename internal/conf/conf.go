@@ -174,6 +174,9 @@ type TestCase struct {
 	Name        string
 	Description string // the `///` comment above the case
 	Data        map[string]any
+	// Expects maps a format to the bytes the case must encode to in it, where
+	// the case pins them down.
+	Expects map[string]*idl.Expect
 }
 
 // WorkerManifest is worker.yaml (optional). If present it may override the
@@ -247,7 +250,10 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		cases[i] = TestCase{Name: c.Name, Description: c.Doc, Data: data}
+		cases[i] = TestCase{Name: c.Name, Description: c.Doc, Data: data, Expects: map[string]*idl.Expect{}}
+		for _, e := range c.Expects {
+			cases[i].Expects[e.Format] = e
+		}
 	}
 	cf := &CasesFile{
 		Name:     strcase.ToSnake(t.Type),
