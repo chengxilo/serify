@@ -4,9 +4,11 @@
 package testutil
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +70,23 @@ func buildSerify(t *testing.T) string {
 // timeout the test fails with the captured output.
 func RunSerify(t *testing.T, args ...string) (string, int) {
 	t.Helper()
+	var all lockedBuffer
+	code := runSerify(t, &all, &all, args)
+	return all.String(), code
+}
+
+// RunSerifyStdout is RunSerify with stdout kept apart, for a test of what a
+// consumer of the report reads from it. The combined output is for messages.
+func RunSerifyStdout(t *testing.T, args ...string) (stdout, combined string, code int) {
+	t.Helper()
+	var out bytes.Buffer
+	var all lockedBuffer
+	code = runSerify(t, io.MultiWriter(&out, &all), &all, args)
+	return out.String(), all.String(), code
+}
+
+func runSerify(t *testing.T, stdout io.Writer, all *lockedBuffer, args []string) int {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), serifyTimeout)
 	defer cancel()
@@ -77,18 +96,38 @@ func RunSerify(t *testing.T, args ...string) (string, int) {
 	cmd := exec.CommandContext(ctx, buildSerify(t), args...)
 	cmd.Dir = RepoRoot()
 	cmd.WaitDelay = serifyWaitDelay
-	out, err := cmd.CombinedOutput()
+	cmd.Stdout = stdout
+	cmd.Stderr = all
+	err := cmd.Run()
 
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			t.Fatalf("serify timed out after %s\nOutput: %s", serifyTimeout, out)
+			t.Fatalf("serify timed out after %s\nOutput: %s", serifyTimeout, all.String())
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return string(out), exitErr.ExitCode()
+			return exitErr.ExitCode()
 		}
-		t.Fatalf("failed to execute command: %v\nOutput: %s", err, out)
+		t.Fatalf("failed to execute command: %v\nOutput: %s", err, all.String())
 	}
+	return 0
+}
 
-	return string(out), 0
+// lockedBuffer takes both of a command's streams, which exec copies from two
+// goroutines when they are different writers.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

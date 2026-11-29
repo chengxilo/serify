@@ -5,6 +5,7 @@ package test
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,17 +36,16 @@ func TestCLI_Run_FullMatrix(t *testing.T) {
 	}
 }
 
+// A consumer reads the report straight from stdout, so the build log and
+// progress lines must all be on stderr.
 func TestCLI_Run_JSONOutput(t *testing.T) {
 	requireWorkers(t, appdata.langs...)
 
-	out, code := testutil.RunSerify(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--output", "json")...)
+	stdout, out, code := testutil.RunSerifyStdout(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--output", "json")...)
 	require.Equal(t, 0, code, out)
 
-	// Nothing prints after the JSON array when --csv is absent.
-	idx := strings.Index(out, "[")
-	require.GreaterOrEqual(t, idx, 0, "no JSON array found in output:\n%s", out)
 	var records []report.Record
-	require.NoError(t, json.Unmarshal([]byte(out[idx:]), &records))
+	require.NoError(t, json.Unmarshal([]byte(stdout), &records), "stdout is not JSON alone:\n%s", stdout)
 	assert.Contains(t, records, report.Record{
 		TestID: sampleID, Type: "customer", Format: "json", Case: "typical",
 		Language: lang.Go, Operation: report.OpSerialize, Status: report.StatusPass,
@@ -54,10 +54,11 @@ func TestCLI_Run_JSONOutput(t *testing.T) {
 
 func TestCLI_Run_JUnit(t *testing.T) {
 	requireWorkers(t, appdata.langs...)
-	out, code := testutil.RunSerify(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--output", "junit")...)
+	stdout, out, code := testutil.RunSerifyStdout(t, appdata.runArgs(lang.Go, appdata.CasePath(), "--output", "junit")...)
 	require.Equal(t, 0, code, out)
-	assert.Contains(t, out, "<testsuites>")
-	assert.Contains(t, out, "<testcase")
+	require.True(t, strings.HasPrefix(stdout, xml.Header), "stdout must begin with the XML header:\n%s", stdout)
+	require.NoError(t, xml.Unmarshal([]byte(stdout), new(struct{})))
+	assert.Contains(t, stdout, "<testcase")
 }
 
 // TestCLI_Run_BuildOnly is the only coverage of the real build path.

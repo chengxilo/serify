@@ -34,6 +34,9 @@ Each worker-dir is a worker directory. The language is auto-detected from marker
 files (go.mod, Cargo.toml, etc.). An optional worker.yaml can override the
 default build and run commands.
 
+The report goes to stdout in the --output format; build output and progress go
+to stderr, so ` + "`--output json > results.json`" + ` holds only the JSON.
+
 Examples:
   serify run --ref rust --cases examples/appdata/cases go rust
   serify run --ref rust --full-matrix --output json go rust
@@ -96,6 +99,8 @@ func (o runOpts) validate() error {
 	return nil
 }
 
+// runTests writes the report to stdout and everything else, build output
+// included, to stderr: stdout must parse as the --output format.
 func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	if err := opts.validate(); err != nil {
 		return err
@@ -120,10 +125,10 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println()
+	fmt.Fprintln(os.Stderr)
 
 	if opts.buildOnly {
-		fmt.Println("Build complete (--build-only).")
+		fmt.Fprintln(os.Stderr, "Build complete (--build-only).")
 		return nil
 	}
 
@@ -146,12 +151,12 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	testIDs := set.TestIDs()
 	rep := report.New(langs, testIDs, opts.outputFmt)
 
-	fmt.Println("Suite:")
+	fmt.Fprintln(os.Stderr, "Suite:")
 	for _, ty := range set.Types {
-		fmt.Printf("  %-10s formats: %-22s cases: %d\n",
+		fmt.Fprintf(os.Stderr, "  %-10s formats: %-22s cases: %d\n",
 			ty.Name, strings.Join(ty.Formats, ", "), len(ty.Cases))
 	}
-	fmt.Printf("\nRunning %d checks (type × format × case) across %d languages: %s\n\n",
+	fmt.Fprintf(os.Stderr, "\nRunning %d checks (type × format × case) across %d languages: %s\n\n",
 		len(testIDs), len(workers), strings.Join(langs, ", "))
 
 	if err := orch.RunSuite(ctx, set, workers, rep, orch.Options{
@@ -177,7 +182,7 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 		if err := writeCSVFile(opts.csvPath, records); err != nil {
 			return fmt.Errorf("write csv: %w", err)
 		}
-		fmt.Printf("Wrote results to %s\n", opts.csvPath)
+		fmt.Fprintf(os.Stderr, "Wrote results to %s\n", opts.csvPath)
 	}
 
 	if !rep.Success() {
@@ -191,7 +196,7 @@ func detectAndBuild(ctx context.Context, workerDirs []string, noBuild bool) ([]*
 	// Results are keyed by language everywhere downstream, so a second worker of
 	// the same language would overwrite the first with nothing to say so.
 	seenLang := make(map[string]string, len(workerDirs))
-	fmt.Println("Detecting workers...")
+	fmt.Fprintln(os.Stderr, "Detecting workers...")
 	for _, dir := range workerDirs {
 		info, err := builder.Detect(dir)
 		if err != nil {
@@ -203,18 +208,18 @@ func detectAndBuild(ctx context.Context, workerDirs []string, noBuild bool) ([]*
 					"so only one worker per language can run at a time", info.Language, prev, dir)
 		}
 		seenLang[info.Language] = dir
-		fmt.Printf("  %-30s → %-8s", dir, info.Language)
+		fmt.Fprintf(os.Stderr, "  %-30s → %-8s", dir, info.Language)
 		infos = append(infos, info)
 
 		if noBuild {
-			fmt.Println("  (no-build)")
+			fmt.Fprintln(os.Stderr, "  (no-build)")
 			continue
 		}
 		if err := builder.Build(ctx, info); err != nil {
-			fmt.Println("  build: FAILED")
+			fmt.Fprintln(os.Stderr, "  build: FAILED")
 			return nil, err
 		}
-		fmt.Println("  build: ok")
+		fmt.Fprintln(os.Stderr, "  build: ok")
 	}
 	return infos, nil
 }
