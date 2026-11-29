@@ -26,10 +26,11 @@ func runArgs(extra ...string) []string {
 	return args
 }
 
-// TestExamples requires every available language to PASS both rounds of every
+// TestExamples requires every available language to PASS every round of every
 // case the suite declares; what each type guards is said atop its
-// cases/<type>.serify. A clean exit is a coverage assertion too: any skip not
-// declared in a gaps block fails the run.
+// cases/<type>.serify. A case that rejects bytes has only a deserialize round.
+// A clean exit is a coverage assertion too: any skip not declared in a gaps
+// block fails the run.
 //
 // The one exception: a BEAM float is always finite, so Elixir cannot hold
 // telemetry's float_nan or float_inf. The gaps elixir block in cases/.serify
@@ -38,6 +39,14 @@ func TestExamples(t *testing.T) {
 	requireLang(t, lang.Go)
 	set, err := conf.LoadSuite(filepath.Join(appdata, "cases"))
 	require.NoError(t, err)
+	decodeOnly := map[string]bool{}
+	for _, ty := range set.Types {
+		for _, tc := range ty.Cases {
+			for format := range tc.Rejects {
+				decodeOnly[conf.TestIDFmt(ty.Name, format, tc.Name)] = true
+			}
+		}
+	}
 
 	csv := filepath.Join(t.TempDir(), "out.csv")
 	out, code := testutil.RunSerify(t, runArgs("--csv", csv)...)
@@ -51,7 +60,9 @@ func TestExamples(t *testing.T) {
 			if l == lang.Elixir && slices.Contains(elixirGaps, id) {
 				want = report.StatusGap
 			}
-			testutil.AssertCell(t, grid, id, l, report.OpSerialize, want, nil)
+			if !decodeOnly[id] {
+				testutil.AssertCell(t, grid, id, l, report.OpSerialize, want, nil)
+			}
 			testutil.AssertCell(t, grid, id, l, report.OpDeserialize, want, nil)
 		}
 	}

@@ -76,4 +76,31 @@ test Notification {
       i64le -2500   // amount_minor
       u8 1          // urgent
     }
+
+  // Bytes no decoder may accept: each case has no value, only the bytes, and
+  // every worker must answer them with an error rather than a value or a crash.
+
+  // The text's length promises fifteen bytes, and three follow.
+  case truncated_sms
+    reject binary {
+      u32le 2       // notification_id
+      u8 1          // tag: sms
+      u32le 15      // length in bytes
+      utf8 "+1-"    // three of the fifteen
+    }
+
+  // Channel has four arms, so no tag is above 3.
+  case unknown_tag
+    reject binary {
+      u32le 5       // notification_id
+      u8 4          // tag: there is no fifth arm
+      u8 0          // urgent
+    }
+
+  // The bytes end after the channel, before urgent.
+  case missing_urgent
+    reject binary {
+      u32le 1       // notification_id
+      u8 0          // tag: silent
+    }
 }
