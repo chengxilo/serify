@@ -327,54 +327,82 @@ func (p *parser) formatUse() (*FormatUse, error) {
 	return fu, nil
 }
 
-// testCase reads `case name = value` or `case name = base with { … }`, then
-// the case's expect blocks. earlier are the test's cases before it, the ones a
-// `with` may derive from.
+// testCase reads `case name = value` or `case name = base with { … }` and the
+// case's expect blocks, or `case name` and the reject blocks of a case with no
+// value. earlier are the test's cases before it, the ones a `with` may derive
+// from.
 func (p *parser) testCase(kw token, earlier []*Case) (*Case, error) {
 	name, err := p.ident("a case name")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect("="); err != nil {
+	c := &Case{Pos: name.pos, Name: name.text, Doc: kw.doc}
+	if p.atWord("reject") {
+		if c.Rejects, err = p.bytesBlocks(c, "reject"); err != nil {
+			return nil, err
+		}
+		if p.atWord("expect") {
+			return nil, errorf(p.peek().pos, "case %s has no value, so it encodes to no bytes: it only rejects them", c.Name)
+		}
+		return c, nil
+	}
+	if t := p.peek(); !t.is("=") {
+		return nil, errorf(t.pos, "expected `=` and the value of case %s, or `reject <format> { … }` with bytes every decoder must reject, got %s", c.Name, t)
+	}
+	p.next()
+	if c.Value, err = p.value(); err != nil {
 		return nil, err
 	}
-	v, err := p.value()
-	if err != nil {
-		return nil, err
-	}
-	if w := p.peek(); w.kind == tokIdent && w.text == "with" {
+	if p.atWord("with") {
 		p.next()
 		changes, err := p.value()
 		if err != nil {
 			return nil, err
 		}
-		if v, err = derive(v, changes, earlier); err != nil {
+		if c.Value, err = derive(c.Value, changes, earlier); err != nil {
 			return nil, err
 		}
 	}
-	c := &Case{Pos: name.pos, Name: name.text, Doc: kw.doc, Value: v}
-	for e := p.peek(); e.kind == tokIdent && e.text == "expect"; e = p.peek() {
-		p.next()
+	if c.Expects, err = p.bytesBlocks(c, "expect"); err != nil {
+		return nil, err
+	}
+	if p.atWord("reject") {
+		return nil, errorf(p.peek().pos, "case %s has a value, so it rejects no bytes: a case that rejects bytes is written `case name` with no value", c.Name)
+	}
+	return c, nil
+}
+
+func (p *parser) atWord(word string) bool {
+	t := p.peek()
+	return t.kind == tokIdent && t.text == word
+}
+
+// bytesBlocks reads the `kw format { … }` blocks that follow case c, at most
+// one per format.
+func (p *parser) bytesBlocks(c *Case, kw string) ([]*CaseBytes, error) {
+	var blocks []*CaseBytes
+	for p.atWord(kw) {
+		pos := p.next().pos
 		format, err := p.formatName()
 		if err != nil {
 			return nil, err
 		}
-		if c.ExpectFor(format) != nil {
-			return nil, errorf(e.pos, "case %s already expects bytes in format %s", c.Name, format)
+		if bytesFor(blocks, format) != nil {
+			return nil, errorf(pos, "case %s already %ss bytes in format %s", c.Name, kw, format)
 		}
 		if _, err := p.expect("{"); err != nil {
 			return nil, err
 		}
-		x, err := parseExpect(e.pos, format, p.next())
+		b, err := parseBytes(kw, pos, format, p.next())
 		if err != nil {
 			return nil, err
 		}
 		if _, err := p.expect("}"); err != nil {
 			return nil, err
 		}
-		c.Expects = append(c.Expects, x)
+		blocks = append(blocks, b)
 	}
-	return c, nil
+	return blocks, nil
 }
 
 // derive applies `base with { field: value, … }`: base's value with the named
@@ -391,6 +419,9 @@ func derive(base, changes *Value, earlier []*Case) (*Value, error) {
 	}
 	if from == nil {
 		return nil, errorf(base.Pos, "`with` derives a case from an earlier case of the same test; %s is not one", describe(base))
+	}
+	if from.Value == nil {
+		return nil, errorf(base.Pos, "case %s has no value to derive from: it only rejects bytes", from.Name)
 	}
 	if from.Value.Kind != VMap {
 		return nil, errorf(base.Pos, "case %s is not a record, so `with` cannot replace its fields", from.Name)

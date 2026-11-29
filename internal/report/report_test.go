@@ -5,6 +5,7 @@ package report
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,6 +65,34 @@ func TestRenderTableFromRecords(t *testing.T) {
 	for _, want := range []string{"case id", "format", "operation", "user/basic", "binary", "json"} {
 		assert.Contains(t, out, want, "table missing %q\n%s", want, out)
 	}
+}
+
+// A case that rejects bytes has only a deserialize round, so the table gives it
+// one row and JUnit asks for no serialize result.
+func TestRejectCaseHasOneRound(t *testing.T) {
+	r := New([]string{lang.Go}, []string{"user/binary/basic", "user/binary/truncated"}, "junit")
+	for _, op := range []string{OpSerialize, OpDeserialize} {
+		r.Add(Result{TestID: "user/binary/basic", Language: lang.Go, Operation: op, Status: StatusPass})
+	}
+	r.Add(Result{TestID: "user/binary/truncated", Language: lang.Go, Operation: OpDeserialize, Status: StatusPass})
+	assert.Equal(t, []string{OpSerialize, OpDeserialize}, r.rounds("user/binary/basic"))
+	assert.Equal(t, []string{OpDeserialize}, r.rounds("user/binary/truncated"))
+
+	recs, err := r.Records()
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	require.NoError(t, RenderTable(&buf, recs))
+	var serialize, deserialize int
+	for _, line := range strings.Split(buf.String(), "\n") {
+		switch {
+		case strings.Contains(line, " deserialize "):
+			deserialize++
+		case strings.Contains(line, " serialize "):
+			serialize++
+		}
+	}
+	assert.Equal(t, 1, serialize, buf.String())
+	assert.Equal(t, 2, deserialize, buf.String())
 }
 
 // TestUnimplementedTypes pins the detection of a type that no worker

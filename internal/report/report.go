@@ -345,6 +345,18 @@ type junitFail struct {
 
 type junitSkip struct{}
 
+// rounds returns the rounds that any language has a result for in testID: a
+// case that rejects bytes has no serialize round.
+func (r *Report) rounds(testID string) []string {
+	present := map[string]bool{}
+	for _, byOp := range r.Results[testID] {
+		for op := range byOp {
+			present[op] = true
+		}
+	}
+	return roundsOf(present)
+}
+
 func (r *Report) printJSON() error {
 	records, err := r.Records()
 	if err != nil {
@@ -360,7 +372,11 @@ func (r *Report) printJUnit() error {
 	for _, lang := range r.Languages {
 		suite := junitSuite{Name: lang}
 		for _, tid := range r.TestIDs {
-			for _, op := range []string{OpSerialize, OpDeserialize} {
+			ops := r.rounds(tid)
+			if len(ops) == 0 {
+				return fmt.Errorf("no result for %s", tid)
+			}
+			for _, op := range ops {
 				res, ok := r.Results[tid][lang][op]
 				if !ok {
 					return fmt.Errorf("no %s result for %s in %s", op, tid, lang)

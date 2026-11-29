@@ -135,13 +135,22 @@ func (s *Schema) checkTests() error {
 			}
 			names[c.Name] = c.Pos
 			for _, e := range c.Expects {
-				if !slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == e.Format }) {
+				if !t.testedIn(e.Format) {
 					return errorf(e.Pos, "case %s expects bytes in format %s, which test %s is not tested in", c.Name, e.Format, t.Type)
+				}
+			}
+			for _, r := range c.Rejects {
+				if !t.testedIn(r.Format) {
+					return errorf(r.Pos, "case %s rejects bytes in format %s, which test %s is not tested in", c.Name, r.Format, t.Type)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func (t *Test) testedIn(format string) bool {
+	return slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == format })
 }
 
 // member finds the test of typeName and checks that it has the format or case
@@ -151,11 +160,18 @@ func (s *Schema) member(pos Pos, typeName, format, caseName string) error {
 	if t == nil {
 		return errorf(pos, "%s is not tested in this suite", typeName)
 	}
-	if format != "" && !slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == format }) {
+	if format != "" && !t.testedIn(format) {
 		return errorf(pos, "%s is not tested in format %s", typeName, format)
 	}
-	if caseName != "" && !slices.ContainsFunc(t.Cases, func(c *Case) bool { return c.Name == caseName }) {
+	if caseName == "" {
+		return nil
+	}
+	i := slices.IndexFunc(t.Cases, func(c *Case) bool { return c.Name == caseName })
+	if i < 0 {
 		return errorf(pos, "%s has no case %s", typeName, caseName)
+	}
+	if c := t.Cases[i]; format != "" && c.Value == nil && c.RejectFor(format) == nil {
+		return errorf(pos, "case %s rejects no bytes in format %s, so %s.%s.%s is no test", caseName, format, typeName, format, caseName)
 	}
 	return nil
 }

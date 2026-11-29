@@ -162,21 +162,37 @@ func (s *CasesSet) TestIDs() []string {
 	for _, ty := range s.Types {
 		for _, tc := range ty.Cases {
 			for _, f := range ty.Formats {
-				ids = append(ids, TestIDFmt(ty.Name, f, tc.Name))
+				if tc.RunsIn(f) {
+					ids = append(ids, TestIDFmt(ty.Name, f, tc.Name))
+				}
 			}
 		}
 	}
 	return ids
 }
 
-// TestCase is one case of a test: its value, decoded against the tested type.
+// TestCase is one case of a test: its value, decoded against the tested type,
+// or, for a case with no value, the bytes its decoders must reject.
 type TestCase struct {
 	Name        string
-	Description string // the `///` comment above the case
-	Data        map[string]any
+	Description string         // the `///` comment above the case
+	Data        map[string]any // nil when the case rejects bytes
 	// Expects maps a format to the bytes the case must encode to in it, where
 	// the case pins them down.
-	Expects map[string]*idl.Expect
+	Expects map[string]*idl.CaseBytes
+	// Rejects maps a format to bytes that every worker's decoder must answer
+	// with an error.
+	Rejects map[string]*idl.CaseBytes
+}
+
+// Rejecting reports whether the case has no value, only bytes to reject. Such a
+// case has a deserialize round and no serialize round, in the formats it has
+// bytes for alone.
+func (tc TestCase) Rejecting() bool { return tc.Data == nil }
+
+// RunsIn reports whether the case has a test in format.
+func (tc TestCase) RunsIn(format string) bool {
+	return !tc.Rejecting() || tc.Rejects[format] != nil
 }
 
 // WorkerManifest is worker.yaml (optional). If present it may override the
@@ -246,14 +262,17 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 	}
 	cases := make([]TestCase, len(t.Cases))
 	for i, c := range t.Cases {
+		cases[i] = TestCase{Name: c.Name, Description: c.Doc}
+		if c.Value == nil {
+			cases[i].Rejects = byFormat(c.Rejects)
+			continue
+		}
 		data, err := decodeRoot(root, c.Value)
 		if err != nil {
 			return nil, err
 		}
-		cases[i] = TestCase{Name: c.Name, Description: c.Doc, Data: data, Expects: map[string]*idl.Expect{}}
-		for _, e := range c.Expects {
-			cases[i].Expects[e.Format] = e
-		}
+		cases[i].Data = data
+		cases[i].Expects = byFormat(c.Expects)
 	}
 	cf := &CasesFile{
 		Name:     strcase.ToSnake(t.Type),
@@ -273,6 +292,14 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 		}
 	}
 	return cf, nil
+}
+
+func byFormat(blocks []*idl.CaseBytes) map[string]*idl.CaseBytes {
+	m := make(map[string]*idl.CaseBytes, len(blocks))
+	for _, b := range blocks {
+		m[b.Format] = b
+	}
+	return m
 }
 
 // LoadWorkerManifest reads worker.yaml from a directory, or returns nil if

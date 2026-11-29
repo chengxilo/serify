@@ -12,9 +12,10 @@ import (
 	"strings"
 )
 
-// Expect is one `expect format { … }` block after a case: the bytes the case
-// must encode to in that format, written by hand (docs/spec/expected-bytes.md).
-type Expect struct {
+// CaseBytes is one `expect format { … }` or `reject format { … }` block after
+// a case, written by hand (docs/spec/expected-bytes.md): the bytes the case
+// must encode to in that format, or bytes every decoder of it must reject.
+type CaseBytes struct {
 	Pos    Pos
 	Format string
 	Bytes  []byte
@@ -22,8 +23,8 @@ type Expect struct {
 	Spans []Span
 }
 
-// Span is the bytes one line of an expect block wrote, labelled with that
-// line's comment, so a mismatch can be reported in the author's own terms.
+// Span is the bytes one line of a block wrote, labelled with that line's
+// comment, so a mismatch can be reported in the author's own terms.
 type Span struct {
 	Off, Len int
 	Pos      Pos
@@ -31,7 +32,7 @@ type Span struct {
 }
 
 // SpanAt returns the span holding byte off, or false when off is past the end.
-func (e *Expect) SpanAt(off int) (Span, bool) {
+func (e *CaseBytes) SpanAt(off int) (Span, bool) {
 	for _, s := range e.Spans {
 		if off >= s.Off && off < s.Off+s.Len {
 			return s, true
@@ -46,17 +47,24 @@ var (
 	decimal   = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 )
 
-// expectBody is the reader of one expect block's body, a notation of its own:
-// bare hex, and primitives such as `u32le 42` or `utf8 "Ada"`.
-type expectBody struct {
+// bytesBody is the reader of one block's body, a notation of its own: bare
+// hex, and primitives such as `u32le 42` or `utf8 "Ada"`.
+type bytesBody struct {
 	l   *lexer
-	out *Expect
+	out *CaseBytes
 }
 
-func parseExpect(pos Pos, format string, body token) (*Expect, error) {
-	b := &expectBody{
+// emptyBlock says what a block of each kind holds, for the error on an empty
+// one.
+var emptyBlock = map[string]string{
+	"expect": "the bytes the case encodes to",
+	"reject": "the bytes every decoder must reject",
+}
+
+func parseBytes(kw string, pos Pos, format string, body token) (*CaseBytes, error) {
+	b := &bytesBody{
 		l:   &lexer{file: body.pos.File, src: []byte(body.text), line: body.pos.Line, col: body.pos.Col},
-		out: &Expect{Pos: pos, Format: format},
+		out: &CaseBytes{Pos: pos, Format: format},
 	}
 	for {
 		w, wpos, ok, err := b.item()
@@ -71,14 +79,14 @@ func parseExpect(pos Pos, format string, body token) (*Expect, error) {
 		}
 	}
 	if len(b.out.Bytes) == 0 {
-		return nil, errorf(pos, "expect %s is empty: write the bytes the case encodes to", format)
+		return nil, errorf(pos, "%s %s is empty: write %s", kw, format, emptyBlock[kw])
 	}
 	return b.out, nil
 }
 
 // item reads the next word, skipping whitespace and taking a comment as the
 // label of the line it ends. ok is false at the end of the body.
-func (b *expectBody) item() (word string, pos Pos, ok bool, err error) {
+func (b *bytesBody) item() (word string, pos Pos, ok bool, err error) {
 	l := b.l
 	for l.off < len(l.src) {
 		c := l.src[l.off]
@@ -95,7 +103,7 @@ func (b *expectBody) item() (word string, pos Pos, ok bool, err error) {
 				b.out.Spans[n-1].Label = strings.TrimSpace(string(l.src[start+2 : l.off]))
 			}
 		case c == '"' || c == '\'':
-			return "", l.pos(), false, errorf(l.pos(), "a string in an expect block follows utf8: utf8 \"…\"")
+			return "", l.pos(), false, errorf(l.pos(), "a string here must follow utf8: utf8 \"…\" or utf8 '…'")
 		default:
 			pos := l.pos()
 			return b.word(), pos, true, nil
@@ -104,7 +112,7 @@ func (b *expectBody) item() (word string, pos Pos, ok bool, err error) {
 	return "", Pos{}, false, nil
 }
 
-func (b *expectBody) word() string {
+func (b *bytesBody) word() string {
 	l := b.l
 	start := l.off
 	for l.off < len(l.src) {
@@ -118,7 +126,7 @@ func (b *expectBody) word() string {
 }
 
 // operand reads the value after a primitive's name.
-func (b *expectBody) operand(prim string, pos Pos) (string, Pos, error) {
+func (b *bytesBody) operand(prim string, pos Pos) (string, Pos, error) {
 	w, wpos, ok, err := b.item()
 	if err != nil {
 		return "", wpos, err
@@ -129,7 +137,7 @@ func (b *expectBody) operand(prim string, pos Pos) (string, Pos, error) {
 	return w, wpos, nil
 }
 
-func (b *expectBody) write(w string, pos Pos) error {
+func (b *bytesBody) write(w string, pos Pos) error {
 	switch {
 	case w == "utf8":
 		s, err := b.text(pos)
@@ -178,7 +186,7 @@ func (b *expectBody) write(w string, pos Pos) error {
 
 // text reads utf8's operand: `"…"` with the escapes of any .serify string, or
 // `'…'` taken literally, `”` standing for one quote, so JSON needs no escapes.
-func (b *expectBody) text(pos Pos) (string, error) {
+func (b *bytesBody) text(pos Pos) (string, error) {
 	l := b.l
 	for l.off < len(l.src) && (l.src[l.off] == ' ' || l.src[l.off] == '\t') {
 		l.advance()
@@ -208,7 +216,7 @@ func (b *expectBody) text(pos Pos) (string, error) {
 	return "", errorf(pos, "utf8 takes a string on the same line: utf8 \"…\" or utf8 '…'")
 }
 
-func (b *expectBody) emit(pos Pos, bytes []byte) {
+func (b *bytesBody) emit(pos Pos, bytes []byte) {
 	sp := &b.out.Spans
 	if n := len(*sp); n > 0 && (*sp)[n-1].Pos.Line == pos.Line {
 		(*sp)[n-1].Len += len(bytes)
