@@ -62,6 +62,7 @@ class Address
 
     public static function fromArray(array $o): self
     {
+        requireKeys($o, ['recipient', 'street', 'city', 'country', 'postal_code']);
         $a = new self();
         $a->recipient = $o['recipient'];
         $a->street = $o['street'];
@@ -99,6 +100,7 @@ class Money
 
     public static function fromArray(array $o): self
     {
+        requireKeys($o, ['currency', 'amount_minor']);
         $m = new self();
         $m->currency = $o['currency'];
         $m->amountMinor = (string) $o['amount_minor'];
@@ -286,7 +288,12 @@ class CustomerRecord
 
     public static function fromJson(string $data): self
     {
-        $o = json_decode($data, true, 512, JSON_BIGINT_AS_STRING);
+        $o = json_decode($data, true, 512, JSON_BIGINT_AS_STRING | JSON_THROW_ON_ERROR);
+        requireKeys($o, [
+            'customer_id', 'email', 'display_name', 'age', 'email_verified', 'fraud_score',
+            'loyalty_points', 'signup_ts', 'avatar_sha256', 'pin', 'referral_code', 'store_credit',
+            'shipping_addresses', 'address_book', 'wishlist_skus', 'preferences',
+        ]);
         $c = new self();
 
         // Every 64-bit field arrives as a string or an int depending on whether
@@ -312,6 +319,20 @@ class CustomerRecord
         $c->preferences = $o['preferences'] ?? [];
 
         return $c;
+    }
+}
+
+/**
+ * Every field is required: a document that omits one is not an encoding of any
+ * value. A key that is present but null still counts, since Go writes an empty
+ * list or map as null.
+ */
+function requireKeys(array $o, array $keys): void
+{
+    foreach ($keys as $k) {
+        if (!array_key_exists($k, $o)) {
+            throw new RuntimeException("missing field $k");
+        }
     }
 }
 
