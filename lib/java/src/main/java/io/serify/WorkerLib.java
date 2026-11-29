@@ -598,7 +598,7 @@ public final class WorkerLib {
 
                             out.println(mapper.writeValueAsString(r));
                         } catch (Exception e) {
-                            emitError(out, mapper, id, "serialize", "ERROR", e.getMessage());
+                            emitError(out, mapper, id, "serialize", "ERROR", e.toString());
                         }
                         out.flush();
                     }
@@ -656,7 +656,7 @@ public final class WorkerLib {
 
                             out.println(mapper.writeValueAsString(r));
                         } catch (Exception e) {
-                            emitError(out, mapper, id, "deserialize", "ERROR", e.getMessage());
+                            emitError(out, mapper, id, "deserialize", "ERROR", e.toString());
                         }
                         out.flush();
                     }
