@@ -26,10 +26,14 @@ import (
 // request before killing the process.
 const shutdownGrace = 5 * time.Second
 
-// Fatal transport errors: after any of these the worker process is out of sync
-// with the runner and is killed (see markFatal).
+// Fatal transport errors: after any of these the worker process is gone or out
+// of sync with the runner, and is killed (see markFatal).
 var (
-	errTimeout    = errors.New("timeout")
+	// ErrTimeout means the worker did not answer in time.
+	ErrTimeout = errors.New("timeout")
+	// ErrExited means the worker's stdout closed before it answered: the process
+	// exited or crashed.
+	ErrExited     = errors.New("worker exited")
 	errIDMismatch = errors.New("response id mismatch")
 	errOpMismatch = errors.New("response op mismatch")
 )
@@ -198,7 +202,7 @@ func (w *Worker) Bind(
 
 	resp, err := w.readWithTimeout(ctx, proto.OpBind, "", timeoutSec)
 	if err != nil {
-		w.markFatal(err)
+		w.markFatal(fmt.Errorf("%w while binding %s/%s", err, typ, format))
 		return err
 	}
 	switch resp.Status {
@@ -231,17 +235,18 @@ func (w *Worker) Send(ctx context.Context, req proto.CaseRequest, timeoutSec int
 
 	resp, err := w.readWithTimeout(ctx, req.RequestOp(), req.RequestID(), timeoutSec)
 	if err != nil {
-		w.markFatal(err)
+		w.markFatal(fmt.Errorf("%w while answering %s", err, req.RequestID()))
 	}
 	return resp, err
 }
 
 // markFatal kills the worker and marks it dead when err means the response
-// stream can no longer be trusted: a timeout abandoned the reader goroutine
-// mid-read, or an id/op mismatch means the two sides are desynced. Killing the
-// process unblocks that reader so a later request cannot race it.
+// stream can no longer be trusted: the worker exited, a timeout abandoned the
+// reader goroutine mid-read, or an id/op mismatch means the two sides are
+// desynced. Killing the process unblocks that reader so a later request cannot
+// race it.
 func (w *Worker) markFatal(err error) {
-	if errors.Is(err, errTimeout) || errors.Is(err, errIDMismatch) ||
+	if errors.Is(err, ErrExited) || errors.Is(err, ErrTimeout) || errors.Is(err, errIDMismatch) ||
 		errors.Is(err, errOpMismatch) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		w.killAndMark(err.Error())
@@ -267,6 +272,9 @@ func (w *Worker) readWithTimeout(
 
 	select {
 	case r := <-ch:
+		if errors.Is(r.err, io.EOF) {
+			return nil, ErrExited
+		}
 		if r.err != nil {
 			return nil, r.err
 		}
@@ -278,7 +286,7 @@ func (w *Worker) readWithTimeout(
 		}
 		return r.resp, nil
 	case <-time.After(time.Duration(timeoutSec) * time.Second):
-		return nil, fmt.Errorf("%w after %ds", errTimeout, timeoutSec)
+		return nil, fmt.Errorf("%w after %ds", ErrTimeout, timeoutSec)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("context cancelled: %w", ctx.Err())
 	}
