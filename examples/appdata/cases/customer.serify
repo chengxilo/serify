@@ -233,6 +233,40 @@ test Customer {
     preferences: { "": "" },
   }
 
+  // A small customer written out by hand. Every field of the json format is
+  // required, and the cases after it each leave something out of this document.
+  case complete = {
+    customer_id: 1,
+    email: "a@b.c",
+    display_name: "A",
+    age: 30,
+    email_verified: true,
+    fraud_score: 0.5,
+    loyalty_points: 7,
+    signup_ts: 1700000000,
+    avatar_sha256: 0x0001,
+    pin: [1, 2, 3, 4],
+    referral_code: null,
+    store_credit: { currency: "USD", amount_minor: 100 },
+    shipping_addresses: [],
+    address_book: {},
+    wishlist_skus: [],
+    preferences: {},
+  }
+    expect json { utf8 '{"customer_id":1,"email":"a@b.c","display_name":"A","age":30,"email_verified":true,"fraud_score":0.5,"loyalty_points":7,"signup_ts":1700000000,"avatar_sha256":"AAE=","pin":[1,2,3,4],"referral_code":null,"store_credit":{"currency":"USD","amount_minor":100},"shipping_addresses":[],"address_book":{},"wishlist_skus":[],"preferences":{}}' }
+
+  // No fields at all.
+  case missing_fields
+    reject json { utf8 '{}' }
+
+  // Only the last field, preferences, is missing.
+  case missing_preferences
+    reject json { utf8 '{"customer_id":1,"email":"a@b.c","display_name":"A","age":30,"email_verified":true,"fraud_score":0.5,"loyalty_points":7,"signup_ts":1700000000,"avatar_sha256":"AAE=","pin":[1,2,3,4],"referral_code":null,"store_credit":{"currency":"USD","amount_minor":100},"shipping_addresses":[],"address_book":{},"wishlist_skus":[]}' }
+
+  // store_credit, a nested record, lacks amount_minor.
+  case missing_amount
+    reject json { utf8 '{"customer_id":1,"email":"a@b.c","display_name":"A","age":30,"email_verified":true,"fraud_score":0.5,"loyalty_points":7,"signup_ts":1700000000,"avatar_sha256":"AAE=","pin":[1,2,3,4],"referral_code":null,"store_credit":{"currency":"USD"},"shipping_addresses":[],"address_book":{},"wishlist_skus":[],"preferences":{}}' }
+
   // The email's length promises twenty bytes, and four follow.
   case truncated_email
     reject binary {
