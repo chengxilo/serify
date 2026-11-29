@@ -129,6 +129,25 @@ static void run_json_tests() {
           "raw_ emits the digits it was given, undamaged");
     check(parse_json("18446744073709551615").as_token() == "18446744073709551615",
           "the parser keeps the number's source text for a reader that needs it");
+
+    const Json all = parse_json(" {\"a\": [1, -2.5e3, true, false, null, \"\\u00e9\\n\"], \"b\": {}} ");
+    const auto& a = all.get("a")->arr;
+    check(a.size() == 6 && a[1].as_num() == -2500 && a[2].as_bool() && a[4].is_null() &&
+              a[5].as_str() == "\xc3\xa9\n" && all.get("b")->obj.empty(),
+          "the parser reads every kind of value");
+
+    // A worker's json decoder is built on parse_json, and must reject a
+    // malformed document rather than decode the part it could read.
+    for (const char* bad : {"", "{\"a\":\"trunc", "{\"a\" 1}", "[1,2", "{\"a\":1,}", "[1,]", "nul", "{} x",
+                            "-", "1.", "1e", "nan", "\"\\q\"", "\"\\u12\""}) {
+        bool threw = false;
+        try {
+            parse_json(bad);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        check(threw, (std::string("the parser rejects ") + bad).c_str());
+    }
 }
 
 // Key-sorted, so two objects with the same entries compare equal however they
