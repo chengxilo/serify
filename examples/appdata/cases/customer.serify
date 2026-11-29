@@ -267,6 +267,11 @@ test Customer {
   case missing_amount
     reject json { utf8 '{"customer_id":1,"email":"a@b.c","display_name":"A","age":30,"email_verified":true,"fraud_score":0.5,"loyalty_points":7,"signup_ts":1700000000,"avatar_sha256":"AAE=","pin":[1,2,3,4],"referral_code":null,"store_credit":{"currency":"USD"},"shipping_addresses":[],"address_book":{},"wishlist_skus":[],"preferences":{}}' }
 
+  // Lacking a string, not a number: a decoder that defaults a missing string to
+  // "" passes missing_amount and accepts this.
+  case missing_currency
+    reject json { utf8 '{"customer_id":1,"email":"a@b.c","display_name":"A","age":30,"email_verified":true,"fraud_score":0.5,"loyalty_points":7,"signup_ts":1700000000,"avatar_sha256":"AAE=","pin":[1,2,3,4],"referral_code":null,"store_credit":{"amount_minor":100},"shipping_addresses":[],"address_book":{},"wishlist_skus":[],"preferences":{}}' }
+
   // The email's length promises twenty bytes, and four follow.
   case truncated_email
     reject binary {
