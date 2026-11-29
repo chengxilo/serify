@@ -232,4 +232,8 @@ test Customer {
     ],
     preferences: { "": "" },
   }
+
+  // A document that ends inside a string: every JSON decoder must refuse it.
+  case truncated_json
+    reject json { utf8 '{"customer_id":90211054,"email":"dana.wong@' }
 }
