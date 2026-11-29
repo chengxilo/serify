@@ -85,10 +85,10 @@
     "declarations": {
       "patterns": [
         {
-          "begin": "\\b(expect)\\s+([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)\\s*(\\{)",
+          "begin": "\\b(expect|reject)\\s+([A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)\\s*(\\{)",
           "beginCaptures": {
             "1": {
-              "name": "keyword.declaration.expect.serify"
+              "name": "keyword.declaration.bytes.serify"
             },
             "2": {
               "name": "entity.name.tag.format.serify"
@@ -151,7 +151,7 @@
           }
         },
         {
-          "match": "^\\s*(case)\\s+([a-z_][A-Za-z0-9_]*)\\s*(?==)",
+          "match": "^\\s*(case)\\s+([a-z_][A-Za-z0-9_]*)\\s*(?==|reject\\b|//|$)",
           "captures": {
             "1": {
               "name": "keyword.declaration.case.serify"
