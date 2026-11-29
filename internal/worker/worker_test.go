@@ -203,10 +203,15 @@ func TestSend_Timeout(t *testing.T) {
 	assert.True(t, w.dead)
 }
 
+// A worker that exits mid-request is dead, and every later request says which
+// request it died on.
 func TestSend_CrashMidRequest(t *testing.T) {
 	w := rawWorker(t, exec.Command("sh", "-c", "read line; exit 1"))
 	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 2)
-	assert.Error(t, err)
+	assert.ErrorIs(t, err, ErrExited)
+	assert.True(t, w.dead)
+	_, err = w.Send(context.Background(), proto.NewSerializeRequest("t2", map[string]any{}), 2)
+	assert.ErrorContains(t, err, "worker is dead: worker exited while answering t1")
 }
 
 func TestSend_ContextCancelInterruptsWait(t *testing.T) {
