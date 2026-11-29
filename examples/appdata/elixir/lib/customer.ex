@@ -1,6 +1,23 @@
 # Copyright 2026 Chengxi Luo
 # SPDX-License-Identifier: Apache-2.0
 
+defmodule Customer.Json do
+  @moduledoc """
+  Field lookup for a decoded JSON object, as strict as the reference worker's.
+  """
+
+  @doc """
+  The value of `key`, raising if the object lacks it. A key whose value is null
+  is present: Go writes an empty list or map as null.
+  """
+  def field!(o, key) do
+    case Map.fetch(o, key) do
+      {:ok, v} -> v
+      :error -> raise ArgumentError, "missing field #{key}"
+    end
+  end
+end
+
 defmodule Address do
   @moduledoc """
   Mirrors Address in examples/appdata/cases/.serify, nested in customer and
@@ -11,6 +28,7 @@ defmodule Address do
   back what it did not consume.
   """
   use WorkerLib.Serify.Model
+  import Customer.Json, only: [field!: 2]
 
   defstruct recipient: "", street: "", city: "", country: "", postal_code: ""
 
@@ -55,11 +73,11 @@ defmodule Address do
 
   def from_json(o) do
     %__MODULE__{
-      recipient: o["recipient"],
-      street: o["street"],
-      city: o["city"],
-      country: o["country"],
-      postal_code: o["postal_code"]
+      recipient: field!(o, "recipient"),
+      street: field!(o, "street"),
+      city: field!(o, "city"),
+      country: field!(o, "country"),
+      postal_code: field!(o, "postal_code")
     }
   end
 end
@@ -67,6 +85,7 @@ end
 defmodule Money do
   @moduledoc "Mirrors Money in examples/appdata/cases/.serify, nested in customer and order."
   use WorkerLib.Serify.Model
+  import Customer.Json, only: [field!: 2]
 
   defstruct currency: "", amount_minor: 0
 
@@ -85,7 +104,12 @@ defmodule Money do
   def to_json(%__MODULE__{} = m),
     do: %{"currency" => m.currency, "amount_minor" => m.amount_minor}
 
-  def from_json(o), do: %__MODULE__{currency: o["currency"], amount_minor: o["amount_minor"]}
+  def from_json(o) do
+    %__MODULE__{
+      currency: field!(o, "currency"),
+      amount_minor: field!(o, "amount_minor")
+    }
+  end
 end
 
 defmodule Customer.Wire do
@@ -135,6 +159,7 @@ defmodule CustomerRecord do
   use WorkerLib.Serify.Model
 
   alias Customer.Wire
+  import Customer.Json, only: [field!: 2]
 
   defstruct customer_id: 0,
             email: "",
@@ -299,24 +324,24 @@ defmodule CustomerRecord do
     o = :json.decode(data)
 
     %__MODULE__{
-      customer_id: o["customer_id"],
-      email: o["email"],
-      display_name: o["display_name"],
-      age: o["age"],
-      email_verified: o["email_verified"],
+      customer_id: field!(o, "customer_id"),
+      email: field!(o, "email"),
+      display_name: field!(o, "display_name"),
+      age: field!(o, "age"),
+      email_verified: field!(o, "email_verified"),
       # A JSON number is a double; narrow it the way the wire does, so a float32
       # field holds a value float32 can actually represent.
-      fraud_score: narrow_f32(o["fraud_score"]),
-      loyalty_points: o["loyalty_points"],
-      signup_ts: o["signup_ts"],
-      avatar_sha256: Base.decode64!(o["avatar_sha256"]),
-      pin: o["pin"],
-      referral_code: unnull(o["referral_code"]),
-      store_credit: Money.from_json(o["store_credit"]),
-      shipping_addresses: Enum.map(o["shipping_addresses"], &Address.from_json/1),
-      address_book: Map.new(o["address_book"], fn {k, a} -> {k, Address.from_json(a)} end),
-      wishlist_skus: o["wishlist_skus"],
-      preferences: o["preferences"]
+      fraud_score: narrow_f32(field!(o, "fraud_score")),
+      loyalty_points: field!(o, "loyalty_points"),
+      signup_ts: field!(o, "signup_ts"),
+      avatar_sha256: Base.decode64!(field!(o, "avatar_sha256")),
+      pin: field!(o, "pin"),
+      referral_code: unnull(field!(o, "referral_code")),
+      store_credit: Money.from_json(field!(o, "store_credit")),
+      shipping_addresses: Enum.map(field!(o, "shipping_addresses"), &Address.from_json/1),
+      address_book: Map.new(field!(o, "address_book"), fn {k, a} -> {k, Address.from_json(a)} end),
+      wishlist_skus: field!(o, "wishlist_skus"),
+      preferences: field!(o, "preferences")
     }
   end
 
