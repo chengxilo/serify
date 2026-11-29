@@ -53,10 +53,20 @@ function lenPrefixed(string $body): string
     return pack('V', strlen($body)) . $body;
 }
 
+/** Read $n bytes at $off, advancing it; fewer than $n left is an error, not a short read. */
+function readBytes(string $data, int &$off, int $n): string
+{
+    if ($off + $n > strlen($data)) {
+        throw new RuntimeException('truncated');
+    }
+    $bytes = substr($data, $off, $n);
+    $off += $n;
+    return $bytes;
+}
+
 /** Read one length-prefixed string at $off, advancing it past the whole field. */
 function readLenPrefixed(string $data, int &$off): string
 {
-    $n = unpack('V', substr($data, $off, 4))[1];
-    $off += 4 + $n;
-    return substr($data, $off - $n, $n);
+    $n = unpack('V', readBytes($data, $off, 4))[1];
+    return readBytes($data, $off, $n);
 }

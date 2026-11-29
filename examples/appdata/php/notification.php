@@ -72,24 +72,17 @@ class NotificationRecord
 
     public static function unmarshal(string $data): self
     {
+        $off = 0;
         $n = new self();
-        $n->notificationId = unpack('V', substr($data, 0, 4))[1];
-
-        $off = 5;
-        $n->channel = match (unpack('C', substr($data, 4, 1))[1]) {
+        $n->notificationId = unpack('V', readBytes($data, $off, 4))[1];
+        $n->channel = match (ord(readBytes($data, $off, 1))) {
             0 => new Silent(),
             1 => new Sms(readLenPrefixed($data, $off)),
-            2 => new Push(decodeUnsigned(substr($data, $off, 8))),
-            3 => new Invoice(readLenPrefixed($data, $off), decodeSigned(substr($data, $off, 8))),
+            2 => new Push(decodeUnsigned(readBytes($data, $off, 8))),
+            3 => new Invoice(readLenPrefixed($data, $off), decodeSigned(readBytes($data, $off, 8))),
             default => throw new RuntimeException('unknown channel ordinal'),
         };
-        // push and invoice each consumed a trailing 8-byte integer that the
-        // match arm above could not advance past.
-        if ($n->channel instanceof Push || $n->channel instanceof Invoice) {
-            $off += 8;
-        }
-
-        $n->urgent = unpack('C', substr($data, $off, 1))[1] !== 0;
+        $n->urgent = ord(readBytes($data, $off, 1)) !== 0;
         return $n;
     }
 }

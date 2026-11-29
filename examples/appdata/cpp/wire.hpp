@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -24,9 +25,16 @@ inline void put_le(std::vector<uint8_t>& out, U u, size_t nbytes) {
     }
 }
 
+inline void need_bytes(const std::vector<uint8_t>& data, size_t off, size_t nbytes) {
+    if (nbytes > data.size() || off > data.size() - nbytes) {
+        throw std::out_of_range("truncated");
+    }
+}
+
 // Read `nbytes` little-endian bytes at `off` and advance it.
 template <typename U>
 inline U take_le(const std::vector<uint8_t>& data, size_t& off, size_t nbytes) {
+    need_bytes(data, off, nbytes);
     U u = 0;
     for (size_t i = 0; i < nbytes; ++i) {
         u |= static_cast<U>(data[off + i]) << (8 * i);
@@ -46,6 +54,7 @@ inline void put_str(std::vector<uint8_t>& out, const std::string& s) {
 
 inline std::vector<uint8_t> take_len_prefixed(const std::vector<uint8_t>& data, size_t& off) {
     const size_t n = take_le<uint32_t>(data, off, 4);
+    need_bytes(data, off, n);
     std::vector<uint8_t> body(data.begin() + static_cast<std::ptrdiff_t>(off),
                               data.begin() + static_cast<std::ptrdiff_t>(off + n));
     off += n;
@@ -54,6 +63,7 @@ inline std::vector<uint8_t> take_len_prefixed(const std::vector<uint8_t>& data, 
 
 inline std::string take_len_str(const std::vector<uint8_t>& data, size_t& off) {
     const size_t n = take_le<uint32_t>(data, off, 4);
+    need_bytes(data, off, n);
     std::string s(reinterpret_cast<const char*>(data.data() + off), n);
     off += n;
     return s;

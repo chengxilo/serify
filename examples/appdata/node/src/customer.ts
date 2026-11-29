@@ -22,25 +22,7 @@
 
 import { Serify } from '@chengxilo/serify';
 
-import { lenPrefixed, lenPrefixedStr } from './wire';
-
-/** A cursor over the input buffer, so the readers below stay one-liners. */
-export class Reader {
-  off = 0;
-  constructor(readonly buf: Buffer) {}
-
-  u8(): number { return this.buf[this.off++]; }
-  u32(): number { const v = this.buf.readUInt32LE(this.off); this.off += 4; return v; }
-
-  bytes(): Buffer {
-    const n = this.u32();
-    const b = Buffer.from(this.buf.subarray(this.off, this.off + n)); // copy: a subarray aliases
-    this.off += n;
-    return b;
-  }
-
-  str(): string { return this.bytes().toString('utf8'); }
-}
+import { lenPrefixed, lenPrefixedStr, Reader } from './wire';
 
 @Serify.Model()
 export class Address {

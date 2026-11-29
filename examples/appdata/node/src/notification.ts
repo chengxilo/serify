@@ -16,7 +16,7 @@
 
 import { Serify } from '@chengxilo/serify';
 
-import { lenPrefixedStr } from './wire';
+import { lenPrefixedStr, Reader } from './wire';
 
 /** arity 0 — a unit variant */
 export class Silent {}
@@ -73,40 +73,31 @@ export class NotificationRecord {
   }
 
   static unmarshal(data: Buffer): NotificationRecord {
+    const r = new Reader(data);
     const n = new NotificationRecord();
-    n.notification_id = data.readUInt32LE(0);
-    let off = 5;
+    n.notification_id = r.u32();
 
-    const readLenStr = (): string => {
-      const len = data.readUInt32LE(off);
-      off += 4;
-      const s = data.toString('utf8', off, off + len);
-      off += len;
-      return s;
-    };
-
-    switch (data[4]) {
+    const ord = r.u8();
+    switch (ord) {
       case 0:
         n.channel = new Silent();
         break;
       case 1:
-        n.channel = new Sms(readLenStr());
+        n.channel = new Sms(r.str());
         break;
       case 2:
-        n.channel = new Push(data.readBigUInt64LE(off));
-        off += 8;
+        n.channel = new Push(r.take(8).readBigUInt64LE(0));
         break;
       case 3: {
-        const currency = readLenStr();
-        n.channel = new Invoice(currency, data.readBigInt64LE(off));
-        off += 8;
+        const currency = r.str();
+        n.channel = new Invoice(currency, r.take(8).readBigInt64LE(0));
         break;
       }
       default:
-        throw new Error(`unknown channel ordinal ${data[4]}`);
+        throw new Error(`unknown channel ordinal ${ord}`);
     }
 
-    n.urgent = data[off] !== 0;
+    n.urgent = r.u8() !== 0;
     return n;
   }
 }
