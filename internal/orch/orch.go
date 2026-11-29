@@ -115,29 +115,40 @@ func runTypeFormat(
 	return nil
 }
 
-// namespacedCases prefixes each case id with the type and format for global
-// uniqueness.
+// namespacedCases returns the cases that run in format, each id prefixed with
+// the type and format for global uniqueness.
 func namespacedCases(ty *conf.CasesFile, format string) []conf.TestCase {
-	out := make([]conf.TestCase, len(ty.Cases))
-	for i, tc := range ty.Cases {
-		tc.Name = conf.TestIDFmt(ty.Name, format, tc.Name)
-		out[i] = tc
+	var out []conf.TestCase
+	for _, tc := range ty.Cases {
+		if tc.RunsIn(format) {
+			tc.Name = conf.TestIDFmt(ty.Name, format, tc.Name)
+			out = append(out, tc)
+		}
 	}
 	return out
 }
 
-// markType records one status for both rounds of every case of a (type,
+// markType records one status for every round of every case of a (type,
 // format) for one language.
 func markType(rep *report.Report, lang string, ty *conf.CasesFile, format string, status report.Status, reason string) {
-	for _, tc := range ty.Cases {
-		addRounds(rep, conf.TestIDFmt(ty.Name, format, tc.Name), lang, status, reason)
+	for _, tc := range namespacedCases(ty, format) {
+		addRounds(rep, tc, lang, status, reason)
 	}
 }
 
-// addRounds records one status for both the serialize and deserialize round.
-func addRounds(rep *report.Report, testID, lang string, status report.Status, detail string) {
-	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-		rep.Add(report.Result{TestID: testID, Language: lang, Operation: op, Status: status, Detail: detail})
+// rounds are the operations a case runs: a case that rejects bytes is only
+// decoded.
+func rounds(tc conf.TestCase) []string {
+	if tc.Rejecting() {
+		return []string{report.OpDeserialize}
+	}
+	return []string{report.OpSerialize, report.OpDeserialize}
+}
+
+// addRounds records one status for every round of a namespaced case.
+func addRounds(rep *report.Report, tc conf.TestCase, lang string, status report.Status, detail string) {
+	for _, op := range rounds(tc) {
+		rep.Add(report.Result{TestID: tc.Name, Language: lang, Operation: op, Status: status, Detail: detail})
 	}
 }
 
@@ -170,7 +181,15 @@ func Run(
 
 	var firstErr error
 	for _, tc := range cases.Cases {
-		langs := withoutCaseGaps(rep, tc.Name, allLangs, opts.Gaps)
+		langs := withoutCaseGaps(rep, tc, allLangs, opts.Gaps)
+		_, format, _ := conf.ParseTestID(tc.Name)
+		if tc.Rejecting() {
+			c := &caseRun{runner: r, testID: tc.Name, langs: langs}
+			if err := c.reject(ctx, tc.Rejects[format]); err != nil {
+				return err
+			}
+			continue
+		}
 		encoded, err := encodeCase(tc, cases.Schema)
 		if err != nil {
 			err = fmt.Errorf("test case %s: %w", tc.Name, err)
@@ -178,11 +197,10 @@ func Run(
 				firstErr = err
 			}
 			for _, lang := range langs {
-				addRounds(rep, tc.Name, lang, report.StatusError, err.Error())
+				addRounds(rep, tc, lang, report.StatusError, err.Error())
 			}
 			continue
 		}
-		_, format, _ := conf.ParseTestID(tc.Name)
 		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs, want: tc.Expects[format]}
 		if err := c.run(ctx); err != nil {
 			return err
@@ -217,7 +235,7 @@ type caseRun struct {
 	// want is the case's own bytes for this format, or nil. They replace the
 	// reference's bytes as the input every worker decodes and, under the bytes
 	// oracle, as the output every worker, the reference included, must match.
-	want *idl.Expect
+	want *idl.CaseBytes
 }
 
 // judgesReference reports whether the reference's serialize output is judged
@@ -425,6 +443,82 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 	return g.Wait()
 }
 
+// reject has every worker decode bytes that every decoder must reject. The
+// verdicts wait for every answer: when all the workers accept the bytes, the
+// bytes themselves are the likelier mistake.
+func (c *caseRun) reject(ctx context.Context, bad *idl.CaseBytes) error {
+	type answer struct {
+		resp *proto.Response
+		err  error
+	}
+	answers := make(map[string]answer, len(c.langs))
+	var mu sync.Mutex
+	g, gctx := errgroup.WithContext(ctx)
+	for _, lang := range c.langs {
+		g.Go(func() error {
+			req := proto.NewDeserializeRequest(c.testID, hex.EncodeToString(bad.Bytes))
+			resp, err := c.workers[lang].Send(gctx, req, c.opts.TimeoutSec)
+			if gctx.Err() != nil {
+				return gctx.Err()
+			}
+			mu.Lock()
+			answers[lang] = answer{resp, err}
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	accepted := 0
+	for _, a := range answers {
+		if a.err == nil && a.resp.Status == proto.StatusOK {
+			accepted++
+		}
+	}
+	for _, lang := range c.langs {
+		a := answers[lang]
+		status, detail := c.refusal(lang, a.resp, a.err, bad)
+		if status == report.StatusFail && accepted == len(answers) && accepted > 1 {
+			detail = fmt.Sprintf("all %d workers accept these bytes: check that they are malformed first\n%s", accepted, detail)
+		}
+		c.add(lang, report.OpDeserialize, status, detail)
+	}
+	return nil
+}
+
+// refusal judges one worker's answer to bytes it must reject. Answering ERROR
+// is rejecting them, whatever the error says; the detail of a PASS keeps it, so
+// the report shows each decoder's reason. Exiting or hanging instead of
+// answering fails like accepting them does.
+func (c *caseRun) refusal(lang string, resp *proto.Response, err error, bad *idl.CaseBytes) (report.Status, string) {
+	reason, known := c.opts.KnownFails[lang][c.testID]
+	switch {
+	case errors.Is(err, worker.ErrExited):
+		return verdict(fmt.Sprintf("exited instead of rejecting the bytes at %s: "+
+			"a decoder must return an error, not crash the worker", bad.Pos), reason, known)
+	case errors.Is(err, worker.ErrTimeout):
+		return verdict(fmt.Sprintf("did not answer within %ds instead of rejecting the bytes at %s",
+			c.opts.TimeoutSec, bad.Pos), reason, known)
+	case err != nil:
+		return report.StatusError, err.Error()
+	}
+	switch resp.Status {
+	case proto.StatusError:
+		if known {
+			return report.StatusXPass, xpassDetail(reason)
+		}
+		return report.StatusPass, "rejected: " + resp.Error
+	case proto.StatusOK:
+		data, _ := json.Marshal(resp.Data)
+		return verdict(fmt.Sprintf("accepted the bytes at %s, which every decoder must reject, and decoded them to %s",
+			bad.Pos, data), reason, known)
+	case proto.StatusSkipped:
+		return report.StatusSkip, resp.Reason
+	}
+	return report.StatusError, fmt.Sprintf("unexpected status %q", resp.Status)
+}
+
 // matrix has every worker deserialize every other worker's bytes.
 func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
 	g, gctx := errgroup.WithContext(ctx)
@@ -491,8 +585,8 @@ func (c *caseRun) warn(lang, op, detail string) {
 // withoutCaseGaps records GAP for every language that declared this case a gap
 // and returns the languages that run it. The reference can declare no gaps
 // (conf.CheckReference), so it is always among them.
-func withoutCaseGaps(rep *report.Report, testID string, langs []string, gaps map[string]conf.Gaps) []string {
-	typeName, _, caseName := conf.ParseTestID(testID)
+func withoutCaseGaps(rep *report.Report, tc conf.TestCase, langs []string, gaps map[string]conf.Gaps) []string {
+	typeName, _, caseName := conf.ParseTestID(tc.Name)
 	active := make([]string, 0, len(langs))
 	for _, lang := range langs {
 		reason, ok := gaps[lang].CaseReason(typeName, caseName)
@@ -500,7 +594,7 @@ func withoutCaseGaps(rep *report.Report, testID string, langs []string, gaps map
 			active = append(active, lang)
 			continue
 		}
-		addRounds(rep, testID, lang, report.StatusGap, reason)
+		addRounds(rep, tc, lang, report.StatusGap, reason)
 	}
 	return active
 }

@@ -4,6 +4,7 @@
 package orch
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -216,7 +217,7 @@ func TestRunSuite_CaseBytes(t *testing.T) {
 			set.Types[0].Oracles = map[string]string{"binary": tc.oracle}
 			raw, err := hex.DecodeString(tc.want)
 			require.NoError(t, err)
-			set.Types[0].Cases[0].Expects = map[string]*idl.Expect{"binary": {
+			set.Types[0].Cases[0].Expects = map[string]*idl.CaseBytes{"binary": {
 				Format: "binary", Bytes: raw, Spans: []idl.Span{{Off: 0, Len: len(raw), Label: "x"}},
 			}}
 			rep := newTestReport(set, []string{"ref", "other"})
@@ -231,6 +232,103 @@ func TestRunSuite_CaseBytes(t *testing.T) {
 				details = append(details, ser.Detail, deser.Detail)
 			}
 			assert.Contains(t, strings.Join(details, "\n"), tc.detail)
+		})
+	}
+}
+
+// onBadBytes is a healthy worker except for the bytes 01, which its decoder
+// answers with answer, a shell command.
+func onBadBytes(answer string) string {
+	return stub(fmt.Sprintf(`    bind) echo '{"op":"bind","status":"OK"}' ;;
+    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"deadbeef\"}" ;;
+    deserialize) case "$line" in
+        *'"hex":"01"'*) %s ;;
+        *) echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":1}}" ;;
+      esac ;;`, answer))
+}
+
+const (
+	rejects = `echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"ERROR\",\"error\":\"truncated\"}"`
+	accepts = `echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":7}}"`
+	crashes = `exit 2`
+	hangs   = `sleep 60`
+)
+
+func TestRunSuite_RejectCase(t *testing.T) {
+	tests := map[string]struct {
+		ref, other string
+		timeout    int
+		known      bool
+		ref1, got  report.Status // the reference's verdict and the other worker's
+		detail     string        // in the other worker's detail
+		// next is the other worker's serialize of the case after, and its detail.
+		next       report.Status
+		nextDetail string
+	}{
+		"every worker rejects": {
+			ref: onBadBytes(rejects), other: onBadBytes(rejects),
+			ref1: report.StatusPass, got: report.StatusPass, detail: "rejected: truncated", next: report.StatusPass,
+		},
+		"a worker accepts": {
+			ref: onBadBytes(rejects), other: onBadBytes(accepts),
+			ref1: report.StatusPass, got: report.StatusFail,
+			detail: `accepted the bytes at t.serify:3:5, which every decoder must reject, and decoded them to {"x":7}`,
+			next:   report.StatusPass,
+		},
+		"every worker accepts": {
+			ref: onBadBytes(accepts), other: onBadBytes(accepts),
+			ref1: report.StatusFail, got: report.StatusFail,
+			detail: "all 2 workers accept these bytes: check that they are malformed first", next: report.StatusPass,
+		},
+		// A crash ends the worker's run, and what it missed says why.
+		"a worker crashes": {
+			ref: onBadBytes(rejects), other: onBadBytes(crashes),
+			ref1: report.StatusPass, got: report.StatusFail, detail: "exited instead of rejecting the bytes at t.serify:3:5",
+			next: report.StatusError, nextDetail: "worker is dead: worker exited while answering thing/binary/truncated",
+		},
+		"a worker hangs": {
+			ref: onBadBytes(rejects), other: onBadBytes(hangs), timeout: 1,
+			ref1: report.StatusPass, got: report.StatusFail, detail: "did not answer within 1s instead of rejecting",
+			next: report.StatusError, nextDetail: "worker is dead: timeout after 1s while answering thing/binary/truncated",
+		},
+		"a known lenient decoder": {
+			ref: onBadBytes(rejects), other: onBadBytes(accepts), known: true,
+			ref1: report.StatusPass, got: report.StatusXFail, detail: "lenient", next: report.StatusPass,
+		},
+		"a known failure that rejects": {
+			ref: onBadBytes(rejects), other: onBadBytes(rejects), known: true,
+			ref1: report.StatusPass, got: report.StatusXPass, detail: "expected to fail (lenient) but passed", next: report.StatusPass,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			workers := map[string]*worker.Worker{
+				"ref":   startStubWorker(t, "ref", tc.ref),
+				"other": startStubWorker(t, "other", tc.other),
+			}
+			set := testCasesSet()
+			truncated := conf.TestCase{Name: "truncated", Rejects: map[string]*idl.CaseBytes{"binary": {
+				Pos: idl.Pos{File: "t.serify", Line: 3, Col: 5}, Format: "binary", Bytes: []byte{0x01},
+			}}}
+			set.Types[0].Cases = append([]conf.TestCase{truncated}, set.Types[0].Cases...)
+			opts := Options{TimeoutSec: cmp.Or(tc.timeout, 5)}
+			if tc.known {
+				opts.KnownFails = map[string]map[string]string{"other": {"thing/binary/truncated": "lenient"}}
+			}
+			rep := newTestReport(set, []string{"ref", "other"})
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, opts))
+
+			got := rep.Results[conf.TestIDFmt("thing", "binary", "truncated")]
+			assert.NotContains(t, got["ref"], report.OpSerialize, "a case that rejects bytes is never serialized")
+			ref, other := got["ref"][report.OpDeserialize], got["other"][report.OpDeserialize]
+			assert.Equal(t, tc.ref1, ref.Status, "ref: %s", ref.Detail)
+			assert.Equal(t, tc.got, other.Status, "other: %s", other.Detail)
+			assert.Contains(t, other.Detail, tc.detail)
+
+			next := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]["other"][report.OpSerialize]
+			assert.Equal(t, tc.next, next.Status, "the next case: %s", next.Detail)
+			assert.Contains(t, next.Detail, tc.nextDetail)
 		})
 	}
 }

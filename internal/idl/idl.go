@@ -175,22 +175,30 @@ type FormatUse struct {
 	Fault  bool
 }
 
-// Case is one `case name = value`, with the `///` comment above it and the
-// bytes it must encode to in some of its test's formats. A case written
-// `base with { … }` holds the derived value.
+// Case is one case of a test, with the `///` comment above it. Either it has a
+// value, written `case name = value` or `case name = base with { … }` (which
+// holds the derived value), and the bytes it must encode to in some of its
+// test's formats; or it is written `case name` with no value, and has only
+// bytes, in one or more formats, that every decoder must reject.
 type Case struct {
 	Pos     Pos
 	Name    string
 	Doc     string
-	Value   *Value
-	Expects []*Expect
+	Value   *Value // nil for a case that rejects bytes
+	Expects []*CaseBytes
+	Rejects []*CaseBytes
 }
 
 // ExpectFor returns the case's expect block for format, or nil.
-func (c *Case) ExpectFor(format string) *Expect {
-	for _, e := range c.Expects {
-		if e.Format == format {
-			return e
+func (c *Case) ExpectFor(format string) *CaseBytes { return bytesFor(c.Expects, format) }
+
+// RejectFor returns the case's reject block for format, or nil.
+func (c *Case) RejectFor(format string) *CaseBytes { return bytesFor(c.Rejects, format) }
+
+func bytesFor(blocks []*CaseBytes, format string) *CaseBytes {
+	for _, b := range blocks {
+		if b.Format == format {
+			return b
 		}
 	}
 	return nil

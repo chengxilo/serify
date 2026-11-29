@@ -5,6 +5,7 @@ package idl
 
 import (
 	"encoding/hex"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,7 +123,7 @@ func TestParse_WithAndExpectErrors(t *testing.T) {
 		{base + "  expect binary { f32le 1e39 }", "does not fit in a float32"},
 		{base + "  expect binary { f64le 0x1p3 }", `"0x1p3" is not a float`},
 		{base + "  expect binary { u32le }", "u32le needs a value"},
-		{base + "  expect binary { \"Ada\" }", "a string in an expect block follows utf8"},
+		{base + "  expect binary { \"Ada\" }", "a string here must follow utf8"},
 		{base + "  expect binary { utf8 'Ada }", "unterminated string"},
 	}
 	for _, tc := range tests {
@@ -135,14 +136,73 @@ func TestParse_WithAndExpectErrors(t *testing.T) {
 	assert.ErrorContains(t, err, "unterminated expect block")
 }
 
-// A field may still be called expect or with: only `expect <format> {` opens
-// an expect block.
-func TestParse_ExpectAndWithAreFieldNames(t *testing.T) {
+// A field, an arm or a case may still be called expect, reject or with: only
+// `expect <format> {` and `reject <format> {` open a block.
+func TestParse_BlockKeywordsAreNames(t *testing.T) {
 	s := parse(t, `format binary
-type T = { expect: bool, with: bool }
+type Verdict = accept | reject
+type T = { expect: bool, with: bool, reject: Verdict }
 test T {
   formats: binary(bytes)
-  case c = { expect: true, with: false }
+  case c = { expect: true, with: false, reject: reject }
+  case reject = { expect: true, with: false, reject: accept }
 }`)
-	assert.Len(t, s.TestOf("T").Cases[0].Value.Entries, 2)
+	cs := s.TestOf("T").Cases
+	assert.Len(t, cs[0].Value.Entries, 3)
+	assert.Equal(t, "reject", cs[1].Name)
+	assert.Empty(t, cs[1].Rejects)
+}
+
+func TestParse_RejectBlocks(t *testing.T) {
+	c := userCase(t, `
+  /// the name's length promises three bytes and two follow
+  case truncated
+    reject binary {
+      u32le 42     // id
+      u32le 3      // name length
+      utf8 "Ad"    // two of the three
+    }
+    reject json { utf8 '{"id":42' }`)
+	assert.Nil(t, c.Value)
+	assert.Empty(t, c.Expects)
+	assert.Equal(t, "the name's length promises three bytes and two follow", c.Doc)
+	require.Len(t, c.Rejects, 2)
+	bin := c.RejectFor("binary")
+	assert.Equal(t, "2a000000"+"03000000"+"4164", hex.EncodeToString(bin.Bytes))
+	sp, ok := bin.SpanAt(8)
+	require.True(t, ok)
+	assert.Equal(t, "two of the three", sp.Label)
+	assert.Equal(t, `{"id":42`, string(c.RejectFor("json").Bytes))
+	assert.Nil(t, c.RejectFor("zero-copy"))
+}
+
+func TestParse_RejectErrors(t *testing.T) {
+	const base = "case base = { id: 1, name: \"a\", active: true }\n"
+	tests := []struct{ cases, want string }{
+		{"case c\n", "expected `=` and the value of case c, or `reject <format> { … }`"},
+		{"case c reject binary { 2a }\n  reject binary { 2b }", "case c already rejects bytes in format binary"},
+		{"case c reject protobuf { 2a }", "case c rejects bytes in format protobuf, which test User is not tested in"},
+		{"case c reject binary { }", "reject binary is empty: write the bytes every decoder must reject"},
+		{"case c reject binary { 2a }\n  expect binary { 2a }", "case c has no value, so it encodes to no bytes"},
+		{base + "  expect binary { 2a }\n  reject binary { 2a }", "case base has a value, so it rejects no bytes"},
+		{"case c reject binary { 2a }\ncase d = c with { id: 2 }", "case c has no value to derive from"},
+	}
+	for _, tc := range tests {
+		_, err := Parse("t.serify", []byte(userSuite+tc.cases+"\n}"))
+		if assert.Error(t, err, tc.cases) {
+			assert.Contains(t, err.Error(), tc.want, tc.cases)
+		}
+	}
+	_, err := Parse("t.serify", []byte(userSuite+"case c reject binary { 2a"))
+	assert.ErrorContains(t, err, "unterminated reject block")
+}
+
+// A case that rejects bytes has a test only in the formats it has bytes for, so
+// a known failure can name it in no other.
+func TestParse_KnownFailureOfARejectCase(t *testing.T) {
+	src := userSuite + "case truncated reject binary { 2a }\n}\nknown_failures go {\n  User.%s.truncated: \"lenient\"\n}"
+	_, err := Parse("t.serify", []byte(fmt.Sprintf(src, "binary")))
+	require.NoError(t, err)
+	_, err = Parse("t.serify", []byte(fmt.Sprintf(src, "json")))
+	assert.ErrorContains(t, err, "case truncated rejects no bytes in format json, so User.json.truncated is no test")
 }

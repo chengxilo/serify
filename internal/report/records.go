@@ -206,7 +206,8 @@ func ReadCSV(r io.Reader) ([]Record, error) {
 
 // RenderTable renders the results grid from records: columns
 // case id | format | operation | <language…>. Only serialize/deserialize rows
-// form the grid (matrix rows live in the CSV only). Languages and groups are
+// form the grid (matrix rows live in the CSV only), and only the rounds a group
+// has: a case that rejects bytes has no serialize row. Languages and groups are
 // taken in first-appearance order, so a live run and a re-read CSV produce the
 // same table. Rows are grouped by case (formats adjacent); the case id is shown
 // once per case and the format once per (case, format).
@@ -242,13 +243,12 @@ func RenderTable(w io.Writer, recs []Record) error {
 	}
 
 	headers := append([]string{"case id", colFormat, colOperation}, langs...)
-	ops := []string{OpSerialize, OpDeserialize}
 	var rows [][]string
 	prevCase := ""
 	for gi, k := range order {
 		newCase := gi == 0 || k.caseID != prevCase
 		prevCase = k.caseID
-		for ri, op := range ops {
+		for ri, op := range roundsOf(data[k]) {
 			row := make([]string, 0, tableFixedCols+len(langs))
 			if ri == 0 && newCase {
 				row = append(row, k.caseID)
@@ -274,6 +274,18 @@ func RenderTable(w io.Writer, recs []Record) error {
 
 	_, err := fmt.Fprintln(w, renderGrid(headers, rows, tableFixedCols))
 	return err
+}
+
+// roundsOf returns the rounds, of serialize and deserialize, that byOp holds a
+// result for, in display order.
+func roundsOf[V any](byOp map[string]V) []string {
+	var ops []string
+	for _, op := range []string{OpSerialize, OpDeserialize} {
+		if _, ok := byOp[op]; ok {
+			ops = append(ops, op)
+		}
+	}
+	return ops
 }
 
 // renderGrid renders a static lipgloss table. The first leftCols columns are

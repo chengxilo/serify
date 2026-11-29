@@ -215,6 +215,29 @@ func TestLoadSuite_SuiteBlock(t *testing.T) {
 	assert.Contains(t, err.Error(), "a suite block belongs in the suite's .serify file")
 }
 
+// A case with no value has a test id only in the formats it rejects bytes in,
+// and nothing to decode against the type.
+func TestLoadSuite_RejectCase(t *testing.T) {
+	set, err := load(t, `
+type T = { x: uint8 }
+test T {
+  formats: binary(bytes), json(semantic)
+  case ok = { x: 1 }
+    expect binary { 01 }
+  case truncated
+    reject binary { u32le 1 }
+}
+`)
+	require.NoError(t, err)
+	cases := set.Types[0].Cases
+	assert.False(t, cases[0].Rejecting())
+	assert.Equal(t, []byte{1}, cases[0].Expects["binary"].Bytes)
+	assert.True(t, cases[1].Rejecting())
+	assert.Nil(t, cases[1].Data)
+	assert.Equal(t, []byte{1, 0, 0, 0}, cases[1].Rejects["binary"].Bytes)
+	assert.Equal(t, []string{"t/binary/ok", "t/json/ok", "t/binary/truncated"}, set.TestIDs())
+}
+
 // One format name can want opposite verdicts in two types, so the oracle is
 // declared per test.
 func TestOracleIsPerTest(t *testing.T) {

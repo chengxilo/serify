@@ -115,21 +115,30 @@ func TestCheckGaps_StaleDeclarationWarns(t *testing.T) {
 }
 
 // A case gap is settled before anything is sent: the language records GAP for
-// both directions and drops out of that case only.
+// each round of the case and drops out of that case only.
 func TestWithoutCaseGaps(t *testing.T) {
 	rep := report.New([]string{lang.Go, lang.Elixir}, nil, "table")
-	gaps := map[string]conf.Gaps{lang.Elixir: {Cases: map[string]string{"telemetry/float_nan": "no NaN"}}}
+	gaps := map[string]conf.Gaps{lang.Elixir: {Cases: map[string]string{
+		"telemetry/float_nan": "no NaN",
+		"telemetry/truncated": "no decoder",
+	}}}
+	langs := []string{lang.Go, lang.Elixir}
 
-	active := withoutCaseGaps(rep, "telemetry/binary/float_nan", []string{lang.Go, lang.Elixir}, gaps)
-	assert.Equal(t, []string{lang.Go}, active)
+	valued := conf.TestCase{Name: "telemetry/binary/float_nan", Data: map[string]any{}}
+	assert.Equal(t, []string{lang.Go}, withoutCaseGaps(rep, valued, langs, gaps))
 	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
-		res := rep.Results["telemetry/binary/float_nan"][lang.Elixir][op]
+		res := rep.Results[valued.Name][lang.Elixir][op]
 		assert.Equal(t, report.StatusGap, res.Status)
 		assert.Equal(t, "no NaN", res.Detail)
 	}
 
-	active = withoutCaseGaps(rep, "telemetry/binary/zero", []string{lang.Go, lang.Elixir}, gaps)
-	assert.Equal(t, []string{lang.Go, lang.Elixir}, active)
+	rejecting := conf.TestCase{Name: "telemetry/binary/truncated"}
+	assert.Equal(t, []string{lang.Go}, withoutCaseGaps(rep, rejecting, langs, gaps))
+	assert.Equal(t, report.StatusGap, rep.Results[rejecting.Name][lang.Elixir][report.OpDeserialize].Status)
+	assert.NotContains(t, rep.Results[rejecting.Name][lang.Elixir], report.OpSerialize, "a case that rejects bytes is never serialized")
+
+	other := conf.TestCase{Name: "telemetry/binary/zero", Data: map[string]any{}}
+	assert.Equal(t, langs, withoutCaseGaps(rep, other, langs, gaps))
 }
 
 // A fault format exists only to inject a fault for --audit; a language that

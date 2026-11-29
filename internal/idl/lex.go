@@ -39,7 +39,7 @@ func (t token) String() string {
 	case tokRegex:
 		return "a pattern"
 	case tokBlock:
-		return "an expect block"
+		return "a block of bytes"
 	}
 	return fmt.Sprintf("%q", t.text)
 }
@@ -50,8 +50,8 @@ const punctuation = "{}()<>[],:=|~-+^"
 
 // lex splits a .serify source into tokens. Two tokens depend on what came
 // before them: a pattern, `/…/` after `~`, where `//` would otherwise start a
-// comment; and the body of an expect block, whose bare hex such as `2a000000`
-// is no token of the language.
+// comment; and the body of an expect or reject block, whose bare hex such as
+// `2a000000` is no token of the language.
 func lex(file string, src []byte) ([]token, error) {
 	l := &lexer{file: file, src: src, line: 1, col: 1}
 	var toks []token
@@ -66,8 +66,8 @@ func lex(file string, src []byte) ([]token, error) {
 			return toks, nil
 		}
 		afterTilde = t.is("~")
-		if opensExpect(toks) {
-			b, err := l.block()
+		if kw, ok := opensBytes(toks); ok {
+			b, err := l.block(kw)
 			if err != nil {
 				return nil, err
 			}
@@ -76,25 +76,29 @@ func lex(file string, src []byte) ([]token, error) {
 	}
 }
 
-// opensExpect reports whether toks end in `expect <format name> {`.
-func opensExpect(toks []token) bool {
+// opensBytes reports whether toks end in `expect <format name> {` or
+// `reject <format name> {`, and which of the two.
+func opensBytes(toks []token) (string, bool) {
 	n := len(toks)
 	if n < 3 || !toks[n-1].is("{") {
-		return false
+		return "", false
 	}
 	j := n - 2
 	if toks[j].kind != tokIdent {
-		return false
+		return "", false
 	}
 	for j >= 3 && toks[j-1].is("-") && toks[j-1].end == toks[j].off && toks[j-2].kind == tokIdent && toks[j-2].end == toks[j-1].off {
 		j -= 2
 	}
-	return j >= 1 && toks[j-1].kind == tokIdent && toks[j-1].text == "expect"
+	if j < 1 || toks[j-1].kind != tokIdent || (toks[j-1].text != "expect" && toks[j-1].text != "reject") {
+		return "", false
+	}
+	return toks[j-1].text, true
 }
 
-// block reads an expect block's body up to its closing `}`, which is left for
+// block reads the body of a kw block up to its closing `}`, which is left for
 // the next token. A `}` inside a string or a comment does not close it.
-func (l *lexer) block() (token, error) {
+func (l *lexer) block(kw string) (token, error) {
 	start, off := l.pos(), l.off
 	for l.off < len(l.src) {
 		switch c := l.src[l.off]; {
@@ -119,7 +123,7 @@ func (l *lexer) block() (token, error) {
 			l.advance()
 		}
 	}
-	return token{}, errorf(start, "unterminated expect block: it must close with }")
+	return token{}, errorf(start, "unterminated %s block: it must close with }", kw)
 }
 
 type lexer struct {
