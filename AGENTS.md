@@ -75,7 +75,8 @@ go run ./cmd/serify run --ref rust --cases examples/appdata/cases examples/appda
 #   --no-build  --audit  --full-matrix  --output table|json|junit  --csv <path>  --startup-timeout <s>
 
 go test ./lib/go/serify ./internal/...
-go test ./test/... ./examples/appdata/test/...   # integration and meta-tests; every toolchain on PATH
+go test -p 1 ./test/... ./examples/appdata/test/...   # integration and meta-tests; every toolchain on PATH
+#   -p 1: both packages build workers that compile lib/<lang> in place, and two builds of it at once collide
 (cd lib/rust && cargo test)
 (cd lib/python && pytest -q)            # plus: mypy --strict lib/python/serify.py
 npm test                                # node, from the repo root

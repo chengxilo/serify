@@ -4,4 +4,4 @@
 # Only Worker.csproj is in this directory; the client is a separate project
 # under Client/, which serify never builds because it never runs it.
 build: dotnet build -c Release
-run: dotnet run -c Release
+run: dotnet run --no-build -c Release
