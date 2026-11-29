@@ -20,6 +20,7 @@ import struct
 from dataclasses import dataclass
 
 from serify import serify_model
+from wire import take
 
 
 def _pack_str(s: str) -> bytes:
@@ -31,7 +32,7 @@ def _pack_str(s: str) -> bytes:
 def _unpack_str(data: bytes, pos: int):
     n = struct.unpack_from('<I', data, pos)[0]
     pos += 4
-    return data[pos:pos + n].decode('utf-8'), pos + n
+    return take(data, pos, n).decode('utf-8'), pos + n
 
 
 @serify_model
@@ -105,10 +106,10 @@ class TelemetryFrame:
         device_id = struct.unpack_from('<Q', data, pos)[0]
         pos += 8
 
-        ipv6 = int.from_bytes(data[pos:pos + 16], 'little', signed=False)
+        ipv6 = int.from_bytes(take(data, pos, 16), 'little', signed=False)
         pos += 16
 
-        local_ip = list(data[pos:pos + 4])
+        local_ip = list(take(data, pos, 4))
         pos += 4
 
         firmware, pos = _unpack_str(data, pos)
@@ -147,7 +148,7 @@ class TelemetryFrame:
 
         n = struct.unpack_from('<I', data, pos)[0]
         pos += 4
-        signature = bytes(data[pos:pos + n])
+        signature = bytes(take(data, pos, n))
 
         return cls(
             device_id=device_id, ipv6=ipv6, local_ip=local_ip, firmware=firmware,

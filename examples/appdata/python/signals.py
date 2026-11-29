@@ -16,6 +16,7 @@ import struct
 from dataclasses import dataclass
 
 from serify import serify_model
+from wire import take
 
 _U128_MASK = (1 << 128) - 1
 # Declaration order of the `mode` enum; the index is the wire ordinal.
@@ -39,7 +40,7 @@ def _pack_i128(v: int) -> bytes:
 
 
 def _unpack_i128(data: bytes, pos: int, signed: bool) -> int:
-    return int.from_bytes(data[pos:pos + 16], 'little', signed=signed)
+    return int.from_bytes(take(data, pos, 16), 'little', signed=signed)
 
 
 @serify_model
@@ -132,7 +133,7 @@ class SignalCapture:
 
         n = struct.unpack_from('<I', data, pos)[0]
         pos += 4
-        raw_frame = list(data[pos:pos + n])
+        raw_frame = list(take(data, pos, n))
         pos += n
 
         port_numbers, pos = _unpack_list('<H', 2, data, pos)
@@ -166,7 +167,7 @@ class SignalCapture:
         for _ in range(n):
             ln = struct.unpack_from('<I', data, pos)[0]
             pos += 4
-            channel_names.append(data[pos:pos + ln].decode('utf-8'))
+            channel_names.append(take(data, pos, ln).decode('utf-8'))
             pos += ln
 
         n = struct.unpack_from('<I', data, pos)[0]
@@ -175,10 +176,10 @@ class SignalCapture:
         for _ in range(n):
             ln = struct.unpack_from('<I', data, pos)[0]
             pos += 4
-            payloads.append(bytes(data[pos:pos + ln]))
+            payloads.append(bytes(take(data, pos, ln)))
             pos += ln
 
-        checksum = list(data[pos:pos + 4])
+        checksum = list(take(data, pos, 4))
         pos += 4
         window = [struct.unpack_from('<h', data, pos + i * 2)[0] for i in range(3)]
         pos += 6

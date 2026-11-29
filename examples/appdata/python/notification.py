@@ -17,6 +17,7 @@ import struct
 from dataclasses import dataclass
 
 from serify import serify_model
+from wire import take
 
 
 @dataclass
@@ -79,7 +80,7 @@ class NotificationRecord:
         def read_len_str(off: int):
             (n,) = struct.unpack_from("<I", data, off)
             off += 4
-            return data[off:off + n].decode(), off + n
+            return take(data, off, n).decode(), off + n
 
         match data[4]:
             case 0:

@@ -18,14 +18,22 @@ export function lenPrefixedStr(s: string): Buffer {
   return lenPrefixed(Buffer.from(s, 'utf8'));
 }
 
+/**
+ * The n bytes at off. `subarray` would quietly return fewer at the end of the
+ * input, so a truncated field would decode instead of failing.
+ */
+export function take(buf: Buffer, off: number, n: number): Buffer {
+  if (off + n > buf.length) throw new Error('truncated');
+  return buf.subarray(off, off + n);
+}
+
 /** A cursor over the input buffer that refuses to read past its end. */
 export class Reader {
   off = 0;
   constructor(readonly buf: Buffer) {}
 
   take(n: number): Buffer {
-    if (this.off + n > this.buf.length) throw new Error('truncated');
-    const b = this.buf.subarray(this.off, this.off + n);
+    const b = take(this.buf, this.off, n);
     this.off += n;
     return b;
   }

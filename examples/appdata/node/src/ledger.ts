@@ -16,7 +16,7 @@
 
 import { Serify } from '@chengxilo/serify';
 
-import { lenPrefixed, lenPrefixedStr } from './wire';
+import { lenPrefixed, lenPrefixedStr, take } from './wire';
 
 const MASK_64 = (1n << 64n) - 1n;
 const MASK_128 = (1n << 128n) - 1n;
@@ -83,7 +83,7 @@ export class LedgerEntry {
     const readLenBuf = (): Buffer => {
       const n = data.readUInt32LE(off);
       off += 4;
-      const b = data.subarray(off, off + n);
+      const b = take(data, off, n);
       off += n;
       return Buffer.from(b); // copy: a subarray would alias the input
     };

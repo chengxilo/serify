@@ -22,7 +22,7 @@
 
 import { Serify } from '@chengxilo/serify';
 
-import { lenPrefixed, lenPrefixedStr, Reader } from './wire';
+import { lenPrefixed, lenPrefixedStr, Reader, take } from './wire';
 
 @Serify.Model()
 export class Address {
@@ -153,7 +153,7 @@ export class CustomerRecord {
 
     c.avatar_sha256 = r.bytes();
 
-    c.pin = [...data.subarray(r.off, r.off + 4)];
+    c.pin = [...take(data, r.off, 4)];
     r.off += 4;
 
     c.referral_code = r.u8() === 0 ? null : r.str();
