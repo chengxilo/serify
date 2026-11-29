@@ -143,4 +143,14 @@ test Telemetry {
     longitude: -0.0,
     humidity_pct: -0.0,
   }
+
+  // The firmware's length promises ten bytes, and three follow.
+  case truncated_firmware
+    reject binary {
+      u64le 1         // device_id
+      u128le 2        // ipv6
+      0a000001        // local_ip
+      u32le 10        // firmware length
+      utf8 "1.2"      // three of the ten
+    }
 }

@@ -92,4 +92,32 @@ test Ledger {
     confirmed: false,
     memo: "line1\nline2",
   }
+
+  // The hash's length promises 32 bytes, and two follow.
+  case truncated_hash
+    reject binary {
+      u64le 1      // entry_id
+      u64le 2      // block_number
+      i64le 3      // block_time
+      u32le 32     // tx_hash length
+      abcd         // two of the 32
+    }
+
+  // The memo is the last field, so a decoder that clamps a short read to what
+  // is left would return two bytes of it instead of failing.
+  case truncated_memo
+    reject binary {
+      u64le 1                     // entry_id
+      u64le 2                     // block_number
+      i64le 3                     // block_time
+      u32le 0                     // tx_hash length
+      u32le 0                     // account length
+      u32le 0                     // asset length
+      i128le 0                    // amount_base_units
+      i128le 0                    // balance_after
+      u8 1                        // confirmed
+      u8 1                        // memo: present
+      u32le 5                     // memo length
+      utf8 "ab"                   // two of the five
+    }
 }

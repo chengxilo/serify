@@ -123,4 +123,12 @@ test Signals {
     dropped_frames: 0,
     mode: calibrating,
   }
+
+  // The flags count promises three, and one follows.
+  case truncated_flags
+    reject binary {
+      u64le 1      // capture_id
+      u32le 3      // flags count
+      01           // one of the three
+    }
 }

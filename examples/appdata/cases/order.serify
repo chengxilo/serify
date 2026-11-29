@@ -174,4 +174,14 @@ test Order {
     coupon_codes: ["", "A", ""],
     tracking_number: "",
   }
+
+  // The items count promises two, and the bytes end there.
+  case truncated_items
+    reject binary {
+      u64le 1      // order_id
+      u64le 2      // customer_id
+      i64le 3      // created_at
+      u8 0         // status: pending
+      u32le 2      // items count
+    }
 }
