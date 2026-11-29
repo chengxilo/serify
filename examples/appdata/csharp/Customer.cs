@@ -25,6 +25,17 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Serify;
 
+// Every field must be present, as the reference worker requires. A key whose
+// value is null still counts: Go writes an empty list or map as null.
+internal static class JsonFields
+{
+    public static JsonNode? Get(JsonNode? n, string key) =>
+        n!.AsObject().TryGetPropertyValue(key, out var v) ? v : throw new FormatException($"missing field {key}");
+
+    public static string Text(JsonNode? n, string key) =>
+        (string?)Get(n, key) ?? throw new FormatException($"field {key} is null");
+}
+
 [SerifyModel]
 internal sealed class Address
 {
@@ -61,11 +72,11 @@ internal sealed class Address
 
     public static Address FromJson(JsonNode? n) => new()
     {
-        Recipient = (string?)n!["recipient"] ?? "",
-        Street = (string?)n["street"] ?? "",
-        City = (string?)n["city"] ?? "",
-        Country = (string?)n["country"] ?? "",
-        PostalCode = (string?)n["postal_code"] ?? "",
+        Recipient = JsonFields.Text(n, "recipient"),
+        Street = JsonFields.Text(n, "street"),
+        City = JsonFields.Text(n, "city"),
+        Country = JsonFields.Text(n, "country"),
+        PostalCode = JsonFields.Text(n, "postal_code"),
     };
 }
 
@@ -95,8 +106,8 @@ internal sealed class Money
 
     public static Money FromJson(JsonNode? n) => new()
     {
-        Currency = (string?)n!["currency"] ?? "",
-        AmountMinor = (long)n["amount_minor"]!,
+        Currency = JsonFields.Text(n, "currency"),
+        AmountMinor = (long)JsonFields.Get(n, "amount_minor")!,
     };
 }
 
@@ -285,34 +296,34 @@ internal sealed class CustomerRecord
         var o = JsonNode.Parse(data)!;
         var c = new CustomerRecord
         {
-            CustomerId = (ulong)o["customer_id"]!,
-            Email = (string?)o["email"] ?? "",
-            DisplayName = (string?)o["display_name"] ?? "",
-            Age = (byte)o["age"]!,
-            EmailVerified = (bool)o["email_verified"]!,
-            FraudScore = (float)o["fraud_score"]!,
-            LoyaltyPoints = (uint)o["loyalty_points"]!,
-            SignupTs = (long)o["signup_ts"]!,
-            AvatarSha256 = Convert.FromBase64String((string?)o["avatar_sha256"] ?? ""),
-            ReferralCode = (string?)o["referral_code"],
-            StoreCredit = Money.FromJson(o["store_credit"]),
+            CustomerId = (ulong)JsonFields.Get(o, "customer_id")!,
+            Email = JsonFields.Text(o, "email"),
+            DisplayName = JsonFields.Text(o, "display_name"),
+            Age = (byte)JsonFields.Get(o, "age")!,
+            EmailVerified = (bool)JsonFields.Get(o, "email_verified")!,
+            FraudScore = (float)JsonFields.Get(o, "fraud_score")!,
+            LoyaltyPoints = (uint)JsonFields.Get(o, "loyalty_points")!,
+            SignupTs = (long)JsonFields.Get(o, "signup_ts")!,
+            AvatarSha256 = Convert.FromBase64String(JsonFields.Text(o, "avatar_sha256")),
+            ReferralCode = (string?)JsonFields.Get(o, "referral_code"),
+            StoreCredit = Money.FromJson(JsonFields.Get(o, "store_credit")),
         };
 
-        var pin = o["pin"]!.AsArray();
+        var pin = JsonFields.Get(o, "pin")!.AsArray();
         c.Pin = new byte[pin.Count];
         for (var i = 0; i < pin.Count; i++) c.Pin[i] = (byte)pin[i]!;
 
-        var addrs = o["shipping_addresses"]!.AsArray();
+        var addrs = JsonFields.Get(o, "shipping_addresses")!.AsArray();
         c.ShippingAddresses = new Address[addrs.Count];
         for (var i = 0; i < addrs.Count; i++) c.ShippingAddresses[i] = Address.FromJson(addrs[i]);
 
-        foreach (var kv in o["address_book"]!.AsObject()) c.AddressBook[kv.Key] = Address.FromJson(kv.Value);
+        foreach (var kv in JsonFields.Get(o, "address_book")!.AsObject()) c.AddressBook[kv.Key] = Address.FromJson(kv.Value);
 
-        var skus = o["wishlist_skus"]!.AsArray();
+        var skus = JsonFields.Get(o, "wishlist_skus")!.AsArray();
         c.WishlistSkus = new string[skus.Count];
         for (var i = 0; i < skus.Count; i++) c.WishlistSkus[i] = (string?)skus[i] ?? "";
 
-        foreach (var kv in o["preferences"]!.AsObject()) c.Preferences[kv.Key] = (string?)kv.Value ?? "";
+        foreach (var kv in JsonFields.Get(o, "preferences")!.AsObject()) c.Preferences[kv.Key] = (string?)kv.Value ?? "";
 
         return c;
     }
