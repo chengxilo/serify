@@ -223,8 +223,8 @@ func detectAndBuild(ctx context.Context, workerDirs []string, noBuild bool) ([]*
 // by --startup-timeout rather than --timeout.
 //
 // The two measure different things: --timeout is a property of the worker's
-// code, while coming up is a property of its runtime (`dotnet run -c Release`
-// restores and JITs first). One shared number either false-fails csharp on
+// code, while coming up is a property of its runtime (`dotnet run` loads MSBuild
+// and JITs first). One shared number either false-fails csharp on
 // start-up or blunts hang detection everywhere.
 func startWorkers(
 	ctx context.Context,

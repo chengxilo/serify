@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 
 build: dotnet build -c Release
-run: dotnet run -c Release
+run: dotnet run --no-build -c Release
