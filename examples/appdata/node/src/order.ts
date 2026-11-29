@@ -25,8 +25,8 @@
 
 import { Serify } from '@chengxilo/serify';
 
-import { Address, Money, Reader } from './customer';
-import { lenPrefixedStr } from './wire';
+import { Address, Money } from './customer';
+import { lenPrefixedStr, Reader } from './wire';
 
 /** Declaration order of `OrderStatus` in examples/appdata/cases/.serify. */
 const STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];

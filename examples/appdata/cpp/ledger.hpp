@@ -98,9 +98,8 @@ inline LedgerEntry ledger_unmarshal(const std::vector<uint8_t>& data) {
     e.amount_base_units = static_cast<serify::i128>(take_le<serify::u128>(data, off, 16));
     e.balance_after     = static_cast<serify::i128>(take_le<serify::u128>(data, off, 16));
 
-    e.confirmed = data[off] != 0;
-    const bool has_memo = data[off + 1] != 0;
-    off += 2;
+    e.confirmed = take_le<uint8_t>(data, off, 1) != 0;
+    const bool has_memo = take_le<uint8_t>(data, off, 1) != 0;
     if (has_memo) e.memo = take_len_str(data, off);
 
     return e;

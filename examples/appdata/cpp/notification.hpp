@@ -82,7 +82,7 @@ inline NotificationRecord notification_unmarshal(const std::vector<uint8_t>& dat
     size_t off = 0;
     n.notification_id = take_le<uint32_t>(data, off, 4);
 
-    switch (const uint8_t ord = data[off++]; ord) {
+    switch (const auto ord = take_le<uint8_t>(data, off, 1); ord) {
         case 0: n.channel.emplace<std::monostate>(); break;
         case 1: n.channel.emplace<std::string>(take_len_str(data, off)); break;
         case 2: n.channel.emplace<uint64_t>(take_le<uint64_t>(data, off, 8)); break;
@@ -96,6 +96,6 @@ inline NotificationRecord notification_unmarshal(const std::vector<uint8_t>& dat
         default: throw std::runtime_error("unknown channel ordinal " + std::to_string(ord));
     }
 
-    n.urgent = data[off] != 0;
+    n.urgent = take_le<uint8_t>(data, off, 1) != 0;
     return n;
 }
