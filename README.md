@@ -665,7 +665,8 @@ test User {
 
 A `///` comment above a case is its description. Each case has a name, and its
 **global id is `type/format/case`** (e.g. `user/binary/basic`) — the format is
-part of it because the same case runs once per format. That id is what appears
+part of it because the same case runs once per format (a case that only rejects
+bytes, below, runs in the formats it has bytes for). That id is what appears
 in the report and is sent to the workers as the request `id`.
 
 ### Writing values
@@ -722,7 +723,23 @@ A bare word is hex (`2a000000`); a primitive is a type and a value: `u8`/`i8`,
 (`"…"` with the usual escapes, or `'…'` taken literally). Every worker decodes
 these bytes instead of the reference's, and under the `bytes` oracle every
 worker, the reference included, must produce them. A mismatch is reported
-against the line of the block where it starts, by that line's comment. See
+against the line of the block where it starts, by that line's comment.
+
+A case with no value holds bytes that every decoder must reject instead:
+
+```
+  case truncated
+    reject binary {
+      u32le 42       // id
+      u32le 3        // name length
+      utf8 "Ad"      // two of the three bytes
+    }
+```
+
+It runs only in the formats it has bytes for, and only its deserialize round. A
+worker passes by answering with an error; decoding the bytes to a value fails,
+and so does crashing or hanging. A crash also ends that worker's run, and its
+later results name the case it died on. See
 [`docs/spec/expected-bytes.md`](docs/spec/expected-bytes.md).
 
 ### Testing formats

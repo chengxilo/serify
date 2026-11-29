@@ -210,7 +210,7 @@ anything about itself.
 |-------|------|-------------|
 | `id` | string | Test identifier |
 | `op` | string | Must be `"deserialize"` |
-| `hex` | string | Hex-encoded bytes to deserialize (from the reference worker's serialize) |
+| `hex` | string | Hex-encoded bytes to deserialize: the reference worker's output, or a case's own bytes |
 
 ### Deserialize response (worker → runner)
 
@@ -384,6 +384,12 @@ A case with an `expect` block for the format brings bytes of its own
 ([spec/expected-bytes.md](spec/expected-bytes.md)): every worker decodes them
 instead of the reference's, and under `bytes` every worker, the reference
 included, is compared against them instead of against the reference.
+
+A case with a `reject` block instead brings bytes that no decoder may accept.
+They arrive as an ordinary deserialize request, and the worker passes by
+answering `ERROR`. A worker library must therefore turn a decoder's error or
+exception into an `ERROR` response and keep serving: exiting or hanging fails
+the case.
 
 ### Maps: the format decides, not serify
 
