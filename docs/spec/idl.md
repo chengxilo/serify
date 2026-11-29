@@ -152,8 +152,9 @@ format   = "format" fname ;
 fname    = ident { "-" ident } ;                   (* no space around "-": zero-copy *)
 test     = "test" TypeName "{" [ "formats" ":" use { "," use } ] { case } "}" ;
 use      = fname "(" ( "bytes" | "semantic" ) [ "," "fault" ] ")" ;
-case     = { DOC } "case" ident "=" ( value | ident "with" value ) { expect } ;
+case     = { DOC } "case" ident ( "=" ( value | ident "with" value ) { expect } | reject { reject } ) ;
 expect   = "expect" fname "{" BYTES "}" ;          (* expected-bytes.md § Notation *)
+reject   = "reject" fname "{" BYTES "}" ;          (* bytes every decoder must reject *)
 gaps     = "gaps" ident "{" { gap } "}" ;
 gap      = ( "type" | "serialize" | "deserialize" ) TypeName ":" STRING
          | "format" TypeName "." fname ":" STRING
@@ -208,9 +209,10 @@ Lexical rules:
 - `REGEX` is `/…/` in RE2 syntax: linear-time matching, and inclusion between two
   patterns is decidable, which `serify compat` will need.
 - A tuple has at least two elements; parentheses do no other grouping.
-- `BYTES` is the body of an expect block, in a notation of its own: bare hex
-  such as `2a000000` is no token of the language. `expect <format> {` opens one
-  only after a case, so a field may still be named `expect` or `with`.
+- `BYTES` is the body of an expect or reject block, in a notation of its own:
+  bare hex such as `2a000000` is no token of the language. `expect <format> {`
+  and `reject <format> {` open one only after a case, so a field may still be
+  named `expect`, `reject` or `with`.
 
 What a refinement constrains depends on the type it follows:
 

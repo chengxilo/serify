@@ -1,11 +1,13 @@
-# Expected bytes in cases (draft)
+# Expected bytes in cases
 
-**Status: implemented**, except negative cases ([Later](#later-cases-that-must-be-rejected)).
+**Status: implemented.**
 
 A case may state the exact bytes a format must produce for it. Those bytes are
 then both the expected serialize output and an input every worker must decode.
 They are written by hand, either as hex or in a short annotated notation that
-reads like the layout comment a worker author would write anyway.
+reads like the layout comment a worker author would write anyway. A case with no
+value states bytes that every decoder must reject instead
+([Cases that must be rejected](#cases-that-must-be-rejected)).
 
 ## Why
 
@@ -154,17 +156,56 @@ first:
 - It does not replace the reference worker. A case without an `expect` block is
   judged exactly as today.
 
-## Later: cases that must be rejected
+## Cases that must be rejected
 
-The same notation gives negative cases: an `expect` block with no case value,
-marked as one to reject, meaning every worker's decoder must return an error
-rather than a value or a crash. Truncated input, a wrong length prefix and a
-non-canonical encoding of a canonical format are the usual ones. Not part of the
-first version.
+The same notation gives negative cases: bytes that every worker's decoder must
+answer with an error, rather than a value or a crash. Truncated input, a length
+prefix past the end, a tag no arm has and a non-canonical encoding of a
+canonical format are the usual ones. Such a case has no value, so it is written
+without `=`, and its blocks say `reject` instead of `expect`:
+
+```
+// The name's length promises three bytes, and two follow.
+case truncated_name
+  reject binary {
+    u32le 42       // id
+    u32le 3        // name length
+    utf8 "Ad"      // two of the three
+  }
+  reject json { utf8 '{"id":42,"name":"Ad' }
+```
+
+A case has either a value or reject blocks, never both: a non-canonical encoding
+of a value is still just bytes to reject. The case has a test id only in the
+formats it has a block for, and only a deserialize round there; it is never
+serialized, and no oracle applies.
+
+| The worker answers | Verdict |
+|---|---|
+| `ERROR` | PASS: the decoder rejected the bytes. The detail keeps the worker's error, so the report says why each decoder refused them |
+| `OK` with a value | FAIL, naming the block and the value the bytes decoded to |
+| nothing: it exits | FAIL. The worker is gone, so its later rounds are ERROR, naming the case it died on |
+| nothing: it times out | FAIL, and the worker is killed, as for any timeout |
+| `SKIPPED` | SKIP, settled by the language's gaps like any other |
+
+Any `ERROR` counts as rejecting the bytes, whatever caused it: an exception the
+decoder raised is its way of refusing input in most languages. Exiting is not.
+Go and Rust workers do not recover a panic, so a decoder that panics on bad input
+takes its worker down and fails the case, which is the point: by Go's and Rust's
+own conventions, as by a fuzzer's, a decoder that panics on malformed input has
+a bug.
+
+A known failure applies as usual: a decoder known to accept the bytes is XFAIL,
+and XPASS once it rejects them.
+
+When every worker accepts the bytes, the bytes are the likelier mistake: the
+case still fails, and the detail says to check that they are malformed first.
 
 ## Implementation footprint
 
-Runner only. The loader parses `expect` blocks; the orchestrator swaps the
-serialize comparison target and feeds the case bytes to deserialize; the report
-gains the annotated diff and the all-agree diagnostic. Deserialize requests
-already carry hex, so the protocol and the nine libraries do not change.
+Runner only. The loader parses `expect` and `reject` blocks; the orchestrator
+swaps the serialize comparison target and feeds the case bytes to deserialize,
+or sends a case's rejected bytes alone; the report gains the annotated diff and
+the all-agree diagnostics. Deserialize requests already carry hex, and a worker
+already answers a decoder's error with `ERROR`, so the protocol and the nine
+libraries do not change.

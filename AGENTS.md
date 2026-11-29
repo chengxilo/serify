@@ -44,6 +44,7 @@ function instead. Limit such refactors to code you're already changing.
 - **Sums:** as the type under test a sum travels under the single key `value`, which the bindings hardcode. A single payload that is itself a model travels as a struct **in both directions** — Node, C# and PHP each once shipped only one half.
 - **Model-less registration is not legacy** (the audit fixtures need it). Python, Node, Elixir and PHP tell the two registration shapes apart at run time, so each unit-tests its resolver: one that misreads both yields an all-SKIP "green" run. In Elixir a struct is a map, so clause order in `resolve_registered/3` is load-bearing.
 - **Report output is one data layer.** `Report.Records()` is the source of truth; CSV and the lipgloss table are views of it.
+- **A case with no value only rejects bytes:** it has a test id only in the formats it has a `reject` block for, and there only a deserialize round. Code that walks cases × formats × rounds asks `conf.TestCase` (`RunsIn`, `Rejecting`); the report views use the rounds a test id holds.
 - JSON byte parity needs care (`[]byte`→base64, trailing `.0` on floats); see `examples/appdata/rust/src/customer.rs`.
 
 ## Audit mode (`--audit`)
