@@ -457,82 +457,129 @@ inline void append_utf8(std::string& s, uint32_t cp) {
     }
 }
 
+// Parser reads one JSON text and throws on anything that is not one: a
+// decoder built on it must reject a truncated or malformed document rather
+// than return the part it could read.
 struct Parser {
     const char* p;
     const char* end;
 
+    [[noreturn]] void fail(const std::string& what) const {
+        throw std::runtime_error("invalid JSON: " + what);
+    }
+
     void skip_ws() { while (p < end && (*p==' '||*p=='\t'||*p=='\n'||*p=='\r')) p++; }
 
+    void expect(char c, const char* what) {
+        skip_ws();
+        if (p >= end || *p != c) fail(what);
+        p++;
+    }
+
+    void literal(const char* word) {
+        const size_t n = std::strlen(word);
+        if (static_cast<size_t>(end - p) < n || std::memcmp(p, word, n) != 0) fail("unknown literal");
+        p += n;
+    }
+
     std::string parse_string() {
-        assert(*p == '"'); p++;
+        if (p >= end || *p != '"') fail("expected a string");
+        p++;
         std::string s;
-        while (p < end && *p != '"') {
-            if (*p == '\\') { p++;
-                switch (*p) {
-                    case '"': s+='"'; break; case '\\': s+='\\'; break;
-                    case '/': s+='/'; break;
-                    case 'b': s+='\b'; break; case 'f': s+='\f'; break;
-                    case 'n': s+='\n'; break; case 'r': s+='\r'; break;
-                    case 't': s+='\t'; break;
-                    case 'u': {
-                        // \uXXXX -> UTF-8. Go's encoding/json escapes <, > and &
-                        // this way by default, so schema types arrive as
-                        // "optional\u003cstring\u003e"; dropping the escape here
-                        // mangles every composite type name.
-                        uint32_t cp = parse_hex4(p);
-                        if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 < end &&
-                            *(p + 1) == '\\' && *(p + 2) == 'u') {
-                            p += 2;                       // step onto the low surrogate's 'u'
-                            uint32_t lo = parse_hex4(p);
-                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                        }
-                        append_utf8(s, cp);
-                        break;
+        for (;; p++) {
+            if (p >= end) fail("unterminated string");
+            if (*p == '"') { p++; return s; }
+            if (*p != '\\') { s += *p; continue; }
+            if (++p >= end) fail("unterminated string");
+            switch (*p) {
+                case '"': s+='"'; break; case '\\': s+='\\'; break;
+                case '/': s+='/'; break;
+                case 'b': s+='\b'; break; case 'f': s+='\f'; break;
+                case 'n': s+='\n'; break; case 'r': s+='\r'; break;
+                case 't': s+='\t'; break;
+                case 'u': {
+                    // \uXXXX -> UTF-8. Go's encoding/json escapes <, > and &
+                    // this way by default, so schema types arrive as
+                    // "optional\u003cstring\u003e"; dropping the escape here
+                    // mangles every composite type name.
+                    if (end - p < 5) fail("unterminated string");
+                    uint32_t cp = parse_hex4(p);
+                    if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 < end &&
+                        *(p + 1) == '\\' && *(p + 2) == 'u') {
+                        p += 2;                       // step onto the low surrogate's 'u'
+                        uint32_t lo = parse_hex4(p);
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                     }
-                    default: s+=*p; break;
+                    append_utf8(s, cp);
+                    break;
                 }
-            } else s += *p;
-            p++;
+                default: fail(std::string("invalid escape \\") + *p);
+            }
         }
-        if (p < end) p++;
-        return s;
     }
 
     Json parse() {
         skip_ws();
-        if (p >= end) return Json::null_();
-        if (*p == '"') return Json::str_(parse_string());
-        if (*p == 'n') { p+=4; return Json::null_(); }
-        if (*p == 't') { p+=4; return Json::bool_(true); }
-        if (*p == 'f') { p+=5; return Json::bool_(false); }
-        if (*p == '[') {
-            p++; auto j = Json::arr_();
-            skip_ws();
-            if (p<end && *p == ']') { p++; return j; }
-            do { skip_ws(); j.push(parse()); skip_ws(); } while (p<end && *p==',' && (p++,true));
-            if (p<end && *p==']') p++;
-            return j;
-        }
-        if (*p == '{') {
-            p++; auto j = Json::obj_();
-            skip_ws();
-            if (p<end && *p == '}') { p++; return j; }
-            do {
+        if (p >= end) fail("unexpected end of input");
+        switch (*p) {
+            case '"': return Json::str_(parse_string());
+            case 'n': literal("null"); return Json::null_();
+            case 't': literal("true"); return Json::bool_(true);
+            case 'f': literal("false"); return Json::bool_(false);
+            case '[': {
+                p++; auto j = Json::arr_();
                 skip_ws();
-                auto k = parse_string();
-                skip_ws(); assert(*p == ':'); p++;
-                j.set(std::move(k), parse());
+                if (p < end && *p == ']') { p++; return j; }
+                for (;;) {
+                    j.push(parse());
+                    skip_ws();
+                    if (p < end && *p == ',') { p++; continue; }
+                    expect(']', "expected , or ] in an array");
+                    return j;
+                }
+            }
+            case '{': {
+                p++; auto j = Json::obj_();
                 skip_ws();
-            } while (p<end && *p==',' && (p++,true));
-            if (p<end && *p=='}') p++;
-            return j;
+                if (p < end && *p == '}') { p++; return j; }
+                for (;;) {
+                    skip_ws();
+                    auto k = parse_string();
+                    expect(':', "expected : after an object key");
+                    j.set(std::move(k), parse());
+                    skip_ws();
+                    if (p < end && *p == ',') { p++; continue; }
+                    expect('}', "expected , or } in an object");
+                    return j;
+                }
+            }
         }
-        char* ep;
+        return parse_number();
+    }
+
+    bool digits() {
+        const char* from = p;
+        while (p < end && *p >= '0' && *p <= '9') p++;
+        return p != from;
+    }
+
+    Json parse_number() {
         const char* start = p;
-        double n = strtod(p, &ep);
-        p = ep;
-        Json j = Json::num_(n);
-        j.str.assign(start, static_cast<size_t>(ep - start)); // the undamaged token
+        if (p < end && *p == '-') p++;
+        if (p < end && *p == '0') p++;
+        else if (!digits()) fail(p < end ? std::string("unexpected character ") + *p : "expected a digit");
+        if (p < end && *p == '.') {
+            p++;
+            if (!digits()) fail("expected a digit after .");
+        }
+        if (p < end && (*p == 'e' || *p == 'E')) {
+            p++;
+            if (p < end && (*p == '+' || *p == '-')) p++;
+            if (!digits()) fail("expected a digit in the exponent");
+        }
+        Json j = Json::num_(0);
+        j.str.assign(start, static_cast<size_t>(p - start)); // the undamaged token
+        j.num = std::strtod(j.str.c_str(), nullptr);
         return j;
     }
 };
@@ -541,7 +588,10 @@ struct Parser {
 
 static Json parse_json(const std::string& s) {
     Parser par{s.data(), s.data()+s.size()};
-    return par.parse();
+    Json j = par.parse();
+    par.skip_ws();
+    if (par.p != par.end) par.fail("trailing characters after the value");
+    return j;
 }
 
 // Hex utilities
@@ -1214,7 +1264,15 @@ inline void run_suite(const SuiteMap& suite) {
         if (!line.empty() && line.back()=='\r') line.pop_back();
         if (line.empty()) continue;
 
-        auto msg = parse_json(line);
+        Json msg = Json::null_();
+        try {
+            msg = parse_json(line);
+        } catch (const std::exception& e) {
+            // Answered rather than dropped: the runner would otherwise wait
+            // out its timeout.
+            emit_err("", "", "ERROR", std::string("malformed request: ") + e.what());
+            continue;
+        }
         auto* op_el = msg.get("op");
         std::string op = op_el ? op_el->as_str() : "";
         std::string id;
