@@ -15,6 +15,8 @@
 
 import { Serify } from '@chengxilo/serify';
 
+import { take } from './wire';
+
 // Declaration order of the `mode` enum; the index is the wire ordinal.
 const SIGNAL_MODES = ['idle', 'active', 'fault', 'calibrating'];
 const MASK_64 = (1n << 64n) - 1n;
@@ -171,7 +173,7 @@ export class SignalCapture {
     s.channelNames = [];
     for (let i = 0; i < nameCount; i++) {
       const n = data.readUInt32LE(pos); pos += 4;
-      s.channelNames.push(data.subarray(pos, pos + n).toString('utf8'));
+      s.channelNames.push(take(data, pos, n).toString('utf8'));
       pos += n;
     }
 
@@ -179,7 +181,7 @@ export class SignalCapture {
     s.payloads = [];
     for (let i = 0; i < payloadCount; i++) {
       const n = data.readUInt32LE(pos); pos += 4;
-      s.payloads.push(Buffer.from(data.subarray(pos, pos + n)));
+      s.payloads.push(Buffer.from(take(data, pos, n)));
       pos += n;
     }
 

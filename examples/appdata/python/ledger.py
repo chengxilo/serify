@@ -15,6 +15,7 @@ import struct
 from dataclasses import dataclass
 
 from serify import serify_model
+from wire import take
 
 INT128_MASK = (1 << 128) - 1
 
@@ -66,19 +67,19 @@ class LedgerEntry:
 
         (n,) = struct.unpack_from("<I", data, off)
         off += 4
-        tx_hash = data[off:off + n]
+        tx_hash = take(data, off, n)
         off += n
 
         strs = []
         for _ in range(2):
             (n,) = struct.unpack_from("<I", data, off)
             off += 4
-            strs.append(data[off:off + n].decode())
+            strs.append(take(data, off, n).decode())
             off += n
 
         ints = []
         for _ in range(2):
-            v = int.from_bytes(data[off:off + 16], "little")
+            v = int.from_bytes(take(data, off, 16), "little")
             off += 16
             if v >= 1 << 127:  # re-apply the sign
                 v -= 1 << 128
@@ -92,7 +93,7 @@ class LedgerEntry:
             off += 1
             (n,) = struct.unpack_from("<I", data, off)
             off += 4
-            memo = data[off:off + n].decode()
+            memo = take(data, off, n).decode()
 
         return cls(
             entry_id=entry_id, block_number=block_number, block_time=block_time,

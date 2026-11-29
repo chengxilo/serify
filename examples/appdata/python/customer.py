@@ -25,6 +25,7 @@ import struct
 from dataclasses import dataclass
 
 from serify import serify_model
+from wire import take
 
 
 def pack_str(s: str) -> bytes:
@@ -37,7 +38,7 @@ def pack_str(s: str) -> bytes:
 def unpack_str(data: bytes, pos: int):
     n = struct.unpack_from('<I', data, pos)[0]
     pos += 4
-    return data[pos:pos + n].decode('utf-8'), pos + n
+    return take(data, pos, n).decode('utf-8'), pos + n
 
 
 @serify_model
@@ -157,10 +158,10 @@ class CustomerRecord:
 
         n = struct.unpack_from('<I', data, pos)[0]
         pos += 4
-        avatar_sha256 = bytes(data[pos:pos + n])
+        avatar_sha256 = bytes(take(data, pos, n))
         pos += n
 
-        pin = list(data[pos:pos + 4])
+        pin = list(take(data, pos, 4))
         pos += 4
 
         if data[pos] == 0:

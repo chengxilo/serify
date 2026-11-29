@@ -22,7 +22,7 @@
 
 import { Serify } from '@chengxilo/serify';
 
-import { lenPrefixed, lenPrefixedStr } from './wire';
+import { lenPrefixed, lenPrefixedStr, take } from './wire';
 
 const MASK_64 = (1n << 64n) - 1n;
 const MASK_128 = (1n << 128n) - 1n;
@@ -125,12 +125,12 @@ export class TelemetryFrame {
     t.ipv6 = readU128LE(data, pos);
     pos += 16;
 
-    t.localIp = Array.from(data.subarray(pos, pos + 4));
+    t.localIp = Array.from(take(data, pos, 4));
     pos += 4;
 
     const nameLen = data.readUInt32LE(pos);
     pos += 4;
-    t.firmware = data.subarray(pos, pos + nameLen).toString('utf8');
+    t.firmware = take(data, pos, nameLen).toString('utf8');
     pos += nameLen;
 
     t.bootCount = data.readUInt16LE(pos);
@@ -165,7 +165,7 @@ export class TelemetryFrame {
     for (let i = 0; i < entries; i++) {
       const klen = data.readUInt32LE(pos);
       pos += 4;
-      const k = data.subarray(pos, pos + klen).toString('utf8');
+      const k = take(data, pos, klen).toString('utf8');
       pos += klen;
       t.packetCounts.set(k, data.readBigUInt64LE(pos));
       pos += 8;
@@ -176,7 +176,7 @@ export class TelemetryFrame {
 
     const sigLen = data.readUInt32LE(pos);
     pos += 4;
-    t.signature = Buffer.from(data.subarray(pos, pos + sigLen));
+    t.signature = Buffer.from(take(data, pos, sigLen));
 
     return t;
   }
