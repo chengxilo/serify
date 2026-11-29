@@ -7,7 +7,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"math"
+	"reflect"
+	"strings"
 )
 
 // Address, Money and CustomerRecord stand in for the types an application
@@ -285,4 +288,45 @@ func marshalJSON(c *CustomerRecord) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-func unmarshalJSON(c *CustomerRecord, b []byte) error { return json.Unmarshal(b, c) }
+func unmarshalJSON(c *CustomerRecord, b []byte) error {
+	if err := requireKeys(b, c); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, c)
+}
+
+// UnmarshalJSON rejects an address that omits a field.
+func (a *Address) UnmarshalJSON(b []byte) error {
+	if err := requireKeys(b, a); err != nil {
+		return err
+	}
+	type plain Address
+	return json.Unmarshal(b, (*plain)(a))
+}
+
+// UnmarshalJSON rejects an amount that omits a field.
+func (m *Money) UnmarshalJSON(b []byte) error {
+	if err := requireKeys(b, m); err != nil {
+		return err
+	}
+	type plain Money
+	return json.Unmarshal(b, (*plain)(m))
+}
+
+// requireKeys fails when the JSON object b lacks a key that one of v's struct
+// fields is tagged with. Every field is required, and encoding/json would leave
+// a missing one at its zero value.
+func requireKeys(b []byte, v any) error {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return err
+	}
+	t := reflect.TypeOf(v).Elem()
+	for i := range t.NumField() {
+		key, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if _, ok := obj[key]; !ok {
+			return fmt.Errorf("missing field %s", key)
+		}
+	}
+	return nil
+}

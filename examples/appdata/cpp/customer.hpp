@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <stdexcept>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -292,13 +293,21 @@ inline serify::Json address_json(const Address& a) {
     return j;
 }
 
+// field reads key k of j. Every field is required: a document that omits one
+// is not an encoding of any customer.
+inline const serify::Json& field(const serify::Json& j, const char* k) {
+    const serify::Json* v = j.get(k);
+    if (!v) throw std::runtime_error(std::string("missing field ") + k);
+    return *v;
+}
+
 inline Address address_from_json(const serify::Json& j) {
     Address a;
-    a.recipient = j.get("recipient")->as_str();
-    a.street = j.get("street")->as_str();
-    a.city = j.get("city")->as_str();
-    a.country = j.get("country")->as_str();
-    a.postal_code = j.get("postal_code")->as_str();
+    a.recipient = field(j, "recipient").as_str();
+    a.street = field(j, "street").as_str();
+    a.city = field(j, "city").as_str();
+    a.country = field(j, "country").as_str();
+    a.postal_code = field(j, "postal_code").as_str();
     return a;
 }
 
@@ -359,41 +368,41 @@ inline CustomerRecord customer_from_json(const std::vector<uint8_t>& data) {
 
     // as_token(), not as_num(): the parser keeps every number's source text, so
     // these two are read from the digits rather than from a rounded double.
-    c.customer_id = std::strtoull(j.get("customer_id")->as_token().c_str(), nullptr, 10);
-    c.email = j.get("email")->as_str();
-    c.display_name = j.get("display_name")->as_str();
-    c.age = static_cast<uint8_t>(j.get("age")->as_num());
-    c.email_verified = j.get("email_verified")->as_bool();
+    c.customer_id = std::strtoull(field(j, "customer_id").as_token().c_str(), nullptr, 10);
+    c.email = field(j, "email").as_str();
+    c.display_name = field(j, "display_name").as_str();
+    c.age = static_cast<uint8_t>(field(j, "age").as_num());
+    c.email_verified = field(j, "email_verified").as_bool();
     // A JSON number is a double; narrowing to float is what the wire does, so a
     // float32 field holds a value float32 can actually represent.
-    c.fraud_score = static_cast<float>(j.get("fraud_score")->as_num());
-    c.loyalty_points = static_cast<uint32_t>(j.get("loyalty_points")->as_num());
-    c.signup_ts = std::strtoll(j.get("signup_ts")->as_token().c_str(), nullptr, 10);
-    c.avatar_sha256 = b64_decode(j.get("avatar_sha256")->as_str());
+    c.fraud_score = static_cast<float>(field(j, "fraud_score").as_num());
+    c.loyalty_points = static_cast<uint32_t>(field(j, "loyalty_points").as_num());
+    c.signup_ts = std::strtoll(field(j, "signup_ts").as_token().c_str(), nullptr, 10);
+    c.avatar_sha256 = b64_decode(field(j, "avatar_sha256").as_str());
 
-    for (const auto& b : j.get("pin")->arr) {
+    for (const auto& b : field(j, "pin").arr) {
         c.pin.push_back(static_cast<uint8_t>(b.as_num()));
     }
 
-    const serify::Json* ref = j.get("referral_code");
-    if (ref->is_null()) c.referral_code = std::nullopt;
-    else c.referral_code = ref->as_str();
+    const serify::Json& ref = field(j, "referral_code");
+    if (ref.is_null()) c.referral_code = std::nullopt;
+    else c.referral_code = ref.as_str();
 
-    const serify::Json* credit = j.get("store_credit");
-    c.store_credit.currency = credit->get("currency")->as_str();
+    const serify::Json& credit = field(j, "store_credit");
+    c.store_credit.currency = field(credit, "currency").as_str();
     c.store_credit.amount_minor =
-        std::strtoll(credit->get("amount_minor")->as_token().c_str(), nullptr, 10);
+        std::strtoll(field(credit, "amount_minor").as_token().c_str(), nullptr, 10);
 
-    for (const auto& a : j.get("shipping_addresses")->arr) {
+    for (const auto& a : field(j, "shipping_addresses").arr) {
         c.shipping_addresses.push_back(address_from_json(a));
     }
-    for (const auto& [k, a] : j.get("address_book")->obj) {
+    for (const auto& [k, a] : field(j, "address_book").obj) {
         c.address_book[k] = address_from_json(a);
     }
-    for (const auto& s : j.get("wishlist_skus")->arr) {
+    for (const auto& s : field(j, "wishlist_skus").arr) {
         c.wishlist_skus.push_back(s.as_str());
     }
-    for (const auto& [k, v] : j.get("preferences")->obj) {
+    for (const auto& [k, v] : field(j, "preferences").obj) {
         c.preferences[k] = v.as_str();
     }
 

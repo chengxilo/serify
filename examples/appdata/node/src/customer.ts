@@ -208,6 +208,7 @@ export class CustomerRecord {
   static fromJSON(data: Buffer): CustomerRecord {
     const c = new CustomerRecord();
     const o = JSON.parse(quoteBigints(data.toString('utf8')));
+    requireKeys(o, c);
 
     c.customer_id = BigInt(o.customer_id);
     c.email = o.email;
@@ -264,8 +265,19 @@ function addrJSON(a: Address) {
   };
 }
 
+/**
+ * Every field is required: a document that omits one is not an encoding of any
+ * value. The model's own properties name the keys, which are spelled alike.
+ */
+function requireKeys(o: object, model: object): void {
+  for (const k of Object.keys(model)) {
+    if (!(k in o)) throw new Error(`missing field ${k}`);
+  }
+}
+
 function addrFromJSON(o: any): Address {
   const a = new Address();
+  requireKeys(o, a);
   a.recipient = o.recipient;
   a.street = o.street;
   a.city = o.city;
@@ -276,6 +288,7 @@ function addrFromJSON(o: any): Address {
 
 function moneyFromJSON(o: any): Money {
   const m = new Money();
+  requireKeys(o, m);
   m.currency = o.currency;
   m.amount_minor = BigInt(o.amount_minor);
   return m;
