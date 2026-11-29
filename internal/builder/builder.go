@@ -71,7 +71,9 @@ func Build(ctx context.Context, info *WorkerInfo) error {
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", info.Build)
 	cmd.Dir = info.Dir
-	cmd.Stdout = os.Stdout
+	// A build tool's progress goes where serify's own does: stdout holds only
+	// the report, which --output json and junit are read from.
+	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("build failed for %s (%s): %w", info.Language, info.Dir, err)
