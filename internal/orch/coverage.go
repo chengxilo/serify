@@ -63,17 +63,29 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 				}
 				g := gaps[lang]
 				reason, ok := g.SkipReason(typeName, format, op)
+				byKind := false
+				if !ok && len(res.Kinds) > 0 {
+					reason, ok = g.KindReason(res.Kinds)
+					byKind = ok
+					// A declared kind is needed even while another kind the
+					// skip names is not: it is not stale.
+					for _, k := range res.Kinds {
+						if _, declared := g.Kinds[k]; declared {
+							mark(lang, "kinds: "+k)
+						}
+					}
+				}
 				if !ok && faults[typeName+"/"+format] {
 					continue
 				}
 				if !ok {
 					res.Status = report.StatusFail
-					res.Detail = fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): declare it with a reason "+
-						"in a `gaps %s` block, or this is lost coverage", typeName, format, op, lang, res.Detail, lang)
+					res.Detail = undeclaredSkip(res, g, typeName, format, op, lang)
 					settled = append(settled, res)
 					continue
 				}
 				switch {
+				case byKind: // its kinds are marked above
 				case g.Types[typeName] != "":
 					mark(lang, "types: "+typeName)
 				case g.Formats[typeName+"/"+format] != "":
@@ -105,6 +117,9 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 		for f := range g.Formats {
 			declared = append(declared, "formats: "+f)
 		}
+		for k := range g.Kinds {
+			declared = append(declared, "kinds: "+k)
+		}
 		for op, byType := range g.Operations {
 			for t := range byType {
 				declared = append(declared, "operations: "+op+": "+t)
@@ -124,4 +139,15 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 			})
 		}
 	}
+}
+
+func undeclaredSkip(res report.Result, g conf.Gaps, typeName, format, op, lang string) string {
+	for _, k := range res.Kinds {
+		if _, declared := g.Kinds[k]; !declared {
+			return fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): implement %s, or declare `kind %s: \"…\"` "+
+				"in the `gaps %s` block", typeName, format, op, lang, res.Detail, k, k, lang)
+		}
+	}
+	return fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): declare it with a reason "+
+		"in a `gaps %s` block, or this is lost coverage", typeName, format, op, lang, res.Detail, lang)
 }

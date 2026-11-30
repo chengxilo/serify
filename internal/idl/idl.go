@@ -213,7 +213,8 @@ type GapsDecl struct {
 }
 
 // GapEntry is one line of a gaps block. Kind is "type", "format", "case",
-// "serialize" or "deserialize"; Member is the format or case it names.
+// "serialize", "deserialize" or "kind"; Member is the format, case or kind it
+// names. A kind entry names no type.
 type GapEntry struct {
 	Pos    Pos
 	Kind   string

@@ -84,7 +84,7 @@ pass.
 
 ## Order
 
-1. Stage 2a, so a library that lacks `int` or `bits` says so.
+1. Stage 2a, so a library that lacks `int` or `bits` says so (implemented).
 2. `int` and `bits` in the runner, the IDL and the Go library, then Rust, Java,
    Node.
 3. Expected bytes, with Snappy.

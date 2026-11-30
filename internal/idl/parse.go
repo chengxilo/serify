@@ -475,11 +475,23 @@ func (p *parser) gaps(kw token) (*GapsDecl, error) {
 	}
 	g := &GapsDecl{Pos: kw.pos, Lang: lang.text}
 	for !p.peek().is("}") {
-		k, err := p.ident("type, format, case, serialize or deserialize")
+		k, err := p.ident("type, format, case, serialize, deserialize or kind")
 		if err != nil {
 			return nil, err
 		}
 		e := &GapEntry{Pos: k.pos, Kind: k.text}
+		if k.text == "kind" {
+			name, err := p.ident("a kind, as the protocol names it")
+			if err != nil {
+				return nil, err
+			}
+			e.Member = name.text
+			if e.Reason, err = p.reason(); err != nil {
+				return nil, err
+			}
+			g.Entries = append(g.Entries, e)
+			continue
+		}
 		ty, err := p.typeName()
 		if err != nil {
 			return nil, err
@@ -502,7 +514,7 @@ func (p *parser) gaps(kw token) (*GapsDecl, error) {
 				return nil, err
 			}
 		default:
-			return nil, errorf(k.pos, "unknown gap %q (gaps: type, format, case, serialize, deserialize)", k.text)
+			return nil, errorf(k.pos, "unknown gap %q (gaps: type, format, case, serialize, deserialize, kind)", k.text)
 		}
 		if e.Reason, err = p.reason(); err != nil {
 			return nil, err

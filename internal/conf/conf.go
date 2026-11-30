@@ -268,7 +268,7 @@ func LoadSuite(dir string) (*CasesSet, error) {
 		return nil, fmt.Errorf("%s: %w", dir, ErrNoTypesFound)
 	}
 	slices.SortFunc(set.Types, func(a, b *CasesFile) int { return cmp.Compare(a.Name, b.Name) })
-	if set.Gaps, err = gapsOf(s); err != nil {
+	if set.Gaps, err = gapsOf(s, set.Types); err != nil {
 		return nil, err
 	}
 	if set.KnownFails, err = knownFailuresOf(s); err != nil {

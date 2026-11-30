@@ -152,3 +152,47 @@ func TestCheckGaps_FaultFormatSkipIsHarmless(t *testing.T) {
 	assert.Equal(t, report.StatusFail, cell(rep, "audit/clean/basic", report.OpSerialize).Status,
 		"an ordinary format of the same type is still enforced")
 }
+
+// A bind that named kinds the library lacks is settled by kind gaps, which
+// must cover every kind it named, or else by the usual type gaps.
+func TestCheckGaps_UnsupportedKinds(t *testing.T) {
+	const id = "account/binary/typical"
+	lacking := func(kinds ...string) report.Result {
+		r := skipAt(id, report.OpSerialize)
+		r.Kinds = kinds
+		return r
+	}
+	tests := map[string]struct {
+		skip       report.Result
+		gaps       conf.Gaps
+		status     report.Status
+		detail     string
+		staleEntry bool
+	}{
+		"declared kind": {lacking("int"), conf.Gaps{Kinds: map[string]string{"int": "no big integers"}},
+			report.StatusGap, "int: no big integers", false},
+		"one of two kinds declared": {lacking("bits", "int"), conf.Gaps{Kinds: map[string]string{"bits": "x"}},
+			report.StatusFail, "declare `kind int", false},
+		"undeclared": {lacking("int"), conf.Gaps{}, report.StatusFail, "declare `kind int", false},
+		"a type gap covers it": {lacking("int"), conf.Gaps{Types: map[string]string{"account": "not yet"}},
+			report.StatusGap, "not yet", false},
+		"a kind gap no skip used": {skipAt(id, report.OpSerialize),
+			conf.Gaps{Types: map[string]string{"account": "x"}, Kinds: map[string]string{"int": "x"}},
+			report.StatusGap, "x", true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			rep := skipReport(t, tc.skip)
+			CheckGaps(rep, &conf.CasesSet{}, map[string]conf.Gaps{lang.Go: tc.gaps})
+			got := cell(rep, id, report.OpSerialize)
+			assert.Equal(t, tc.status, got.Status, got.Detail)
+			assert.Contains(t, got.Detail, tc.detail)
+			if tc.staleEntry {
+				require.Len(t, rep.Warnings, 1)
+				assert.Contains(t, rep.Warnings[0].Detail, `stale gap "kinds: int"`)
+			} else {
+				assert.Empty(t, rep.Warnings)
+			}
+		})
+	}
+}

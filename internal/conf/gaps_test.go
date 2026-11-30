@@ -64,6 +64,21 @@ gaps php {
 	assert.True(t, ok, "an operation gap covers its direction in every format")
 }
 
+// A kind gap uses the protocol's name for the kind, and settles every type
+// that holds it.
+func TestGaps_Kind(t *testing.T) {
+	set, err := gapsSuite(t, "gaps elixir {\n  kind float64: \"no IEEE floats\"\n}\n")
+	require.NoError(t, err)
+	r, ok := set.Gaps["elixir"].KindReason([]string{"float64"})
+	assert.True(t, ok)
+	assert.Equal(t, "float64: no IEEE floats", r)
+	_, ok = set.Gaps["elixir"].KindReason([]string{"float64", "string"})
+	assert.False(t, ok, "every kind a bind names must be declared")
+	assert.NoError(t, CheckReference(&CasesSet{ReferenceLanguage: "go", Gaps: set.Gaps}))
+	assert.Error(t, CheckReference(&CasesSet{ReferenceLanguage: "elixir", Gaps: set.Gaps}),
+		"the reference cannot declare a kind gap either")
+}
+
 func TestGaps_Errors(t *testing.T) {
 	tests := []struct{ extra, want string }{
 		{"gaps elixir {\n  case Reading.nan: \"\"\n}\n", "a gap needs a reason"},
@@ -74,6 +89,9 @@ func TestGaps_Errors(t *testing.T) {
 		{"gaps php {\n  encode Reading: \"x\"\n}\n", `unknown gap "encode"`},
 		{"gaps php {\n  type Reading: x\n}\n", "expected the reason, as a quoted string"},
 		{"gaps elxir {\n  type Reading: \"x\"\n}\n", "gaps elxir: not a language"},
+		{"gaps php {\n  kind int: \"x\"\n}\n", "gaps php: no tested type holds kind int (they hold float64)"},
+		{"gaps php {\n  kind float64: \"x\"\n  kind float64: \"y\"\n}\n", "this gap is already declared for php"},
+		{"gaps php {\n  kind float64: \"\"\n}\n", "a gap needs a reason"},
 		{"gaps php {\n  type Reading: \"x\"\n}\ngaps php {\n  type Reading: \"y\"\n}\n", "gaps for php are already declared"},
 	}
 	for _, tc := range tests {
