@@ -90,6 +90,17 @@ foreach (json_decode($vectorsJson, false, 512, JSON_THROW_ON_ERROR) as $v) {
     check(canonicalJson(json_encode($out)) === canonicalJson($data), "vector {$v->name} round-trips");
 }
 
+// Each vector's schema is one the library implements, and kinds.json names
+// what it must report missing.
+$unsupportedKinds = Closure::bind(fn (array $a): array => Worker::unsupportedKinds($parseSchema($a)), null, Worker::class);
+foreach (json_decode($vectorsJson, true, 512, JSON_THROW_ON_ERROR) as $v) {
+    check($unsupportedKinds($v['schema']) === [], "vector {$v['name']} needs no unsupported kind");
+}
+$kindsJson = file_get_contents(__DIR__ . '/../../vectors/kinds.json');
+foreach (json_decode($kindsJson, true, 512, JSON_THROW_ON_ERROR) as $k) {
+    check($unsupportedKinds($k['schema']) === $k['unsupported'], $k['name']);
+}
+
 // ── Worker::resolveRegistered ────────────────────────────────────────────
 //
 // The test a conformance run cannot replace: an unresolved (type, format) is

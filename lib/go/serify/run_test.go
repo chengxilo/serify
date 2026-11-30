@@ -89,6 +89,7 @@ func TestRun_Bind(t *testing.T) {
 		"known":          {bindLine("u64rec", u64Schema), "OK"},
 		"unknown type":   {bindLine("nonexistent", u64Schema), "SKIPPED"},
 		"unknown format": {`{"op":"bind","schema":` + u64Schema + `,"type":"u64rec","format":"nonexistent"}`, "SKIPPED"},
+		"unknown kind":   {bindLine("u64rec", `[{"name":"user_id","type":"list<int>"}]`), "UNSUPPORTED"},
 		"no type":        {`{"op":"bind","schema":` + u64Schema + `}`, "ERROR"},
 	}
 	for name, tc := range tests {
@@ -97,6 +98,9 @@ func TestRun_Bind(t *testing.T) {
 			require.Len(t, resps, 1)
 			assert.Equal(t, "bind", resps[0]["op"])
 			assert.Equal(t, tc.status, resps[0]["status"])
+			if tc.status == "UNSUPPORTED" {
+				assert.Equal(t, []any{"int"}, resps[0]["kinds"])
+			}
 		})
 	}
 }

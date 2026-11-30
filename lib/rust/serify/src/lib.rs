@@ -454,6 +454,78 @@ fn parse_schema_variants(arr: &[Value]) -> Vec<SchemaVariant> {
         .collect()
 }
 
+/// Every kind this library implements: the names a schema type string starts with.
+#[cfg(feature = "worker")]
+const KINDS: &[&str] = &[
+    "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
+    "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
+    "enum", "sum",
+];
+
+/// Splits on every comma not nested inside `<>` or `[]`.
+#[cfg(feature = "worker")]
+fn split_top_level(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0i32, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '[' | '<' => depth += 1,
+            ']' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+/// Every kind in the schema this library does not implement, sorted. An unknown
+/// kind's parameters are not looked into, since nothing here knows their shape.
+#[cfg(feature = "worker")]
+fn unsupported_kinds(schema: &[SchemaField]) -> Vec<String> {
+    fn typ(t: &str, missing: &mut std::collections::BTreeSet<String>) {
+        let (base, inner) = match t.split_once('<') {
+            Some((base, rest)) => (base, rest.strip_suffix('>')),
+            None => (t, None),
+        };
+        if !KINDS.contains(&base) {
+            missing.insert(base.to_string());
+            return;
+        }
+        let Some(inner) = inner.filter(|_| base != "enum" && base != "sum") else {
+            return;
+        };
+        let params = split_top_level(inner);
+        let params = if base == "array" {
+            &params[..1]
+        } else {
+            &params[..]
+        };
+        for p in params {
+            typ(p.trim(), missing);
+        }
+    }
+    fn field(sf: &SchemaField, missing: &mut std::collections::BTreeSet<String>) {
+        typ(&sf.typ, missing);
+        for f in &sf.fields {
+            field(f, missing);
+        }
+        for v in &sf.variants {
+            if let Some(p) = &v.payload {
+                field(p, missing);
+            }
+        }
+    }
+    let mut missing = std::collections::BTreeSet::new();
+    for sf in schema {
+        field(sf, &mut missing);
+    }
+    missing.into_iter().collect()
+}
+
 // decode_field_map / encode_field_map
 
 #[cfg(feature = "worker")]
@@ -1275,7 +1347,7 @@ impl Default for Suite {
 #[cfg(feature = "worker")]
 /// The protocol revision this library speaks. The runner requires an exact
 /// match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION: u32 = 2;
+const PROTOCOL_VERSION: u32 = 3;
 
 // --- audit helpers ----------------------------------------------------------
 
@@ -1405,6 +1477,12 @@ pub fn run_suite(suite: Suite) {
                     .and_then(|t| t.formats.get(format_name));
                 if active.is_none() {
                     emit!(json!({"op": "bind", "status": "SKIPPED"}));
+                    continue;
+                }
+                let kinds = unsupported_kinds(&schema);
+                if !kinds.is_empty() {
+                    active = None;
+                    emit!(json!({"op": "bind", "status": "UNSUPPORTED", "kinds": kinds}));
                     continue;
                 }
                 audit_enabled = msg["audit"].as_bool().unwrap_or(false);
@@ -1691,6 +1769,26 @@ mod tests {
             let back =
                 encode_field_map(&fm, &schema).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
             assert_eq!(back, v["data"], "{name} did not round-trip");
+        }
+    }
+
+    /// Each vector's schema is one the library implements, and kinds.json names
+    /// what it must report missing.
+    #[test]
+    fn unsupported_kinds_shared() {
+        let read = |file: &str| -> Vec<Value> {
+            let path = format!("{}/../../vectors/{file}", env!("CARGO_MANIFEST_DIR"));
+            serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("parse")
+        };
+        for v in read("vectors.json") {
+            let schema = parse_schema_fields(v["schema"].as_array().expect("vector schema"));
+            assert!(unsupported_kinds(&schema).is_empty(), "{}", v["name"]);
+        }
+        for k in read("kinds.json") {
+            let schema = parse_schema_fields(k["schema"].as_array().expect("schema"));
+            let want: Vec<String> =
+                serde_json::from_value(k["unsupported"].clone()).expect("unsupported");
+            assert_eq!(unsupported_kinds(&schema), want, "{}", k["name"]);
         }
     }
 

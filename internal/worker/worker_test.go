@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const pingOK = `echo '{"op":"ping","protocol_version":2,"status":"OK"}'`
+const pingOK = `echo '{"op":"ping","protocol_version":3,"status":"OK"}'`
 
 // stubScript answers ping, bind (an ERROR unless type and format are both
 // set), serialize and deserialize with canned OK responses.
@@ -236,4 +236,39 @@ func TestBind_TimeoutMarksWorkerDead(t *testing.T) {
 	assert.True(t, w.dead)
 	assert.ErrorContains(t, w.Bind(context.Background(), fieldY, "order", "binary", 1, false), "dead",
 		"a later bind must refuse at once instead of racing the abandoned reader")
+}
+
+// UNSUPPORTED names kinds the schema holds; naming none, or one it does not
+// hold, is the library misreading the schema.
+func TestBind_Unsupported(t *testing.T) {
+	schema := []conf.Field{{Name: "tags", Type: conf.FieldType{Base: "list", Elem: &conf.FieldType{Base: "string"}}}}
+	tests := map[string]struct {
+		kinds   string
+		want    []string
+		wantErr string
+	}{
+		"kinds the schema holds":  {`["list","string"]`, []string{"list", "string"}, ""},
+		"no kind":                 {`[]`, nil, "without naming a kind"},
+		"a kind it does not hold": {`["int"]`, nil, `naming kind "int", which the schema does not hold (it holds list, string)`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			w, err := startScript(t, `#!/bin/sh
+read -r _
+`+pingOK+`
+read -r _
+echo '{"op":"bind","status":"UNSUPPORTED","kinds":`+tc.kinds+`}'
+cat >/dev/null
+`)
+			require.NoError(t, err)
+			err = w.Bind(context.Background(), schema, "thing", "binary", 3, false)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			var unsupported *UnsupportedKindsError
+			require.ErrorAs(t, err, &unsupported)
+			assert.Equal(t, tc.want, unsupported.Kinds)
+		})
+	}
 }

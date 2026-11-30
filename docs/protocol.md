@@ -40,7 +40,7 @@ bind at all. Workers must not treat ping as a reason to change bound state.
 {
   "op": "ping",
   "status": "OK",
-  "protocol_version": 2
+  "protocol_version": 3
 }
 ```
 
@@ -56,13 +56,13 @@ to skip.
 
 ### Protocol version
 
-`protocol_version` is a single integer, currently **2**, incremented on every
+`protocol_version` is a single integer, currently **3**, incremented on every
 breaking change to the messages in this document. The runner requires an **exact
 match** and refuses to start a worker that reports anything else:
 
 ```
 Error: start rust worker: ping rust worker: protocol version mismatch:
-  worker library speaks 1, this serify needs 2 — rebuild the worker
+  worker library speaks 2, this serify needs 3 — rebuild the worker
   against the current library
 ```
 
@@ -141,9 +141,38 @@ The payload is a full schema field, so it nests: a struct payload carries its ow
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `op` | string | yes | Must be `"bind"` |
-| `status` | string | yes | `"OK"`, `"SKIPPED"`, or `"ERROR"` |
+| `status` | string | yes | `"OK"`, `"SKIPPED"`, `"UNSUPPORTED"`, or `"ERROR"` |
 | `error` | string | no | Error message (when status is `"ERROR"`) |
 | `reason` | string | no | Why the type was declined (when status is `"SKIPPED"`) |
+| `kinds` | array | when `"UNSUPPORTED"` | The kinds in the schema the library does not implement, sorted |
+
+#### Kinds a library does not implement
+
+A schema field's kind is the name its `type` starts with: `uint64`, `list`,
+`map`, `sum`, and so on, at any depth — a list's element, a map's key and value,
+a struct's fields, a sum's payloads. Before anything else in a bind for a type
+and format it has registered, a worker checks every kind in the schema against those its
+library implements. If any is missing, it answers with all of them instead of
+binding:
+
+```json
+{"op": "bind", "status": "UNSUPPORTED", "kinds": ["bits", "int"]}
+```
+
+This is how a kind arrives without a protocol bump: a library that has not
+caught up says which kind it lacks, before a single case runs, instead of
+failing every case with an error of its own. The runner checks that each kind
+named is one the schema holds, and reports every case of the type as skipped
+for those kinds. A skip fails the run unless the suite declares it, either for
+the type (`type`, `format`, `serialize`, `deserialize`) or for each kind named:
+
+```
+gaps elixir {
+  kind int: "no big integers in this library yet"
+}
+```
+
+`SKIPPED` stays the answer for a type or format the worker has not registered.
 
 **Strictness:** The runner requires a non-empty `type` AND `format` in the bind
 request; either being empty is a fatal error. A worker never uses bind to report
@@ -257,6 +286,7 @@ message. No response is expected.
 | `OK` | Operation completed successfully |
 | `ERROR` | Operation failed (serialization/deserialization error) |
 | `SKIPPED` | Operation skipped (e.g. unsupported format, or direction not registered when a format supports only serialize or only deserialize) |
+| `UNSUPPORTED` | Bind only: the schema holds kinds the library does not implement, named in `kinds` |
 
 ## Audit report
 

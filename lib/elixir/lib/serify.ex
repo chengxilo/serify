@@ -21,7 +21,7 @@ defmodule WorkerLib do
 
   # The protocol revision this library speaks. The runner requires an exact
   # match and refuses to start a worker reporting anything else.
-  @protocol_version 2
+  @protocol_version 3
 
   defmodule Variant do
     @moduledoc """
@@ -151,10 +151,14 @@ defmodule WorkerLib do
 
     pair = resolve_registered(suite, Map.get(msg, "type", ""), Map.get(msg, "format", ""))
 
-    case pair do
-      {ser, deser} ->
+    case {pair, unsupported_kinds(schema)} do
+      {{ser, deser}, []} ->
         emit(%{"op" => "bind", "status" => "OK"})
         {ser, deser, schema, audit_enabled}
+
+      {{_, _}, kinds} ->
+        emit(%{"op" => "bind", "status" => "UNSUPPORTED", "kinds" => kinds})
+        {nil, nil, schema, audit_enabled}
 
       _ ->
         emit(%{"op" => "bind", "status" => "SKIPPED"})
@@ -303,6 +307,53 @@ defmodule WorkerLib do
         tags:     Map.get(f, "tags", %{})
       }
     end)
+  end
+
+  # Every kind this library implements: the names a schema type string starts with.
+  @kinds MapSet.new(~w(uint8 uint16 uint32 uint64 uint128 int8 int16 int32 int64 int128
+                       float32 float64 bool string bytes struct optional list array map enum sum))
+
+  @doc """
+  Every kind in the schema this library does not implement, sorted. An unknown
+  kind's parameters are not looked into, since nothing here knows their shape.
+  """
+  def unsupported_kinds(schema) do
+    schema |> Enum.flat_map(&field_kinds/1) |> Enum.reject(&MapSet.member?(@kinds, &1)) |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp field_kinds(sf) do
+    payloads = for %{payload: p} when p != nil <- sf.variants, do: p
+    type_kinds(sf.type) ++ Enum.flat_map(sf.fields ++ payloads, &field_kinds/1)
+  end
+
+  defp type_kinds(type) do
+    {base, params} =
+      case String.split(type, "<", parts: 2) do
+        [base] -> {base, []}
+        [base, rest] -> {base, split_top_level(String.replace_suffix(rest, ">", ""))}
+      end
+
+    cond do
+      not MapSet.member?(@kinds, base) -> [base]
+      base in ["enum", "sum"] -> []
+      base == "array" -> params |> Enum.take(1) |> Enum.flat_map(&type_kinds(String.trim(&1)))
+      true -> Enum.flat_map(params, &type_kinds(String.trim(&1)))
+    end
+  end
+
+  # Splits on every comma not nested inside <> or [].
+  defp split_top_level(s) do
+    {parts, current, _depth} =
+      s
+      |> String.graphemes()
+      |> Enum.reduce({[], "", 0}, fn
+        c, {parts, cur, d} when c in ["<", "["] -> {parts, cur <> c, d + 1}
+        c, {parts, cur, d} when c in [">", "]"] -> {parts, cur <> c, d - 1}
+        ",", {parts, cur, 0} -> {[cur | parts], "", 0}
+        c, {parts, cur, d} -> {parts, cur <> c, d}
+      end)
+
+    Enum.reverse([current | parts])
   end
 
   # One arm of a sum: a tag and its payload schema (nil for a unit variant).

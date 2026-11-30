@@ -105,7 +105,7 @@ _LIST_ELEMS: frozenset[str] = frozenset((*_SCALARS, "struct"))
 
 # The protocol revision this library speaks. The runner requires an exact
 # match and refuses to start a worker reporting anything else.
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 
 def _find_schema_variant(sf: dict[str, Any], tag: str) -> dict[str, Any]:
@@ -221,6 +221,59 @@ def _split_map_types(typ: str) -> tuple[str, str]:
         elif ch == "," and depth == 0:
             return inner[:i].strip(), inner[i+1:].strip()
     return "", inner.strip()
+
+
+_KINDS = frozenset({
+    "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
+    "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
+    "enum", "sum",
+})
+"""Every kind this library implements: the names a schema type string starts with."""
+
+
+def _split_top_level(s: str) -> list[str]:
+    """Split on every comma not nested inside <> or []."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(s):
+        if ch in ("<", "["): depth += 1
+        elif ch in (">", "]"): depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(s[start:i])
+            start = i + 1
+    parts.append(s[start:])
+    return parts
+
+
+def _unsupported_kinds(schema: _Schema) -> list[str]:
+    """Every kind in the schema this library does not implement, sorted.
+
+    An unknown kind's parameters are not looked into, since nothing here knows
+    their shape.
+    """
+    missing: set[str] = set()
+
+    def typ(t: str) -> None:
+        base, bracket, inner = t.partition("<")
+        if base not in _KINDS:
+            missing.add(base)
+            return
+        if not bracket or base in ("enum", "sum"):
+            return
+        params = _split_top_level(inner.removesuffix(">"))
+        for p in params[:1] if base == "array" else params:
+            typ(p.strip())
+
+    def field(sf: dict[str, Any]) -> None:
+        typ(sf["type"])
+        for f in sf.get("fields") or []:
+            field(f)
+        for v in sf.get("variants") or []:
+            if v.get("payload"):
+                field(v["payload"])
+
+    for sf in schema:
+        field(sf)
+    return sorted(missing)
 
 
 def _decode_map(val_type: str, nested_schema: _Schema, obj: dict[str, Any]) -> dict[str, Any]:
@@ -993,6 +1046,11 @@ def _run_loop(
             if pair is None:
                 serialize_fn = deserialize_fn = None
                 _emit({"op": "bind", "status": "SKIPPED"})
+                continue
+            kinds = _unsupported_kinds(schema)
+            if kinds:
+                serialize_fn = deserialize_fn = None
+                _emit({"op": "bind", "status": "UNSUPPORTED", "kinds": kinds})
                 continue
             serialize_fn, deserialize_fn = pair
             _emit({"op": "bind", "status": "OK"})

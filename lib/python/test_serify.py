@@ -157,6 +157,21 @@ def test_vectors():
         assert encode_field_map(fm, v["schema"]) == v["data"], f"{v['name']} did not round-trip"
 
 
+def test_unsupported_kinds():
+    """Each vector's schema is one the library implements, and kinds.json names
+    what it must report missing."""
+    import json
+    import pathlib
+
+    from serify import _unsupported_kinds
+
+    root = pathlib.Path(__file__).parent.parent / "vectors"
+    for v in json.loads((root / "vectors.json").read_text(encoding="utf-8")):
+        assert _unsupported_kinds(v["schema"]) == [], v["name"]
+    for k in json.loads((root / "kinds.json").read_text(encoding="utf-8")):
+        assert _unsupported_kinds(k["schema"]) == k["unsupported"], k["name"]
+
+
 def test_floats_arrive_as_floats():
     """A float in a list or map must reach the worker as a float.
 

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,16 @@ var (
 // running fine but does not implement that (type, format). Only Bind returns
 // it.
 var ErrTypeNotSupported = errors.New("worker does not support this type/format")
+
+// UnsupportedKindsError means the worker answered bind with UNSUPPORTED: its
+// library does not implement Kinds, which the schema holds.
+type UnsupportedKindsError struct {
+	Kinds []string
+}
+
+func (e *UnsupportedKindsError) Error() string {
+	return "the worker's library does not implement " + strings.Join(e.Kinds, ", ")
+}
 
 // Worker represents a running language worker process.
 type Worker struct {
@@ -174,7 +185,9 @@ func (w *Worker) ping(ctx context.Context, timeoutSec int) error {
 // detection checks. Cancelling ctx interrupts the wait for the worker's response.
 //
 // A worker that does not implement the pair answers SKIPPED, which comes back as
-// ErrTypeNotSupported — a declaration, not a failure.
+// ErrTypeNotSupported — a declaration, not a failure. One whose library lacks a
+// kind the schema holds answers UNSUPPORTED, which comes back as an
+// *UnsupportedKindsError.
 func (w *Worker) Bind(
 	ctx context.Context,
 	schema []conf.Field,
@@ -215,8 +228,26 @@ func (w *Worker) Bind(
 			return ErrTypeNotSupported
 		}
 		return fmt.Errorf("%w: %s", ErrTypeNotSupported, resp.Reason)
+	case proto.StatusUnsupported:
+		return unsupportedKinds(resp.Kinds, schema)
 	}
 	return fmt.Errorf("bind answered with unknown status %q", resp.Status)
+}
+
+// unsupportedKinds checks an UNSUPPORTED answer: a kind the schema does not
+// hold is the library misreading the schema, not a gap in it.
+func unsupportedKinds(kinds []string, schema []conf.Field) error {
+	if len(kinds) == 0 {
+		return errors.New("bind answered UNSUPPORTED without naming a kind")
+	}
+	held := conf.KindsIn(schema)
+	for _, k := range kinds {
+		if !slices.Contains(held, k) {
+			return fmt.Errorf("bind answered UNSUPPORTED naming kind %q, which the schema does not hold (it holds %s)",
+				k, strings.Join(held, ", "))
+		}
+	}
+	return &UnsupportedKindsError{Kinds: kinds}
 }
 
 // Send sends a case request and waits for its response. Cancelling ctx

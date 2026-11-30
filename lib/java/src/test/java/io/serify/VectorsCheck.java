@@ -41,9 +41,27 @@ public final class VectorsCheck {
                 failures++;
             }
         }
+        // Each vector's schema is one the library implements, and kinds.json,
+        // beside vectors.json, names what it must report missing.
+        for (JsonNode v : mapper.readTree(new File(args[0]))) {
+            var got = WorkerLib.unsupportedKinds(WorkerLib.parseSchemaFields(v.get("schema")));
+            failures += report(got.isEmpty(), v.get("name").asText() + " needs no unsupported kind", got);
+        }
+        for (JsonNode k : mapper.readTree(new File(new File(args[0]).getParentFile(), "kinds.json"))) {
+            var got = WorkerLib.unsupportedKinds(WorkerLib.parseSchemaFields(k.get("schema")));
+            var want = new java.util.ArrayList<String>();
+            k.get("unsupported").forEach(n -> want.add(n.asText()));
+            failures += report(got.equals(want), k.get("name").asText(), got);
+        }
         if (failures > 0) {
             System.out.println(failures + " vector(s) failed");
             System.exit(1);
         }
+    }
+
+    private static int report(boolean ok, String what, Object got) {
+        System.out.println((ok ? "ok   " : "FAIL ") + what);
+        if (!ok) System.out.println("     got " + got);
+        return ok ? 0 : 1;
     }
 }

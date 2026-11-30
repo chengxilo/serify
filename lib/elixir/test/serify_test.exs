@@ -38,6 +38,20 @@ defmodule WorkerLibTest do
     end
   end
 
+  # Each vector's schema is one the library implements, and kinds.json names
+  # what it must report missing.
+  test "unsupported kinds match the shared lists" do
+    read = fn file -> Path.join([__DIR__, "..", "..", "vectors", file]) |> File.read!() |> Jason.decode!() end
+
+    for v <- read.("vectors.json") do
+      assert WorkerLib.unsupported_kinds(WorkerLib.parse_schema_fields(v["schema"])) == [], v["name"]
+    end
+
+    for k <- read.("kinds.json") do
+      assert WorkerLib.unsupported_kinds(WorkerLib.parse_schema_fields(k["schema"])) == k["unsupported"], k["name"]
+    end
+  end
+
   # ── resolve_registered ──────────────────────────────────────────────────
   #
   # The test a conformance run cannot replace. An unresolved (type, format) is

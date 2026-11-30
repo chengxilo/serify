@@ -671,6 +671,58 @@ static std::vector<SchemaField> parse_schema_fields(const Json& arr) {
     return result;
 }
 
+// Splits on every comma not nested inside <> or [].
+static std::vector<std::string> serify_split_top_level(const std::string& s) {
+    std::vector<std::string> parts;
+    int depth = 0;
+    size_t start = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        char c = s[i];
+        if (c == '<' || c == '[') depth++;
+        else if (c == '>' || c == ']') depth--;
+        else if (c == ',' && depth == 0) { parts.push_back(s.substr(start, i - start)); start = i + 1; }
+    }
+    parts.push_back(s.substr(start));
+    return parts;
+}
+
+static std::string serify_trim(const std::string& s) {
+    size_t b = s.find_first_not_of(' '), e = s.find_last_not_of(' ');
+    return b == std::string::npos ? "" : s.substr(b, e - b + 1);
+}
+
+static void serify_collect_unsupported(const std::string& t, std::set<std::string>& missing) {
+    // Every kind this library implements: the names a schema type string starts with.
+    static const std::set<std::string> kKinds = {
+        "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
+        "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
+        "enum", "sum",
+    };
+    size_t open = t.find('<');
+    std::string base = open == std::string::npos ? t : t.substr(0, open);
+    if (!kKinds.count(base)) { missing.insert(base); return; }
+    if (open == std::string::npos || base == "enum" || base == "sum") return;
+    size_t end = !t.empty() && t.back() == '>' ? t.size() - 1 : t.size();
+    auto params = serify_split_top_level(t.substr(open + 1, end - open - 1));
+    if (base == "array") params.resize(1);
+    for (auto& p : params) serify_collect_unsupported(serify_trim(p), missing);
+}
+
+static void serify_collect_unsupported(const SchemaField& sf, std::set<std::string>& missing) {
+    serify_collect_unsupported(sf.type, missing);
+    for (auto& f : sf.fields) serify_collect_unsupported(f, missing);
+    for (auto& v : sf.variants)
+        for (auto& p : v.payload) serify_collect_unsupported(p, missing);
+}
+
+// Every kind in the schema this library does not implement, sorted. An unknown
+// kind's parameters are not looked into, since nothing here knows their shape.
+static std::vector<std::string> unsupported_kinds(const std::vector<SchemaField>& schema) {
+    std::set<std::string> missing;
+    for (auto& sf : schema) serify_collect_unsupported(sf, missing);
+    return {missing.begin(), missing.end()};
+}
+
 // Split "array<T,N>" into its element type and length.
 static std::pair<std::string, size_t> serify_split_array(const std::string& t) {
     std::string inner = t.substr(6, t.size() - 7);
@@ -1065,7 +1117,7 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-static const int PROTOCOL_VERSION = 2;
+static const int PROTOCOL_VERSION = 3;
 
 // Audit helpers. They live in `detail`, not `serify`: detect_zero_copy_cpp
 // mutates its buffer argument in place with no synchronization, which is safe
@@ -1305,11 +1357,19 @@ inline void run_suite(const SuiteMap& suite) {
 
             auto r = Json::obj_();
             r.set("op", Json::str_("bind"));
-            if (pair == nullptr) {
+            auto kinds = pair == nullptr ? std::vector<std::string>{} : unsupported_kinds(schema);
+            if (pair == nullptr || !kinds.empty()) {
                 serialize = nullptr;
                 deserialize = nullptr;
                 model_audit = nullptr;
-                r.set("status", Json::str_("SKIPPED"));
+                if (pair == nullptr) {
+                    r.set("status", Json::str_("SKIPPED"));
+                } else {
+                    r.set("status", Json::str_("UNSUPPORTED"));
+                    auto arr = Json::arr_();
+                    for (auto& k : kinds) arr.push(Json::str_(k));
+                    r.set("kinds", arr);
+                }
             } else {
                 serialize = pair->serialize;
                 deserialize = pair->deserialize;

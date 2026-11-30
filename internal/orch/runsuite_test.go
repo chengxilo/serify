@@ -30,7 +30,7 @@ while read line; do
   op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
   id=$(echo "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
   case "$op" in
-    ping) echo '{"op":"ping","protocol_version":2,"status":"OK"}' ;;
+    ping) echo '{"op":"ping","protocol_version":3,"status":"OK"}' ;;
     exit) exit 0 ;;
 ` + arms + `
   esac
@@ -136,6 +136,24 @@ func TestRunSuite(t *testing.T) {
 			assert.Equal(t, tc.deser, got["other"][report.OpDeserialize].Status, "deserialize: %s", got["other"][report.OpDeserialize].Detail)
 			assert.Equal(t, tc.success, rep.Success())
 		})
+	}
+}
+
+// A worker whose library lacks a kind is a skip that carries the kind.
+func TestRunSuite_UnsupportedKind(t *testing.T) {
+	workers := map[string]*worker.Worker{
+		"ref":   startStubWorker(t, "ref", healthyWorker),
+		"other": startStubWorker(t, "other", stub(`    bind) echo '{"op":"bind","status":"UNSUPPORTED","kinds":["uint32"]}' ;;`)),
+	}
+	set := testCasesSet()
+	rep := newTestReport(set, []string{"ref", "other"})
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}))
+
+	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]["other"]
+	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
+		assert.Equal(t, report.StatusSkip, got[op].Status, got[op].Detail)
+		assert.Equal(t, []string{"uint32"}, got[op].Kinds)
+		assert.Contains(t, got[op].Detail, "does not implement uint32")
 	}
 }
 

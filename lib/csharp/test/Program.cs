@@ -32,8 +32,29 @@ foreach (var v in doc.RootElement.EnumerateArray())
         failures++;
     }
 }
+// Each vector's schema is one the library implements, and kinds.json, beside
+// vectors.json, names what it must report missing.
+foreach (var v in doc.RootElement.EnumerateArray())
+{
+    var got = Worker.UnsupportedKinds(SchemaField.ParseArray(v.GetProperty("schema")));
+    failures += Report(got.Count == 0, $"{v.GetProperty("name").GetString()} needs no unsupported kind", got);
+}
+using var kinds = JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(args[0])!, "kinds.json")));
+foreach (var k in kinds.RootElement.EnumerateArray())
+{
+    var got = Worker.UnsupportedKinds(SchemaField.ParseArray(k.GetProperty("schema")));
+    var want = k.GetProperty("unsupported").EnumerateArray().Select(e => e.GetString()!).ToList();
+    failures += Report(got.SequenceEqual(want), k.GetProperty("name").GetString()!, got);
+}
 if (failures > 0)
 {
     Console.WriteLine($"{failures} vector(s) failed");
     Environment.Exit(1);
+}
+
+static int Report(bool ok, string what, IReadOnlyList<string> got)
+{
+    Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}");
+    if (!ok) Console.WriteLine($"     got [{string.Join(", ", got)}]");
+    return ok ? 0 : 1;
 }

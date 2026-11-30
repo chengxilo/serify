@@ -54,6 +54,36 @@ func (ft FieldType) label() string {
 	return ft.String()
 }
 
+// KindsIn returns, sorted, every kind the schema holds at any depth: what a
+// worker's library must implement to bind it.
+func KindsIn(schema []Field) []string {
+	seen := map[string]bool{}
+	var walk func(ft *FieldType)
+	walk = func(ft *FieldType) {
+		if ft == nil {
+			return
+		}
+		seen[ft.Base] = true
+		walk(ft.Elem)
+		walk(ft.Key)
+		for _, f := range ft.Fields {
+			walk(&f.Type)
+		}
+		for _, v := range ft.Variants {
+			walk(v.Type)
+		}
+	}
+	for _, f := range schema {
+		walk(&f.Type)
+	}
+	kinds := make([]string, 0, len(seen))
+	for k := range seen {
+		kinds = append(kinds, k)
+	}
+	slices.Sort(kinds)
+	return kinds
+}
+
 // Variant is one arm of a sum<...>: a tag name and its payload type.
 // A sum is a sum-of-products — each variant is a product of 0..N fields:
 //   - Type == nil            → a unit variant (no payload), e.g. `balanced`

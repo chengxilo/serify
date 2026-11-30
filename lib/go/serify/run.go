@@ -184,10 +184,13 @@ func Run(suite Suite) {
 	// emitSkip reports that this worker does not implement the type or format the
 	// runner just asked for. The bindings are cleared first so a later serialize
 	// on the same connection cannot silently run against the previous type.
-	emitSkip := func() {
+	unbind := func() {
 		currentSerialize = nil
 		currentDeserialize = nil
 		currentSerHolder = nil
+	}
+	emitSkip := func() {
+		unbind()
 		emit(map[string]any{
 			"op":     proto.OpBind,
 			"status": proto.StatusSkipped,
@@ -246,6 +249,15 @@ func Run(suite Suite) {
 			bf, found := bt.formats[msg.Format]
 			if !found {
 				emitSkip()
+				continue
+			}
+			if kinds := unsupportedKinds(msg.Schema); len(kinds) > 0 {
+				unbind()
+				emit(map[string]any{
+					"op":       proto.OpBind,
+					wireStatus: proto.StatusUnsupported,
+					"kinds":    kinds,
+				})
 				continue
 			}
 			currentSerialize = bf.serializer

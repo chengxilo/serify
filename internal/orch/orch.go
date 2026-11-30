@@ -83,10 +83,18 @@ func runTypeFormat(
 ) error {
 	sub := make(map[string]*worker.Worker, len(workers))
 	for lang, w := range workers {
+		var unsupported *worker.UnsupportedKindsError
 		err := w.Bind(ctx, ty.Schema, ty.Name, format, opts.TimeoutSec, opts.Audit)
 		switch {
 		case err == nil:
 			sub[lang] = w
+		case errors.As(err, &unsupported):
+			for _, tc := range namespacedCases(ty, format) {
+				for _, op := range rounds(tc) {
+					rep.Add(report.Result{TestID: tc.Name, Language: lang, Operation: op,
+						Status: report.StatusSkip, Detail: err.Error(), Kinds: unsupported.Kinds})
+				}
+			}
 		case errors.Is(err, worker.ErrTypeNotSupported):
 			markType(rep, lang, ty, format, report.StatusSkip, err.Error())
 		default:

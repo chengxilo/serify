@@ -36,6 +36,28 @@ func TestVectors(t *testing.T) {
 	}
 }
 
+// TestUnsupportedKinds holds the library to the kinds every library shares:
+// each vector's schema is one it implements, and kinds.json names what it
+// must report missing.
+func TestUnsupportedKinds(t *testing.T) {
+	var vectors, kinds []struct {
+		Name        string
+		Schema      []SchemaField
+		Unsupported []string
+	}
+	for path, into := range map[string]any{"vectors.json": &vectors, "kinds.json": &kinds} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "vectors", path))
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, into))
+	}
+	for _, v := range vectors {
+		assert.Empty(t, unsupportedKinds(v.Schema), v.Name)
+	}
+	for _, k := range kinds {
+		assert.Equal(t, k.Unsupported, unsupportedKinds(k.Schema), k.Name)
+	}
+}
+
 func TestProtocol_MissingField_Skipped(t *testing.T) {
 	sc := []SchemaField{{Name: "a", Type: "uint32"}, {Name: "b", Type: "string"}}
 	fm := mustDecode(t, mkRaw(t, "a", 5), sc)

@@ -41,12 +41,15 @@ const (
 	StatusOK      Status = "OK"
 	StatusError   Status = "ERROR"
 	StatusSkipped Status = "SKIPPED"
+	// StatusUnsupported answers a bind whose schema holds kinds the worker's
+	// library does not implement; Kinds names them.
+	StatusUnsupported Status = "UNSUPPORTED"
 )
 
 // ProtocolVersion is the wire revision this runner speaks. Workers report theirs
 // in the ping response and the two must match exactly; there is no version range
 // to negotiate. Bump it on any breaking change to the messages below.
-const ProtocolVersion = 2
+const ProtocolVersion = 3
 
 // PingRequest is the startup health check. It names no type and carries no
 // schema: it only asks whether the worker is up and which protocol it speaks.
@@ -161,6 +164,9 @@ type Response struct {
 
 	Error  string `json:"error,omitempty"`
 	Reason string `json:"reason,omitempty"`
+
+	// Kinds is set only on an UNSUPPORTED bind response.
+	Kinds []string `json:"kinds,omitempty"`
 
 	Audit *AuditReport `json:"audit,omitempty"`
 }
