@@ -50,7 +50,7 @@ class Worker
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private const PROTOCOL_VERSION = 2;
+    private const PROTOCOL_VERSION = 3;
 
     /** Single-type worker: handles whatever type/format the runner asks for. */
     public static function run(callable $serialize, callable $deserialize, array $schema = []): void
@@ -112,6 +112,13 @@ class Worker
                         $serialize = null;
                         $deserialize = null;
                         self::emit(['op' => 'bind', 'status' => 'SKIPPED']);
+                        break;
+                    }
+                    $kinds = self::unsupportedKinds($schema);
+                    if ($kinds !== []) {
+                        $serialize = null;
+                        $deserialize = null;
+                        self::emit(['op' => 'bind', 'status' => 'UNSUPPORTED', 'kinds' => $kinds]);
                         break;
                     }
                     [$serialize, $deserialize] = $pair;
@@ -245,6 +252,78 @@ class Worker
             ];
         }
         return $result;
+    }
+
+    /** Every kind this library implements: the names a schema type string starts with. */
+    private const KINDS = [
+        'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
+        'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
+        'enum', 'sum',
+    ];
+
+    /**
+     * Every kind in the schema this library does not implement, sorted. An
+     * unknown kind's parameters are not looked into, since nothing here knows
+     * their shape.
+     *
+     * @return list<string>
+     */
+    private static function unsupportedKinds(array $schema): array
+    {
+        $missing = [];
+        $typ = function (string $t) use (&$typ, &$missing): void {
+            $open = strpos($t, '<');
+            $base = $open === false ? $t : substr($t, 0, $open);
+            if (!in_array($base, self::KINDS, true)) {
+                $missing[$base] = true;
+                return;
+            }
+            if ($open === false || $base === 'enum' || $base === 'sum') {
+                return;
+            }
+            $params = self::splitTopLevel(substr($t, $open + 1, str_ends_with($t, '>') ? -1 : null));
+            foreach ($base === 'array' ? array_slice($params, 0, 1) : $params as $p) {
+                $typ(trim($p));
+            }
+        };
+        $field = function (array $sf) use (&$field, $typ): void {
+            $typ($sf['type']);
+            foreach ($sf['fields'] as $f) {
+                $field($f);
+            }
+            foreach ($sf['variants'] as $v) {
+                if ($v['payload'] !== null) {
+                    $field($v['payload']);
+                }
+            }
+        };
+        foreach ($schema as $sf) {
+            $field($sf);
+        }
+        $kinds = array_map('strval', array_keys($missing));
+        sort($kinds, SORT_STRING);
+        return $kinds;
+    }
+
+    /** Splits on every comma not nested inside <> or []. */
+    private static function splitTopLevel(string $s): array
+    {
+        $parts = [];
+        $depth = 0;
+        $start = 0;
+        for ($i = 0, $n = strlen($s); $i < $n; $i++) {
+            $c = $s[$i];
+            if ($c === '<' || $c === '[') {
+                $depth++;
+            } elseif ($c === '>' || $c === ']') {
+                $depth--;
+            } elseif ($c === ',' && $depth === 0) {
+                $parts[] = substr($s, $start, $i - $start);
+                $start = $i + 1;
+            }
+        }
+        $parts[] = substr($s, $start);
+        return $parts;
     }
 
     /** One arm of a sum: a tag and its payload schema (null for a unit variant). */

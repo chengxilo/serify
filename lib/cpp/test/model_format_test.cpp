@@ -181,6 +181,28 @@ static void run_vector_tests() {
     }
 }
 
+// Each vector's schema is one the library implements, and kinds.json names
+// what it must report missing.
+static void run_kind_tests() {
+    std::string dir = std::string(__FILE__).substr(0, std::string(__FILE__).rfind('/')) + "/../../vectors/";
+    auto read = [&](const std::string& file) {
+        std::ifstream in(dir + file);
+        check(in.good(), (file + " opens").c_str());
+        std::stringstream raw;
+        raw << in.rdbuf();
+        return parse_json(raw.str());
+    };
+    for (auto& v : read("vectors.json").arr) {
+        std::string what = v.get("name")->as_str() + " needs no unsupported kind";
+        check(unsupported_kinds(parse_schema_fields(*v.get("schema"))).empty(), what.c_str());
+    }
+    for (auto& k : read("kinds.json").arr) {
+        std::vector<std::string> want;
+        for (auto& n : k.get("unsupported")->arr) want.push_back(n.as_str());
+        check(unsupported_kinds(parse_schema_fields(*k.get("schema"))) == want, k.get("name")->as_str().c_str());
+    }
+}
+
 int main() {
     // FieldMap getters throw on a missing key, and a broken conversion is
     // exactly the thing that leaves one missing. Catching here turns that into
@@ -189,6 +211,7 @@ int main() {
         run_tests();
         run_json_tests();
         run_vector_tests();
+        run_kind_tests();
     } catch (const std::exception& e) {
         std::printf("FAIL threw: %s\n", e.what());
         failures++;

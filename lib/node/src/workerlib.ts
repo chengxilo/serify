@@ -147,6 +147,51 @@ function parseSchemaVariants(arr: unknown[]): SchemaVariant[] {
   });
 }
 
+/** Every kind this library implements: the names a schema type string starts with. */
+const KINDS = new Set([
+  'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
+  'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
+  'enum', 'sum',
+]);
+
+/** Splits on every comma not nested inside <> or []. */
+function splitTopLevel(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '<' || c === '[') depth++;
+    else if (c === '>' || c === ']') depth--;
+    else if (c === ',' && depth === 0) { parts.push(s.slice(start, i)); start = i + 1; }
+  }
+  parts.push(s.slice(start));
+  return parts;
+}
+
+/**
+ * Every kind in the schema this library does not implement, sorted. An
+ * unknown kind's parameters are not looked into, since nothing here knows
+ * their shape. Exported for the library's own tests.
+ */
+export function unsupportedKinds(schema: SchemaField[]): string[] {
+  const missing = new Set<string>();
+  const typ = (t: string): void => {
+    const open = t.indexOf('<');
+    const base = open < 0 ? t : t.slice(0, open);
+    if (!KINDS.has(base)) { missing.add(base); return; }
+    if (open < 0 || base === 'enum' || base === 'sum') return;
+    const params = splitTopLevel(t.slice(open + 1, t.endsWith('>') ? -1 : undefined));
+    for (const p of base === 'array' ? params.slice(0, 1) : params) typ(p.trim());
+  };
+  const field = (sf: SchemaField): void => {
+    typ(sf.type);
+    for (const f of sf.fields ?? []) field(f);
+    for (const v of sf.variants ?? []) if (v.payload) field(v.payload);
+  };
+  for (const sf of schema) field(sf);
+  return [...missing].sort();
+}
+
 function findSchemaVariant(sf: SchemaField, tag: string): SchemaVariant {
   const sv = (sf.variants || []).find(v => v.name === tag);
   if (!sv) throw new Error(`unknown variant "${tag}"`);
@@ -455,7 +500,7 @@ type ModelProbedDeser = ((data: Buffer) => FieldMap) & {
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 
 // --- Serify decorators (requires experimentalDecorators, no reflect-metadata) ---
 
@@ -905,6 +950,13 @@ export function runSuite(
           serialize = undefined;
           deserialize = undefined;
           emit({ op: 'bind', status: 'SKIPPED' });
+          break;
+        }
+        const kinds = unsupportedKinds(schema);
+        if (kinds.length > 0) {
+          serialize = undefined;
+          deserialize = undefined;
+          emit({ op: 'bind', status: 'UNSUPPORTED', kinds });
           break;
         }
         serialize = pair.serialize;

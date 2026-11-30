@@ -315,7 +315,62 @@ public static class Worker
     /// The protocol revision this library speaks. The runner requires an exact
     /// match and refuses to start a worker reporting anything else.
     /// </summary>
-    private const int ProtocolVersion = 2;
+    private const int ProtocolVersion = 3;
+
+    /// <summary>
+    /// Every kind this library implements: the names a schema type string starts with.
+    /// </summary>
+    private static readonly HashSet<string> Kinds = new()
+    {
+        "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
+        "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
+        "enum", "sum",
+    };
+
+    /// <summary>
+    /// Every kind in the schema this library does not implement, sorted. An
+    /// unknown kind's parameters are not looked into, since nothing here knows
+    /// their shape.
+    /// </summary>
+    public static IReadOnlyList<string> UnsupportedKinds(IReadOnlyList<SchemaField> schema)
+    {
+        var missing = new SortedSet<string>(StringComparer.Ordinal);
+        void Typ(string t)
+        {
+            var open = t.IndexOf('<');
+            var kind = open < 0 ? t : t[..open];
+            if (!Kinds.Contains(kind)) { missing.Add(kind); return; }
+            if (open < 0 || kind is "enum" or "sum") return;
+            var parts = SplitTopLevel(t[(open + 1)..(t.EndsWith('>') ? t.Length - 1 : t.Length)]);
+            foreach (var p in kind == "array" ? parts.Take(1) : parts) Typ(p.Trim());
+        }
+        void Field(SchemaField sf)
+        {
+            Typ(sf.Type);
+            foreach (var f in sf.Fields) Field(f);
+            foreach (var v in sf.Variants) if (v.Payload is not null) Field(v.Payload);
+        }
+        foreach (var sf in schema) Field(sf);
+        return missing.ToList();
+    }
+
+    /// <summary>Splits on every comma not nested inside &lt;&gt; or [].</summary>
+    private static List<string> SplitTopLevel(string s)
+    {
+        var parts = new List<string>();
+        int depth = 0, start = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            switch (s[i])
+            {
+                case '<' or '[': depth++; break;
+                case '>' or ']': depth--; break;
+                case ',' when depth == 0: parts.Add(s[start..i]); start = i + 1; break;
+            }
+        }
+        parts.Add(s[start..]);
+        return parts;
+    }
 
     // Audit helpers. They stay private: DetectZeroCopy mutates its buffer
     // argument in place with no synchronization, which is safe only because the
@@ -560,6 +615,15 @@ public static class Worker
                         deserialize = null;
                         modelAudit = null;
                         Emit(new { op = "bind", status = "SKIPPED" });
+                        break;
+                    }
+                    var kinds = UnsupportedKinds(schema);
+                    if (kinds.Count > 0)
+                    {
+                        serialize = null;
+                        deserialize = null;
+                        modelAudit = null;
+                        Emit(new { op = "bind", status = "UNSUPPORTED", kinds });
                         break;
                     }
                     (serialize, deserialize, modelAudit) = pair.Value;

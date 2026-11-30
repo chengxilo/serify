@@ -43,6 +43,52 @@ type SchemaVariant struct {
 	Payload *SchemaField `json:"payload,omitempty"`
 }
 
+// unsupportedKinds returns, sorted, every kind in schema this library does not
+// implement. A kind is the name a type string starts with; an unknown one's
+// parameters are not looked into, since nothing here knows their shape.
+func unsupportedKinds(schema []SchemaField) []string {
+	missing := map[string]bool{}
+	var typ func(t string)
+	typ = func(t string) {
+		base, inner, parameterized := strings.Cut(t, "<")
+		if !slices.Contains(kind.AllBases, base) {
+			missing[base] = true
+			return
+		}
+		if !parameterized || base == kind.Enum || base == kind.Sum {
+			return
+		}
+		params := kind.SplitTopLevel(strings.TrimSuffix(inner, ">"))
+		if base == kind.Array {
+			params = params[:1]
+		}
+		for _, p := range params {
+			typ(strings.TrimSpace(p))
+		}
+	}
+	var field func(sf SchemaField)
+	field = func(sf SchemaField) {
+		typ(sf.Type)
+		for _, f := range sf.Fields {
+			field(f)
+		}
+		for _, v := range sf.Variants {
+			if v.Payload != nil {
+				field(*v.Payload)
+			}
+		}
+	}
+	for _, sf := range schema {
+		field(sf)
+	}
+	kinds := make([]string, 0, len(missing))
+	for k := range missing {
+		kinds = append(kinds, k)
+	}
+	slices.Sort(kinds)
+	return kinds
+}
+
 func findSchemaVariant(vs []SchemaVariant, tag string) *SchemaVariant {
 	for i := range vs {
 		if vs[i].Name == tag {

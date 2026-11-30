@@ -200,7 +200,7 @@ public final class WorkerLib {
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private static final int PROTOCOL_VERSION = 2;
+    private static final int PROTOCOL_VERSION = 3;
 
     // Audit helpers. They stay private: detectZeroCopy mutates its buffer
     // argument in place with no synchronization, which is safe only because the
@@ -505,11 +505,18 @@ public final class WorkerLib {
                         var pair = resolve.apply(msg.path("type").asText(""), msg.path("format").asText(""));
                         var resp = mapper.createObjectNode();
                         resp.put("op", "bind");
-                        if (pair == null) {
+                        var kinds = pair == null ? List.<String>of() : unsupportedKinds(schema);
+                        if (pair == null || !kinds.isEmpty()) {
                             serialize = null;
                             deserialize = null;
                             modelAudit = null;
-                            resp.put("status", "SKIPPED");
+                            if (pair == null) {
+                                resp.put("status", "SKIPPED");
+                            } else {
+                                resp.put("status", "UNSUPPORTED");
+                                var arr = resp.putArray("kinds");
+                                kinds.forEach(arr::add);
+                            }
                         } else {
                             serialize = pair.serialize();
                             deserialize = pair.deserialize();
@@ -815,6 +822,56 @@ public final class WorkerLib {
                 if (v != null) fm.raw().put(sf.name, v);
             }
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Kinds
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Every kind this library implements: the names a schema type string starts with. */
+    private static final Set<String> KINDS = Set.of(
+        "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
+        "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
+        "enum", "sum");
+
+    /** Splits on every comma not nested inside {@code <>} or {@code []}. */
+    private static List<String> splitTopLevel(String s) {
+        var parts = new ArrayList<String>();
+        int depth = 0, start = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '<' || ch == '[') depth++;
+            else if (ch == '>' || ch == ']') depth--;
+            else if (ch == ',' && depth == 0) { parts.add(s.substring(start, i)); start = i + 1; }
+        }
+        parts.add(s.substring(start));
+        return parts;
+    }
+
+    /**
+     * Every kind in the schema this library does not implement, sorted. An
+     * unknown kind's parameters are not looked into, since nothing here knows
+     * their shape.
+     */
+    static List<String> unsupportedKinds(List<SchemaField> schema) {
+        var missing = new TreeSet<String>();
+        for (var sf : schema) collectUnsupported(sf, missing);
+        return new ArrayList<>(missing);
+    }
+
+    private static void collectUnsupported(SchemaField sf, Set<String> missing) {
+        collectUnsupported(sf.type, missing);
+        for (var f : sf.fields) collectUnsupported(f, missing);
+        for (var v : sf.variants) if (v.payload != null) collectUnsupported(v.payload, missing);
+    }
+
+    private static void collectUnsupported(String type, Set<String> missing) {
+        int open = type.indexOf('<');
+        String base = open < 0 ? type : type.substring(0, open);
+        if (!KINDS.contains(base)) { missing.add(base); return; }
+        if (open < 0 || base.equals("enum") || base.equals("sum")) return;
+        var params = splitTopLevel(type.substring(open + 1, type.endsWith(">") ? type.length() - 1 : type.length()));
+        for (var p : base.equals("array") ? params.subList(0, 1) : params) collectUnsupported(p.trim(), missing);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

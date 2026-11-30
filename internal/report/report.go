@@ -64,6 +64,9 @@ type Result struct {
 	Operation string
 	Status    Status
 	Detail    string
+	// Kinds are what a SKIP's worker named as missing from its library, for
+	// the gaps check; they are not part of the records.
+	Kinds []string
 }
 
 // Report aggregates all results for printing.
