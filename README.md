@@ -764,8 +764,13 @@ gaps elixir {
   format Customer.json: "no JSON library in this worker yet"
   type Ledger: "…"                // every format, both directions
   deserialize Order: "…"          // one direction of a type
+  kind uint128: "…"               // every type holding a kind the worker's library lacks
 }
 ```
+
+A worker's library that lacks a kind says so when it is bound to a type holding
+it, before any case runs, and every case of that type is a skip that a `kind`
+gap (or a gap for the type) must declare.
 
 A worker that is expected to fail some tests lists them in a `known_failures`
 block; each becomes XFAIL, and one that passes after all becomes XPASS:

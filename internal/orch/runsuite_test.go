@@ -139,7 +139,8 @@ func TestRunSuite(t *testing.T) {
 	}
 }
 
-// A worker whose library lacks a kind is a skip that carries the kind.
+// A worker whose library lacks a kind is a skip that carries the kind, which a
+// kind gap then settles.
 func TestRunSuite_UnsupportedKind(t *testing.T) {
 	workers := map[string]*worker.Worker{
 		"ref":   startStubWorker(t, "ref", healthyWorker),
@@ -155,6 +156,9 @@ func TestRunSuite_UnsupportedKind(t *testing.T) {
 		assert.Equal(t, []string{"uint32"}, got[op].Kinds)
 		assert.Contains(t, got[op].Detail, "does not implement uint32")
 	}
+	CheckGaps(rep, set, map[string]conf.Gaps{"other": {Kinds: map[string]string{"uint32": "no 32-bit integers"}}})
+	assert.Equal(t, report.StatusGap, rep.Results[conf.TestIDFmt("thing", "binary", "basic")]["other"][report.OpSerialize].Status)
+	assert.True(t, rep.Success())
 }
 
 func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {

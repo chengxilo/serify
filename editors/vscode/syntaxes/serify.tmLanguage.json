@@ -192,6 +192,17 @@
           }
         },
         {
+          "match": "^\\s*(kind)\\s+([a-z][a-z0-9_]*)\\s*(?=:)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.gap.serify"
+            },
+            "2": {
+              "name": "support.type.kind.serify"
+            }
+          }
+        },
+        {
           "match": "^\\s*(type|format|case|serialize|deserialize)\\s+(?=[A-Z])",
           "captures": {
             "1": {

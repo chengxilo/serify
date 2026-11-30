@@ -196,6 +196,9 @@ func (s *Schema) checkGaps() error {
 				err = s.member(e.Pos, e.Type, e.Member, "")
 			case "case":
 				err = s.member(e.Pos, e.Type, "", e.Member)
+			case "kind":
+				// Kinds are the protocol's names, which conf checks once it has
+				// lowered the types to them.
 			default:
 				err = s.member(e.Pos, e.Type, "", "")
 			}

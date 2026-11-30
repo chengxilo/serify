@@ -24,11 +24,14 @@ import (
 //	Operations: serialize|deserialize → type → reason
 //	Cases:      "type/case" → reason; every format. The case is never sent to
 //	            the worker: it is for a value the language cannot represent.
+//	Kinds:      kind → reason; every type that holds the kind, when the
+//	            worker's library answers bind naming it as one it lacks
 type Gaps struct {
 	Types      map[string]string
 	Formats    map[string]string
 	Operations map[string]map[string]string
 	Cases      map[string]string
+	Kinds      map[string]string
 }
 
 // SkipReason returns the declared reason a worker may skip one direction of a
@@ -44,6 +47,20 @@ func (g Gaps) SkipReason(typeName, format, op string) (string, bool) {
 	return r, ok
 }
 
+// KindReason returns the declared reasons a worker's library may lack kinds,
+// and whether every one of them is declared.
+func (g Gaps) KindReason(kinds []string) (string, bool) {
+	reasons := make([]string, len(kinds))
+	for i, k := range kinds {
+		r, ok := g.Kinds[k]
+		if !ok {
+			return "", false
+		}
+		reasons[i] = k + ": " + r
+	}
+	return strings.Join(reasons, "; "), true
+}
+
 // CaseReason returns the declared reason a case is not sent to the worker.
 func (g Gaps) CaseReason(typeName, caseName string) (string, bool) {
 	r, ok := g.Cases[typeName+"/"+caseName]
@@ -51,8 +68,15 @@ func (g Gaps) CaseReason(typeName, caseName string) (string, bool) {
 }
 
 // gapsOf collects each language's `gaps` block, keyed as test ids are: the
-// tested type's wire name, then the format or case.
-func gapsOf(s *idl.Schema) (map[string]Gaps, error) {
+// tested type's wire name, then the format or case. A kind entry must name a
+// kind one of types holds.
+func gapsOf(s *idl.Schema, types []*CasesFile) (map[string]Gaps, error) {
+	var held []string
+	for _, ty := range types {
+		held = append(held, KindsIn(ty.Schema)...)
+	}
+	slices.Sort(held)
+	held = slices.Compact(held)
 	out := map[string]Gaps{}
 	for _, d := range s.Gaps {
 		if !slices.Contains(lang.All, d.Lang) {
@@ -63,10 +87,17 @@ func gapsOf(s *idl.Schema) (map[string]Gaps, error) {
 			Formats:    map[string]string{},
 			Operations: map[string]map[string]string{},
 			Cases:      map[string]string{},
+			Kinds:      map[string]string{},
 		}
 		for _, e := range d.Entries {
 			t := strcase.ToSnake(e.Type)
 			switch e.Kind {
+			case "kind":
+				if !slices.Contains(held, e.Member) {
+					return nil, fmt.Errorf("%s: gaps %s: no tested type holds kind %s (they hold %s)",
+						e.Pos, d.Lang, e.Member, strings.Join(held, ", "))
+				}
+				g.Kinds[e.Member] = e.Reason
 			case "type":
 				g.Types[t] = e.Reason
 			case "format":
@@ -116,5 +147,6 @@ func CheckReference(set *CasesSet) error {
 }
 
 func (g Gaps) empty() bool {
-	return len(g.Types) == 0 && len(g.Formats) == 0 && len(g.Operations) == 0 && len(g.Cases) == 0
+	return len(g.Types) == 0 && len(g.Formats) == 0 && len(g.Operations) == 0 && len(g.Cases) == 0 &&
+		len(g.Kinds) == 0
 }

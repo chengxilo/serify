@@ -158,7 +158,8 @@ reject   = "reject" fname "{" BYTES "}" ;          (* bytes every decoder must r
 gaps     = "gaps" ident "{" { gap } "}" ;
 gap      = ( "type" | "serialize" | "deserialize" ) TypeName ":" STRING
          | "format" TypeName "." fname ":" STRING
-         | "case" TypeName "." ident ":" STRING ;
+         | "case" TypeName "." ident ":" STRING
+         | "kind" ident ":" STRING ;                (* a kind, as the protocol names it *)
 known    = "known_failures" ident "{" { TypeName "." fname "." ident ":" STRING } "}" ;
 value    = ident [ "(" value ")" ]                 (* arm, arm(payload), some(x), null, true, nan *)
          | [ "-" ] ident                           (* -inf *)
@@ -497,7 +498,10 @@ resolve it:
 Gaps blocks are **implemented**; domains and the check against them are not
 yet, so today a gap is found by the run failing and declared by hand. Each
 entry needs a reason and must name a type, format, direction or case the suite
-has, or the run stops at load. Once domains exist, an entry for a value that is
+has, or a kind one of its tested types holds, or the run stops at load. A
+`kind` entry is for a worker library that lacks the kind altogether: its bind
+answers with the kinds it lacks (protocol.md § Kinds a library does not
+implement), and the entry covers every type that holds them. Once domains exist, an entry for a value that is
 now representable becomes a load error too. Elixir's `telemetry` already runs
 six of its eight cases this way instead of being skipped wholesale.
 
@@ -563,7 +567,7 @@ formats:
 |---|---|---|
 | 1 — **implemented** | records, sums, aliases, `option`, `list`, `list<T>[n]`, `map` with text-like keys, fixed-width integers, `float32`/`float64`, `bool`, `string`, `bytes`, every refinement but `nfc` | the runner only; refinements constrain case data |
 | 1, deferred | `{}` (once each library is confirmed to accept an empty schema), `never`, tuples, `nfc` (it needs a Unicode normalization dependency) | the runner only; built when a suite needs one |
-| 2a (protocol v3) | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
+| 2a (protocol v3) — **implemented** | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
 | 2b (protocol v4) | the breaking wire changes: `option` and payload-free sums as tagged values, no `value:` wrapper | all nine libraries at once, each change small |
 | 2c | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first |
 | 3 | the [Prelude](#prelude): `Instant`, `Duration`, `Date`, `TimeOfDay`, `LocalDateTime`, `OffsetDateTime`, `Decimal`, `ScaledDecimal`, `Dyn`; their invariants and text forms in the loader; a converter hook in the seven libraries without one | stage 2; then each type's converters, built per library when a suite needs that type |
