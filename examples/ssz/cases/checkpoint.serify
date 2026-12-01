@@ -1,0 +1,19 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// A fixed-size container: 8 bytes of epoch, 32 of root.
+test Checkpoint {
+  formats: ssz(bytes)
+
+  case justified = { epoch: 1024, root: 0x4d611d5b93fdab69013a7f0a2f961caca0c853f87cfe9595fe50038163079360 }
+    expect ssz {
+      u64le 1024
+      4d611d5b93fdab69013a7f0a2f961caca0c853f87cfe9595fe50038163079360
+    }
+
+  case genesis = { epoch: 0, root: 0x0000000000000000000000000000000000000000000000000000000000000000 }
+
+  // Forty bytes exactly: one short is not a Checkpoint.
+  case truncated
+    reject ssz { u64le 1024  4d611d5b93fdab69013a7f0a2f961caca0c853f87cfe9595fe500381630793 }
+}

@@ -1,0 +1,18 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+# Standalone crate (its own [workspace]) so the `worker` binary does not collide
+# with the example worker in the repo's main Cargo workspace.
+[workspace]
+
+[package]
+name = "ssz-example"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "worker"
+path = "src/main.rs"
+
+[dependencies]
+serify = { path = "../../../lib/rust/serify" }

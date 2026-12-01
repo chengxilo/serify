@@ -1,0 +1,24 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// A uint256 in SSZ: 32 bytes, little-endian.
+test ExecutionFee {
+  formats: ssz(bytes)
+
+  case seven_gwei = {
+    block_number: 17034870,
+    base_fee_per_gas: 7000000000,
+    block_hash: 0x4d611d5b93fdab69013a7f0a2f961caca0c853f87cfe9595fe50038163079360,
+  }
+    expect ssz {
+      u64le 17034870
+      00863ba101000000000000000000000000000000000000000000000000000000   // base_fee_per_gas
+      4d611d5b93fdab69013a7f0a2f961caca0c853f87cfe9595fe50038163079360
+    }
+
+  case max_fee = {
+    block_number: 18446744073709551615,
+    base_fee_per_gas: 2^256-1,
+    block_hash: 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
+  }
+}

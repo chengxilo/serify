@@ -292,6 +292,21 @@ jobs:
           SERIFY_REQUIRE: go,rust
         run: go test -count=1 -v ./examples/audit/test/
 
+  # The SSZ example: Ethereum consensus types held to bytes computed by hand
+  # from the SSZ spec. Go and Rust, the libraries with int and bits in full.
+  ssz-example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: ssz example
+        env:
+          SERIFY_REQUIRE: go,rust
+        run: go test -count=1 -v ./examples/ssz/test/
+
   # The taskstore example: a small CRUD server whose wire codec *is* the
   # conformance worker's. All nine languages implement it — go leads and writes
   # the server, the other eight write clients — so this job installs the same

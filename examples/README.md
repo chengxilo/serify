@@ -3,9 +3,10 @@
 | Example | Read it to… | Size |
 | --- | --- | --- |
 | [`hello/`](hello/) | **Start here.** See what a worker is: one type, one format, Go/Python/Rust. | ~50 lines per language |
-| [`appdata/`](appdata/) | Look up how a schema feature (`list`, `map`, `sum`, `int128`, …) is written in your language. | 6 types × 9 languages |
+| [`appdata/`](appdata/) | Look up how a schema feature (`list`, `map`, `sum`, `int128`, …) is written in your language. | 7 types × 9 languages |
 | [`taskstore/`](taskstore/) | See serify on a real project: a Go CRUD server and eight clients that must agree with it byte for byte. | a runnable program |
 | [`audit/`](audit/) | See what `serify run --audit` finds that byte comparison cannot. | one type, three codecs |
+| [`ssz/`](ssz/) | See a real format held to its spec: Ethereum consensus types in SSZ, against bytes computed by hand. | 3 types, Go and Rust |
 
 `hello` is a tutorial and `appdata` is a reference: its cases exist to cover
 every corner of the schema language, every scalar width and the boundary values
