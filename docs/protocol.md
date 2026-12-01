@@ -474,7 +474,7 @@ The canonical type names used in the `type` field of schema entries:
 | Signed ints | `int8`, `int16`, `int32`, `int64`, `int128` |
 | Floats | `float32`, `float64` |
 | Other scalars | `bool`, `string`, `bytes` |
-| Unbounded | `int` (an integer of any size), `bits` (a sequence of bits of any length); Go and Rust implement them so far |
+| Unbounded | `int` (an integer of any size), `bits` (a sequence of bits of any length); Go, Rust, Java and Node implement them so far |
 | Compound | `optional<T>`, `list<T>`, `array<T,N>`, `map<K,V>`, `struct` |
 | Enum | `enum<a,b,c>` — self-describing variant list; the variant name travels as a string, and a worker can derive an ordinal for its byte layout from the declared order |
 | Sum | `sum<a, b: T, c: U>` — a tagged union: a value is *exactly one* variant, its tag plus a typed payload |

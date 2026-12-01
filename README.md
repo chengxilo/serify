@@ -611,7 +611,7 @@ can go one per line.
 | Signed            | `int8` `int16` `int32` `int64` `int128`                |
 | Float             | `float32` `float64`                                    |
 | Other             | `bool` `string` `bytes`                                |
-| Unbounded         | `int`, `bits` — so far in the Go and Rust libraries    |
+| Unbounded         | `int`, `bits` — so far in Go, Rust, Java and Node      |
 | List              | `list<T>` — variable length                            |
 | Fixed-length list | `list<T>[N]`                                           |
 | Option            | `option<T>` — a value or `null`                        |
