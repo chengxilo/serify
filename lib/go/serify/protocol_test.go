@@ -44,17 +44,20 @@ func TestPartialVectors(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "vectors", "partial", "vectors.json"))
 	require.NoError(t, err)
 	var vectors []struct {
-		Name   string
-		Schema SchemaField
-		Data   json.RawMessage
+		Name        string
+		Schema      SchemaField
+		Definitions map[string]SchemaField
+		Data        json.RawMessage
 	}
 	require.NoError(t, json.Unmarshal(raw, &vectors))
 	for _, v := range vectors {
 		t.Run(v.Name, func(t *testing.T) {
-			require.Empty(t, unsupportedKinds(v.Schema))
-			root, err := decodeValue(v.Schema, v.Data)
+			require.Empty(t, unsupportedKinds(v.Schema, v.Definitions))
+			schema, err := resolveRefs(v.Schema, v.Definitions)
 			require.NoError(t, err)
-			enc, err := encodeValue(v.Schema, root)
+			root, err := decodeValue(schema, v.Data)
+			require.NoError(t, err)
+			enc, err := encodeValue(schema, root)
 			require.NoError(t, err)
 			got, err := json.Marshal(enc)
 			require.NoError(t, err)
@@ -78,10 +81,10 @@ func TestUnsupportedKinds(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, into))
 	}
 	for _, v := range vectors {
-		assert.Empty(t, unsupportedKinds(v.Schema), v.Name)
+		assert.Empty(t, unsupportedKinds(v.Schema, nil), v.Name)
 	}
 	for _, k := range kinds {
-		assert.Equal(t, k.Unsupported, unsupportedKinds(k.Schema), k.Name)
+		assert.Equal(t, k.Unsupported, unsupportedKinds(k.Schema, nil), k.Name)
 	}
 }
 

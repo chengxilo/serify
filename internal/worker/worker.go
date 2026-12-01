@@ -208,7 +208,7 @@ func (w *Worker) Bind(
 		return errors.New("bind requires a format")
 	}
 
-	req := proto.NewBindRequest(proto.Schema(schema), typ, format, audit)
+	req := proto.NewBindRequest(schema, typ, format, audit)
 	if err := w.writer.Write(req); err != nil {
 		return err
 	}

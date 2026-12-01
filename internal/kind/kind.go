@@ -52,6 +52,9 @@ const (
 	Set  = "set"
 	Bag  = "bag"
 	OMap = "omap"
+	// Ref is a recursive type's use inside its own definition, ref<Name>; the
+	// bind message's definitions hold the type itself.
+	Ref = "ref"
 )
 
 // Scalars lists every scalar kind, in declaration order.
@@ -65,7 +68,7 @@ var Scalars = []string{
 
 // AllBases lists every base kind a schema field can have (scalars + struct +
 // the composite bases).
-var AllBases = slices.Concat(Scalars, []string{Struct, Optional, List, Array, Map, Enum, Sum, Set, Bag, OMap})
+var AllBases = slices.Concat(Scalars, []string{Struct, Optional, List, Array, Map, Enum, Sum, Set, Bag, OMap, Ref})
 
 // SplitTopLevel splits s on every comma that is not nested inside <> or [],
 // leaving each part untrimmed. A parameterized type's arguments may themselves

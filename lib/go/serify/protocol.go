@@ -62,7 +62,7 @@ type SchemaVariant struct {
 // unsupportedKinds returns, sorted, every kind in schema this library does not
 // implement. A kind is the name a type string starts with; an unknown one's
 // parameters are not looked into, since nothing here knows their shape.
-func unsupportedKinds(schema SchemaField) []string {
+func unsupportedKinds(schema SchemaField, defs map[string]SchemaField) []string {
 	missing := map[string]bool{}
 	var typ func(t string)
 	typ = func(t string) {
@@ -71,7 +71,7 @@ func unsupportedKinds(schema SchemaField) []string {
 			missing[base] = true
 			return
 		}
-		if !parameterized || base == kind.Enum || base == kind.Sum {
+		if !parameterized || base == kind.Enum || base == kind.Sum || base == kind.Ref {
 			return
 		}
 		params := kind.SplitTopLevel(strings.TrimSuffix(inner, ">"))
@@ -98,12 +98,97 @@ func unsupportedKinds(schema SchemaField) []string {
 		}
 	}
 	field(schema)
+	for _, def := range defs {
+		field(def)
+	}
 	kinds := make([]string, 0, len(missing))
 	for k := range missing {
 		kinds = append(kinds, k)
 	}
 	slices.Sort(kinds)
 	return kinds
+}
+
+// resolveRefs makes every ref<Name> in root stand for its definition: the
+// node's type names the definition's in place of the ref, and the node shares
+// the definition's fields and variants. A recursive type's nodes so share
+// their own fields, a cyclic graph the decoders walk as deep as the data goes.
+// A definition must be a record or a sum.
+func resolveRefs(root SchemaField, defs map[string]SchemaField) (SchemaField, error) {
+	nodes := make(map[string]*SchemaField, len(defs))
+	for name, def := range defs {
+		if _, ref := elemRef(def.Type); ref != "" {
+			return SchemaField{}, fmt.Errorf("definition %s is %s: a ref can only stand for a record or a sum", name, def.Type)
+		}
+		nodes[name] = &def
+	}
+	var resolve func(sf *SchemaField) error
+	resolve = func(sf *SchemaField) error {
+		replace, ref := elemRef(sf.Type)
+		if ref != "" {
+			def, ok := nodes[ref]
+			if !ok {
+				return fmt.Errorf("%s refers to %s, which the definitions do not hold", sf.Name, ref)
+			}
+			sf.Type = replace(def.Type)
+			sf.Fields, sf.Variants = def.Fields, def.Variants
+		} else {
+			for i := range sf.Fields {
+				if err := resolve(&sf.Fields[i]); err != nil {
+					return err
+				}
+			}
+		}
+		for _, v := range sf.Variants {
+			if v.Payload != nil && ref == "" {
+				if err := resolve(v.Payload); err != nil {
+					return err
+				}
+			}
+		}
+		if sf.Key != nil {
+			return resolve(sf.Key)
+		}
+		return nil
+	}
+	for _, def := range nodes {
+		if err := resolve(def); err != nil {
+			return SchemaField{}, err
+		}
+	}
+	if err := resolve(&root); err != nil {
+		return SchemaField{}, err
+	}
+	return root, nil
+}
+
+// elemRef finds the ref<Name> a type string's elements come to, through
+// list, set, bag, option and array elements and map values, and returns its
+// Name and a function that puts a type in its place. A sum's and an enum's
+// parameters are not elements, and a map's key has a schema node of its own.
+func elemRef(typ string) (func(string) string, string) {
+	base, inner, ok := strings.Cut(typ, "<")
+	if !ok || base == kind.Enum || base == kind.Sum {
+		return nil, ""
+	}
+	inner = strings.TrimSuffix(inner, ">")
+	if base == kind.Ref {
+		return func(t string) string { return t }, inner
+	}
+	params := kind.SplitTopLevel(inner)
+	at := 0 // which parameter is the element
+	if base == kind.Map || base == kind.OMap {
+		at = 1
+	}
+	replace, name := elemRef(strings.TrimSpace(params[at]))
+	if name == "" {
+		return nil, ""
+	}
+	return func(t string) string {
+		ps := slices.Clone(params)
+		ps[at] = replace(t)
+		return base + "<" + strings.Join(ps, ",") + ">"
+	}, name
 }
 
 func findSchemaVariant(vs []SchemaVariant, tag string) *SchemaVariant {
