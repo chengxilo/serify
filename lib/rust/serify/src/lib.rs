@@ -87,6 +87,19 @@ macro_rules! serify_scalar {
     )*};
 }
 
+/// A `Vec<bool>` is how a `bits` sits in a field (and a `list<bool>`); this
+/// impl is what lets an `Option<Vec<bool>>` hold an `option<bits>`.
+impl SerifyField for Vec<bool> {
+    fn serify_read(fm: &FieldMap, key: &str) -> Result<Self, String> {
+        fm.get_list_bool(key)
+            .cloned()
+            .ok_or_else(|| format!("missing {key}"))
+    }
+    fn serify_write(&self, fm: &mut FieldMap, key: &str) {
+        fm.set_list_bool(key, self.clone());
+    }
+}
+
 /// An `Int` sits in a field and in a sum payload as itself.
 impl SerifyField for Int {
     fn serify_read(fm: &FieldMap, key: &str) -> Result<Self, String> {
@@ -1975,6 +1988,7 @@ mod tests {
             ints: Vec<Int>,
             bitlists: Vec<Vec<bool>>,
             maybe: Option<Int>,
+            maybe_bits: Option<Vec<bool>>,
         }
         let schema = vec![
             sf("balance", "int"),
@@ -1982,6 +1996,7 @@ mod tests {
             sf("ints", "list<int>"),
             sf("bitlists", "list<bits>"),
             sf("maybe", "optional<int>"),
+            sf("maybe_bits", "optional<bits>"),
         ];
         let wire = json!({
             "balance": "-340282366920938463463374607431768211456",
@@ -1989,10 +2004,12 @@ mod tests {
             "ints": ["1", "-2"],
             "bitlists": ["", "01"],
             "maybe": {"some": "7"},
+            "maybe_bits": {"some": "10"},
         });
         let m = Wide::from_field_map(&decode_field_map(&wire, &schema).unwrap()).unwrap();
         assert_eq!(m.flags, vec![true, false, true, true]);
         assert_eq!(m.maybe, Some(Int::from(7u128)));
+        assert_eq!(m.maybe_bits, Some(vec![true, false]));
         assert_eq!(encode_field_map(&m.to_field_map(), &schema).unwrap(), wire);
     }
 
