@@ -14,9 +14,9 @@ use serify::SerifyModel;
 
 use crate::wire::{append_len_str, read_bytes, read_len_str};
 
-/// The `mode` enum in .serify. An enum travels as its variant *name*, so
+/// The `mode` enum in .serify. An enum reaches the model as its arm's *name*, so
 /// the field is a `String` and marshal/unmarshal map it to a u8 ordinal by hand.
-/// A Rust `enum` is reserved for a `sum` — see notification.rs.
+/// A Rust `enum` whose variants carry nothing would bind as well.
 const MODE_VARIANTS: [&str; 4] = ["idle", "active", "fault", "calibrating"];
 
 fn mode_ordinal(s: &str) -> Result<u8, String> {

@@ -6,7 +6,7 @@
 // same name and owns its own byte layout.
 //
 // [SerifyModel] plus one [SerifyField] per property is the entire schema
-// binding. An enum needs nothing from it — it travels as its variant *name*, so
+// binding. An enum needs nothing from it — it reaches the model as its arm's *name*, so
 // Priority is a plain string and Priorities fixes the ordinal this codec writes.
 
 using System;

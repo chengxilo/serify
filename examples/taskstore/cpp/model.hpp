@@ -8,7 +8,7 @@
 // SERIFY_TO / SERIFY_FROM are the schema binding: C++ has no reflection, so the
 // fields are listed once in each direction and the macros generate the free
 // functions to_field_map / from_field_map. An enum needs nothing special — it
-// travels as its variant *name*, so `priority` is a plain string and PRIORITIES
+// reaches the model as its arm's *name*, so `priority` is a plain string and PRIORITIES
 // fixes the ordinal this codec writes.
 
 #pragma once

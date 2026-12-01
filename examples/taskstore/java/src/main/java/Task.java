@@ -12,7 +12,7 @@ import java.util.List;
  * A stored task: {@code Task} in cases/.serify.
  *
  * <p>{@code @SerifyModel} plus one {@code @SerifyField} per field is the entire
- * schema binding. An enum needs nothing from it — it travels as its variant
+ * schema binding. An enum needs nothing from it — it reaches the model as its arm's
  * <em>name</em>, so {@code priority} is a plain String and Wire.PRIORITIES fixes
  * the ordinal this codec writes.
  */

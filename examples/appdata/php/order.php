@@ -8,7 +8,7 @@
  * `LineItem` mirrors its declaration in .serify, and itself nests
  * money. `Address` and `Money` come from customer.php.
  *
- * An enum travels as its variant *name*, so the property is a plain string. The
+ * An enum reaches the model as its arm's *name*, so the property is a plain string. The
  * u8 ordinal in the layout is this worker's own choice, which is why STATUSES
  * has to match the declaration order.
  *

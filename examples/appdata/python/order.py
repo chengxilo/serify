@@ -11,7 +11,7 @@ Between them the fields cover the four composite types nothing else in the suite
 exercises end to end: an `enum`, a `list<struct>`, a `map<string,struct>` and an
 `optional<struct>`.
 
-An enum needs nothing from the library: it travels as its variant *name*, so the
+An enum needs nothing from the library: it reaches the model as its arm's *name*, so the
 model holds a plain `str`. The u8 ordinal below is this worker's own byte-layout
 choice, which is why _STATUSES has to match the declaration order.
 

@@ -22,7 +22,7 @@ pub const ERROR_CODES: [&str; 3] = ["not_found", "invalid", "conflict"];
 
 /// A stored task: `Task` in cases/.serify.
 ///
-/// An enum needs nothing from the derive — it travels as its variant *name*, so
+/// An enum needs nothing from the derive — it reaches the model as its arm's *name*, so
 /// `priority` is a plain String and PRIORITIES above fixes the ordinal this
 /// codec writes.
 #[derive(SerifyModel, Clone, Debug, PartialEq)]
