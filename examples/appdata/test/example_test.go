@@ -32,9 +32,10 @@ func runArgs(extra ...string) []string {
 // A clean exit is a coverage assertion too: any skip not declared in a gaps
 // block fails the run.
 //
-// The one exception: a BEAM float is always finite, so Elixir cannot hold
-// telemetry's float_nan or float_inf. The gaps elixir block in cases/.serify
-// declares both, and they read GAP.
+// The exceptions read GAP, declared in cases/.serify's gaps blocks: a BEAM
+// float is always finite, so Elixir cannot hold telemetry's float_nan or
+// float_inf; and only the Go and Rust libraries implement int and bits, so the
+// other workers do not register stake.
 func TestExamples(t *testing.T) {
 	requireLang(t, lang.Go)
 	set, err := conf.LoadSuite(filepath.Join(appdata, "cases"))
@@ -58,6 +59,9 @@ func TestExamples(t *testing.T) {
 		for _, l := range availableLangs {
 			want := report.StatusPass
 			if l == lang.Elixir && slices.Contains(elixirGaps, id) {
+				want = report.StatusGap
+			}
+			if typeName, _, _ := conf.ParseTestID(id); typeName == "stake" && l != lang.Go && l != lang.Rust {
 				want = report.StatusGap
 			}
 			if !decodeOnly[id] {

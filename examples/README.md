@@ -30,6 +30,7 @@ are declared in `cases/.serify`.
 | `uint128`, `optional<scalar>`, NaN and ±Inf floats | `telemetry` |
 | `list<T>` for every scalar `T` | `signals` |
 | `sum` (unit, scalar, `uint64` and struct payloads) | `notification` (its `Channel` is in `.serify`) |
+| `int` and `bits`, laid out as SSZ's uint256, Bitlist and Bitvector | `stake` (Go and Rust only) |
 
 ## How a worker is laid out
 
@@ -44,18 +45,18 @@ for your own project is easy to tell apart from the part serify needs:
 
 ## Coverage
 
-Every worker carries every model, with one exception: `telemetry` is absent from
-elixir, because the BEAM has no NaN and no infinity and telemetry's float cases
-carry both. A worker is only obliged to implement what it claims, so that gap is
-declared rather than hidden. See below.
+Every worker carries every model, with two exceptions: telemetry's NaN and
+infinity cases are absent from elixir, because the BEAM has no NaN and no
+infinity; and `stake` is in Go and Rust alone, the only libraries that implement
+`int` and `bits` so far. A worker is only obliged to implement what it claims,
+so those gaps are declared rather than hidden. See below.
 
 Go is the `--ref` language and owns the byte layout every other worker has to
 reproduce; the conventions are documented at the top of
 [`appdata/go/wire.go`](appdata/go/wire.go).
 
-Every worker implements every type. The one remaining gap is two telemetry
-cases Elixir cannot represent (a BEAM float is always finite, so no NaN or
-±Inf). The `gaps elixir` block in
-[`appdata/cases/.serify`](appdata/cases/.serify) declares them, so the runner
-never sends them to Elixir and they read `GAP`. Any skip not declared in a gaps
-block fails the run.
+The gaps blocks in [`appdata/cases/.serify`](appdata/cases/.serify) declare
+both: two telemetry cases Elixir cannot represent (a BEAM float is always
+finite, so no NaN or ±Inf), and `stake` in the seven workers whose libraries
+lack `int` and `bits`. The runner never sends a declared gap to its worker, and
+it reads `GAP`. Any skip not declared in a gaps block fails the run.

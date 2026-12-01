@@ -1,0 +1,66 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// A validator's stake, shaped like an SSZ container. Exists to cover `int` and
+// `bits`, which only the Go and Rust libraries implement so far: the other
+// workers do not register Stake, and declare that in their gaps blocks in
+// .serify.
+//
+// Binary layout, little-endian:
+//
+//   validator  u64
+//   balance    32 bytes, unsigned (SSZ uint256)
+//   delta      32 bytes, two's complement
+//   committee  u32 byte length, then an SSZ Bitlist: the bits packed
+//              least-significant first, then one more 1 bit marking the length
+//   flags      1 byte, an SSZ Bitvector[8], least-significant first
+test Stake {
+  formats: binary(bytes)
+
+  case typical = {
+    validator: 42,
+    balance: 32000000000000000000,     // 32 ETH in wei: past 2^64
+    delta: -1500000000,
+    committee: "1011",
+    flags: "10000001",
+  }
+    expect binary {
+      u64le 42
+      000080ec74d616bc010000000000000000000000000000000000000000000000   // balance
+      00d197a6ffffffffffffffffffffffffffffffffffffffffffffffffffffffff   // delta
+      u32le 1      // committee: one byte
+      1d           // 1, 0, 1, 1, then the delimiter bit
+      81           // flags
+    }
+
+  // Every bound at once: the largest uint256, the most negative 256-bit
+  // delta, and a full committee, whose delimiter needs a byte of its own.
+  case extremes = {
+    validator: 18446744073709551615,
+    balance: 2^256-1,
+    delta: -2^255,
+    committee: "1111111111111111111111111111111111111111111111111111111111111111",
+    flags: "11111111",
+  }
+
+  // Zero, the largest positive delta, and a committee with no bits: a Bitlist
+  // of length zero is the delimiter alone.
+  case empty = {
+    validator: 0,
+    balance: 0,
+    delta: 2^255-1,
+    committee: "",
+    flags: "00000000",
+  }
+
+  // A Bitlist whose last byte is zero has no delimiter, so no length.
+  case no_delimiter
+    reject binary {
+      u64le 1
+      0000000000000000000000000000000000000000000000000000000000000000   // balance
+      0000000000000000000000000000000000000000000000000000000000000000   // delta
+      u32le 1
+      00           // no delimiter bit
+      00           // flags
+    }
+}

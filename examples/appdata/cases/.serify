@@ -174,8 +174,42 @@ type Signals = {
   mode:           SignalMode,
 }
 
+// int and bits, SSZ-shaped: see cases/stake.serify.
+type Stake = {
+  validator: uint64,
+  balance:   int[0..2^256-1],
+  delta:     int[-2^255..2^255-1],
+  committee: bits[..64],
+  flags:     bits[8],
+}
+
 gaps elixir {
   // What the Elixir worker cannot cover, and why. These cases are never sent to it.
   case Telemetry.float_nan: "a BEAM float is always finite: arithmetic that would yield NaN raises, and `<<f::float>>` will not match a NaN bit pattern"
   case Telemetry.float_inf: "a BEAM float is always finite: arithmetic that would yield ±Inf raises, and `<<f::float>>` will not match an infinity's bit pattern"
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
+}
+
+gaps cpp {
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
+}
+
+gaps csharp {
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
+}
+
+gaps java {
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
+}
+
+gaps node {
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
+}
+
+gaps php {
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
+}
+
+gaps python {
+  type Stake: "the library does not implement int and bits yet, so the worker does not register Stake: only Go and Rust do"
 }
