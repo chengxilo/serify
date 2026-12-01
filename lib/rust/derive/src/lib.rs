@@ -698,6 +698,10 @@ fn classify(ty: &Type) -> TypeKind {
                                                 if path_is_ident(inner2, "u8") {
                                                     return TypeKind::ListBytes;
                                                 }
+                                                // Vec<Vec<bool>> — a list<bits>.
+                                                if path_is_ident(inner2, "bool") {
+                                                    return TypeKind::ListScalar("bits".into());
+                                                }
                                             }
                                         }
                                     }
@@ -706,6 +710,7 @@ fn classify(ty: &Type) -> TypeKind {
                                         | "i64" | "i128" | "f32" | "f64" | "bool" => {
                                             return TypeKind::ListScalar(is.ident.to_string());
                                         }
+                                        "Int" => return TypeKind::ListScalar("int".into()),
                                         _ => {}
                                     }
                                 }
