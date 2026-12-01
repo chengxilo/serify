@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const pingOK = `echo '{"op":"ping","protocol_version":3,"status":"OK"}'`
+const pingOK = `echo '{"op":"ping","protocol_version":4,"status":"OK"}'`
 
 // stubScript answers ping, bind (an ERROR unless type and format are both
 // set), serialize and deserialize with canned OK responses.
@@ -85,7 +85,7 @@ func rawWorker(t *testing.T, cmd *exec.Cmd) *Worker {
 	}
 }
 
-var fieldY = []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}
+var fieldY = conf.FieldType{Base: "struct", Fields: []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}}
 
 func TestStart_Handshake(t *testing.T) {
 	w := startStub(t)
@@ -131,7 +131,7 @@ while read line; do
 done
 `)
 	require.NoError(t, err, "a worker that only skips types must still start")
-	assert.ErrorIs(t, w.Bind(context.Background(), nil, "user", "binary", 3, false), ErrTypeNotSupported)
+	assert.ErrorIs(t, w.Bind(context.Background(), fieldY, "user", "binary", 3, false), ErrTypeNotSupported)
 }
 
 func TestBind(t *testing.T) {
@@ -173,7 +173,7 @@ func TestStoppedWorker(t *testing.T) {
 	w := startStub(t)
 	require.NoError(t, w.Stop())
 	require.NoError(t, w.Stop(), "Stop is idempotent")
-	assert.Error(t, w.Bind(context.Background(), nil, "order", "binary", 3, false))
+	assert.Error(t, w.Bind(context.Background(), fieldY, "order", "binary", 3, false))
 	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 2)
 	assert.Error(t, err)
 }
@@ -241,7 +241,7 @@ func TestBind_TimeoutMarksWorkerDead(t *testing.T) {
 // UNSUPPORTED names kinds the schema holds; naming none, or one it does not
 // hold, is the library misreading the schema.
 func TestBind_Unsupported(t *testing.T) {
-	schema := []conf.Field{{Name: "tags", Type: conf.FieldType{Base: "list", Elem: &conf.FieldType{Base: "string"}}}}
+	schema := conf.FieldType{Base: "struct", Fields: []conf.Field{{Name: "tags", Type: conf.FieldType{Base: "list", Elem: &conf.FieldType{Base: "string"}}}}}
 	tests := map[string]struct {
 		kinds   string
 		want    []string
@@ -249,7 +249,7 @@ func TestBind_Unsupported(t *testing.T) {
 	}{
 		"kinds the schema holds":  {`["list","string"]`, []string{"list", "string"}, ""},
 		"no kind":                 {`[]`, nil, "without naming a kind"},
-		"a kind it does not hold": {`["int"]`, nil, `naming kind "int", which the schema does not hold (it holds list, string)`},
+		"a kind it does not hold": {`["int"]`, nil, `naming kind "int", which the schema does not hold (it holds list, string, struct)`},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

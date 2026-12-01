@@ -30,7 +30,7 @@ while read line; do
   op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
   id=$(echo "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
   case "$op" in
-    ping) echo '{"op":"ping","protocol_version":3,"status":"OK"}' ;;
+    ping) echo '{"op":"ping","protocol_version":4,"status":"OK"}' ;;
     exit) exit 0 ;;
 ` + arms + `
   esac
@@ -69,8 +69,8 @@ func startStubWorker(t *testing.T, lang, script string) *worker.Worker {
 	return w
 }
 
-func testSchema() []conf.Field {
-	return []conf.Field{{Name: "x", Type: conf.FieldType{Base: "uint32"}}}
+func testRoot() conf.FieldType {
+	return conf.FieldType{Base: "struct", Fields: []conf.Field{{Name: "x", Type: conf.FieldType{Base: "uint32"}}}}
 }
 
 func testCasesSet() *conf.CasesSet {
@@ -80,7 +80,7 @@ func testCasesSet() *conf.CasesSet {
 			Name:    "thing",
 			Formats: []string{"binary"},
 			Oracles: map[string]string{"binary": conf.OracleBytes},
-			Schema:  testSchema(),
+			Root:    testRoot(),
 			Cases:   []conf.TestCase{{Name: "basic", Data: map[string]any{"x": 1}}},
 		}},
 	}

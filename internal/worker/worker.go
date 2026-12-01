@@ -190,7 +190,7 @@ func (w *Worker) ping(ctx context.Context, timeoutSec int) error {
 // *UnsupportedKindsError.
 func (w *Worker) Bind(
 	ctx context.Context,
-	schema []conf.Field,
+	schema conf.FieldType,
 	typ string,
 	format string,
 	timeoutSec int,
@@ -208,7 +208,7 @@ func (w *Worker) Bind(
 		return errors.New("bind requires a format")
 	}
 
-	req := proto.NewBindRequest(proto.SchemaFields(schema), typ, format, audit)
+	req := proto.NewBindRequest(proto.Schema(schema), typ, format, audit)
 	if err := w.writer.Write(req); err != nil {
 		return err
 	}
@@ -236,7 +236,7 @@ func (w *Worker) Bind(
 
 // unsupportedKinds checks an UNSUPPORTED answer: a kind the schema does not
 // hold is the library misreading the schema, not a gap in it.
-func unsupportedKinds(kinds []string, schema []conf.Field) error {
+func unsupportedKinds(kinds []string, schema conf.FieldType) error {
 	if len(kinds) == 0 {
 		return errors.New("bind answered UNSUPPORTED without naming a kind")
 	}

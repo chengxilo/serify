@@ -66,6 +66,14 @@ func DataDiff(expected, got map[string]any, fieldOrder []string, floatFields map
 
 // bothNaNHex reports whether a and b are both float32/float64 wire hex strings
 // (4 or 8 bytes, little-endian) that decode to NaN.
+// ValueDiff diffs a whole value, for a type under test that is not a record.
+func ValueDiff(expected, got any) string {
+	if diff := cmp.Diff(expected, got); diff != "" {
+		return "  value:\n" + diff
+	}
+	return ""
+}
+
 func bothNaNHex(a, b any) bool {
 	return isNaNHex(a) && isNaNHex(b)
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,9 +57,9 @@ func roundTrip(t *testing.T, suite Suite, bind, data string) {
 	assert.JSONEq(t, data, string(got))
 }
 
-const u64Schema = `[{"name":"user_id","type":"uint64"}]`
+const u64Schema = `{"type":"struct","fields":[{"name":"user_id","type":"uint64"}]}`
 
-const fullSchema = `[{"name":"user_id","type":"uint64"},{"name":"username","type":"string"},{"name":"score","type":"float32"},{"name":"active","type":"bool"},{"name":"metadata","type":"bytes"},{"name":"tags","type":"list<string>"},{"name":"profile","type":"optional<string>"},{"name":"counts","type":"array<uint32,4>"},{"name":"address","type":"struct","fields":[{"name":"street","type":"string"},{"name":"zip","type":"uint32"}]},{"name":"scores","type":"map<string,uint32>","key_type":"string"},{"name":"labels","type":"map<string,struct>","key_type":"string","fields":[{"name":"value","type":"string"},{"name":"priority","type":"uint32"}]}]`
+const fullSchema = `{"type":"struct","fields":[{"name":"user_id","type":"uint64"},{"name":"username","type":"string"},{"name":"score","type":"float32"},{"name":"active","type":"bool"},{"name":"metadata","type":"bytes"},{"name":"tags","type":"list<string>"},{"name":"profile","type":"optional<string>"},{"name":"counts","type":"array<uint32,4>"},{"name":"address","type":"struct","fields":[{"name":"street","type":"string"},{"name":"zip","type":"uint32"}]},{"name":"scores","type":"map<string,uint32>","key_type":"string"},{"name":"labels","type":"map<string,struct>","key_type":"string","fields":[{"name":"value","type":"string"},{"name":"priority","type":"uint32"}]}]}`
 
 type u64Record struct {
 	UserID uint64 `serify:"user_id"`
@@ -89,7 +90,7 @@ func TestRun_Bind(t *testing.T) {
 		"known":          {bindLine("u64rec", u64Schema), "OK"},
 		"unknown type":   {bindLine("nonexistent", u64Schema), "SKIPPED"},
 		"unknown format": {`{"op":"bind","schema":` + u64Schema + `,"type":"u64rec","format":"nonexistent"}`, "SKIPPED"},
-		"unknown kind":   {bindLine("u64rec", `[{"name":"user_id","type":"list<int>"}]`), "UNSUPPORTED"},
+		"unknown kind":   {bindLine("u64rec", `{"type":"struct","fields":[{"name":"user_id","type":"list<int>"}]}`), "UNSUPPORTED"},
 		"no type":        {`{"op":"bind","schema":` + u64Schema + `}`, "ERROR"},
 	}
 	for name, tc := range tests {
@@ -152,9 +153,9 @@ func TestRun_FullSchema_RoundTrip(t *testing.T) {
 		"record": {Model: &testRecord{}, Formats: map[string]Format{"binary": codec}},
 	}}
 	for _, data := range []string{
-		`{"user_id":"1","username":"Alice","score":"3e440000","active":true,"metadata":"deadbeef","tags":["admin","user"],"profile":"bio","counts":[1,2,3,4],"address":{"street":"Main St","zip":10001},"scores":{"math":95},"labels":{"urgent":{"value":"now","priority":1}}}`,
-		`{"user_id":"18446744073709551615","username":"用户名🎉","score":"00000000","active":false,"metadata":"cafebabe","tags":["中文"],"profile":null,"counts":[4294967295,0,0,0],"address":{"street":"大道","zip":99},"scores":{},"labels":{}}`,
-		`{"user_id":"2","username":"","score":"00000000","active":false,"metadata":"","tags":[],"profile":null,"counts":[0,0,0,0],"address":{"street":"","zip":0},"scores":{},"labels":{}}`,
+		`{"user_id":"1","username":"Alice","score":"3e440000","active":true,"metadata":"deadbeef","tags":["admin","user"],"profile":{"some":"bio"},"counts":[1,2,3,4],"address":{"street":"Main St","zip":10001},"scores":{"math":95},"labels":{"urgent":{"value":"now","priority":1}}}`,
+		`{"user_id":"18446744073709551615","username":"用户名🎉","score":"00000000","active":false,"metadata":"cafebabe","tags":["中文"],"profile":{"none":null},"counts":[4294967295,0,0,0],"address":{"street":"大道","zip":99},"scores":{},"labels":{}}`,
+		`{"user_id":"2","username":"","score":"00000000","active":false,"metadata":"","tags":[],"profile":{"none":null},"counts":[0,0,0,0],"address":{"street":"","zip":0},"scores":{},"labels":{}}`,
 	} {
 		roundTrip(t, suite, bindLine("record", fullSchema), data)
 	}
@@ -263,4 +264,99 @@ func TestRun_AuditReportsRepeatCallError(t *testing.T) {
 	require.Len(t, resps, 2)
 	mustStatus(t, resps[1], "serialize")
 	assert.Equal(t, map[string]any{"stable": false, "stable_error": "one-shot"}, resps[1]["audit"])
+}
+
+const shapeSchema = `{"type":"sum<empty, circle: uint32>","variants":[{"name":"empty"},{"name":"circle","payload":{"name":"circle","type":"uint32"}}]}`
+
+// A sum under test travels bare, so the functions take the *Variant itself.
+func TestRun_SumUnderTest_ModelLess(t *testing.T) {
+	suite := Suite{Types: map[string]Type{"shape": {Formats: map[string]Format{"binary": {
+		Serializer: func(v *Variant) ([]byte, error) {
+			if v.Tag == "empty" {
+				return []byte{0}, nil
+			}
+			return []byte{1, byte(v.Value.(uint32))}, nil
+		},
+		Deserializer: func(b []byte) (*Variant, error) {
+			if b[0] == 0 {
+				return &Variant{Tag: "empty"}, nil
+			}
+			return &Variant{Tag: "circle", Value: uint32(b[1])}, nil
+		},
+	}}}}}
+	roundTrip(t, suite, bindLine("shape", shapeSchema), `{"circle":9}`)
+	roundTrip(t, suite, bindLine("shape", shapeSchema), `{"empty":null}`)
+
+	resps := exchange(t, suite, bindLine("shape", u64Schema), `{"op":"serialize","id":"s","data":{"user_id":"1"}}`)
+	require.Len(t, resps, 2)
+	assert.Contains(t, resps[1]["error"], "takes a *serify.Variant, but the value under test is a *serify.FieldMap")
+}
+
+type shape struct{ radius uint32 }
+
+// A model for a sum under test is a whole-type converter's: its carrier is the
+// *Variant.
+func TestRun_SumUnderTest_Converter(t *testing.T) {
+	suite := Suite{
+		Types: map[string]Type{"shape": {Model: &shape{}, Formats: map[string]Format{"binary": {
+			Serializer:   func(s shape) []byte { return []byte{byte(s.radius)} },
+			Deserializer: func(b []byte) (*shape, error) { return &shape{radius: uint32(b[0])}, nil },
+		}}}},
+		Converters: map[reflect.Type]Converter{reflect.TypeFor[shape](): NewConverter(
+			func(v *Variant) (shape, error) {
+				if v.Tag == "empty" {
+					return shape{}, nil
+				}
+				return shape{radius: v.Value.(uint32)}, nil
+			},
+			func(s shape) *Variant {
+				if s.radius == 0 {
+					return &Variant{Tag: "empty"}
+				}
+				return &Variant{Tag: "circle", Value: s.radius}
+			},
+		)},
+	}
+	roundTrip(t, suite, bindLine("shape", shapeSchema), `{"circle":7}`)
+	roundTrip(t, suite, bindLine("shape", shapeSchema), `{"empty":null}`)
+}
+
+// An option and an enum travel tagged; the bare forms of v3 are errors.
+func TestRun_TaggedOptionAndEnum(t *testing.T) {
+	schema := `{"type":"struct","fields":[{"name":"o","type":"optional<uint64>"},{"name":"e","type":"enum<red,green>"}]}`
+	suite := Suite{Types: map[string]Type{"t": {Formats: map[string]Format{"binary": {
+		Serializer: func(fm *FieldMap) ([]byte, error) { return json.Marshal(fm.fields) },
+		Deserializer: func(b []byte) (*FieldMap, error) {
+			var m map[string]any
+			if err := json.Unmarshal(b, &m); err != nil {
+				return nil, err
+			}
+			fm := NewFieldMap()
+			if m["o"] != nil {
+				fm.SetU64("o", uint64(m["o"].(float64)))
+			} else {
+				fm.fields["o"] = nil
+			}
+			fm.SetString("e", m["e"].(string))
+			return fm, nil
+		},
+	}}}}}
+	roundTrip(t, suite, bindLine("t", schema), `{"o":{"some":"5"},"e":{"green":null}}`)
+	roundTrip(t, suite, bindLine("t", schema), `{"o":{"none":null},"e":{"red":null}}`)
+
+	for name, data := range map[string]string{
+		"bare option":      `{"o":"5","e":{"red":null}}`,
+		"null option":      `{"o":null,"e":{"red":null}}`,
+		"unknown tag":      `{"o":{"maybe":"5"},"e":{"red":null}}`,
+		"none with value":  `{"o":{"none":"5"},"e":{"red":null}}`,
+		"bare enum":        `{"o":{"none":null},"e":"red"}`,
+		"enum not an arm":  `{"o":{"none":null},"e":{"blue":null}}`,
+		"enum with a load": `{"o":{"none":null},"e":{"red":1}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			resps := exchange(t, suite, bindLine("t", schema), `{"op":"serialize","id":"s","data":`+data+`}`)
+			require.Len(t, resps, 2)
+			assert.Equal(t, "ERROR", resps[1]["status"])
+		})
+	}
 }

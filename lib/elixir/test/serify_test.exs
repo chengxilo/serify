@@ -32,8 +32,8 @@ defmodule WorkerLibTest do
     path = Path.join([__DIR__, "..", "..", "vectors", "vectors.json"])
 
     for v <- path |> File.read!() |> Jason.decode!() do
-      schema = WorkerLib.parse_schema_fields(v["schema"])
-      out = v["data"] |> WorkerLib.decode_field_map(schema) |> WorkerLib.encode_field_map(schema)
+      schema = WorkerLib.parse_schema_node(v["schema"], "")
+      out = WorkerLib.encode_value(schema, WorkerLib.decode_value(schema, v["data"]))
       assert out == v["data"], "#{v["name"]} did not round-trip"
     end
   end
@@ -44,11 +44,12 @@ defmodule WorkerLibTest do
     read = fn file -> Path.join([__DIR__, "..", "..", "vectors", file]) |> File.read!() |> Jason.decode!() end
 
     for v <- read.("vectors.json") do
-      assert WorkerLib.unsupported_kinds(WorkerLib.parse_schema_fields(v["schema"])) == [], v["name"]
+      assert WorkerLib.unsupported_kinds(WorkerLib.parse_schema_node(v["schema"], "")) == [], v["name"]
     end
 
     for k <- read.("kinds.json") do
-      assert WorkerLib.unsupported_kinds(WorkerLib.parse_schema_fields(k["schema"])) == k["unsupported"], k["name"]
+      assert WorkerLib.unsupported_kinds(WorkerLib.parse_schema_node(k["schema"], "")) == k["unsupported"],
+             k["name"]
     end
   end
 
@@ -118,5 +119,45 @@ defmodule WorkerLibTest do
   test "the * wildcard still matches any (type, format)" do
     suite = %{"*" => %{"*" => {fn _ -> "w" end, fn _ -> %{} end}}}
     assert {_, _} = WorkerLib.resolve_registered(suite, "anything", "anyhow")
+  end
+
+  # An option travels as the sum none | some(T) and an enum as {arm: null}; the
+  # bare v3 forms fail.
+  test "options and enums travel tagged" do
+    schema =
+      WorkerLib.parse_schema_fields([
+        %{"name" => "o", "type" => "optional<uint64>"},
+        %{"name" => "e", "type" => "enum<red,green>"}
+      ])
+
+    for wire <- [%{"o" => %{"some" => "5"}, "e" => %{"green" => nil}}, %{"o" => %{"none" => nil}, "e" => %{"red" => nil}}] do
+      assert wire |> WorkerLib.decode_field_map(schema) |> WorkerLib.encode_field_map(schema) == wire
+    end
+
+    for bad <- [
+          %{"o" => "5", "e" => %{"red" => nil}},
+          %{"o" => nil, "e" => %{"red" => nil}},
+          %{"o" => %{"maybe" => "5"}, "e" => %{"red" => nil}},
+          %{"o" => %{"none" => nil}, "e" => "red"},
+          %{"o" => %{"none" => nil}, "e" => %{"blue" => nil}}
+        ] do
+      assert_raise ArgumentError, fn -> WorkerLib.decode_field_map(bad, schema) end
+    end
+  end
+
+  # A sum under test travels bare: functions with no model take the %Variant{}.
+  test "a sum under test decodes to a Variant" do
+    schema =
+      WorkerLib.parse_schema_node(
+        %{
+          "type" => "sum<empty, circle: uint32>",
+          "variants" => [%{"name" => "empty"}, %{"name" => "circle", "payload" => %{"name" => "circle", "type" => "uint32"}}]
+        },
+        ""
+      )
+
+    v = WorkerLib.decode_value(schema, %{"circle" => 9})
+    assert %WorkerLib.Variant{tag: "circle", value: 9} = v
+    assert WorkerLib.encode_value(schema, v) == %{"circle" => 9}
   end
 end

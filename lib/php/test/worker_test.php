@@ -26,6 +26,7 @@ use Serify\Attributes\SerifyModel;
 use Serify\FieldMap;
 use Serify\SerifyModelHelper;
 use Serify\Type;
+use Serify\Variant;
 use Serify\Worker;
 
 $failures = 0;
@@ -81,12 +82,12 @@ function canonicalJson(string $json): string
     return json_encode($sort(json_decode($json, false, 512, JSON_THROW_ON_ERROR)), JSON_THROW_ON_ERROR);
 }
 
-$parseSchema = Closure::bind(fn (array $a): array => Worker::parseSchemaFields($a), null, Worker::class);
+$parseSchema = Closure::bind(fn (array $a): array => Worker::parseSchemaNode($a, ''), null, Worker::class);
 $vectorsJson = file_get_contents(__DIR__ . '/../../vectors/vectors.json');
 foreach (json_decode($vectorsJson, false, 512, JSON_THROW_ON_ERROR) as $v) {
     $data = json_encode($v->data, JSON_THROW_ON_ERROR);
     $schema = $parseSchema(json_decode(json_encode($v->schema), true));
-    $out = Worker::encodeFieldMap(Worker::decodeFieldMap(json_decode($data, true), $schema), $schema);
+    $out = Worker::encodeValue($schema, Worker::decodeValue($schema, json_decode($data, true)));
     check(canonicalJson(json_encode($out)) === canonicalJson($data), "vector {$v->name} round-trips");
 }
 
@@ -100,6 +101,37 @@ $kindsJson = file_get_contents(__DIR__ . '/../../vectors/kinds.json');
 foreach (json_decode($kindsJson, true, 512, JSON_THROW_ON_ERROR) as $k) {
     check($unsupportedKinds($k['schema']) === $k['unsupported'], $k['name']);
 }
+
+// An option travels as the sum none | some(T) and an enum as {arm: null}; the
+// bare v3 forms fail.
+$tagged = $parseSchema(['type' => 'struct', 'fields' => [
+    ['name' => 'o', 'type' => 'optional<uint64>'],
+    ['name' => 'e', 'type' => 'enum<red,green>'],
+]]);
+foreach ([
+    '{"o":"5","e":{"red":null}}',
+    '{"o":null,"e":{"red":null}}',
+    '{"o":{"maybe":"5"},"e":{"red":null}}',
+    '{"o":{"none":null},"e":"red"}',
+    '{"o":{"none":null},"e":{"blue":null}}',
+] as $bad) {
+    $rejected = false;
+    try {
+        Worker::decodeValue($tagged, json_decode($bad, true));
+    } catch (InvalidArgumentException) {
+        $rejected = true;
+    }
+    check($rejected, "rejects $bad");
+}
+
+// A sum under test travels bare: functions with no model take the Variant.
+$shape = $parseSchema(['type' => 'sum<empty, circle: uint32>', 'variants' => [
+    ['name' => 'empty'],
+    ['name' => 'circle', 'payload' => ['name' => 'circle', 'type' => 'uint32']],
+]]);
+$circle = Worker::decodeValue($shape, ['circle' => 9]);
+check($circle instanceof Variant && $circle->tag === 'circle' && $circle->value === 9, 'a sum under test decodes to a Variant');
+check(Worker::encodeValue($shape, $circle) === ['circle' => 9], 'a Variant under test encodes back');
 
 // ── Worker::resolveRegistered ────────────────────────────────────────────
 //

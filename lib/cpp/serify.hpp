@@ -637,36 +637,39 @@ struct SchemaField {
 
 static std::vector<SchemaField> parse_schema_fields(const Json& arr);
 
-static std::vector<SchemaVariant> parse_schema_variants(const Json& arr) {
-    std::vector<SchemaVariant> result;
-    if (!arr.is_arr()) return result;
-    for (auto& v : arr.arr) {
-        SchemaVariant sv;
-        if (auto* nm = v.get("name")) sv.name = nm->as_str();
-        if (auto* pl = v.get("payload"); pl && pl->is_obj()) {
-            // Reuse the field parser by wrapping the payload in a one-element array.
-            Json wrapper = Json::arr_();
-            wrapper.push(*pl);
-            sv.payload = parse_schema_fields(wrapper);
+// Parses one schema node: a named field, or, named "", the type under test.
+static SchemaField parse_schema_node(const Json& f, std::string name) {
+    SchemaField sf;
+    sf.name = std::move(name);
+    auto* tp = f.get("type");
+    if (!tp) throw std::runtime_error("schema node \"" + sf.name + "\" has no type");
+    sf.type = tp->as_str();
+    if (auto* fl = f.get("fields")) sf.fields = parse_schema_fields(*fl);
+    if (auto* vs = f.get("variants")) {
+        if (vs->is_arr()) {
+            for (auto& v : vs->arr) {
+                SchemaVariant sv;
+                if (auto* nm = v.get("name")) sv.name = nm->as_str();
+                if (auto* pl = v.get("payload"); pl && pl->is_obj()) {
+                    auto* pn = pl->get("name");
+                    sv.payload.push_back(parse_schema_node(*pl, pn ? pn->as_str() : ""));
+                }
+                sf.variants.push_back(std::move(sv));
+            }
         }
-        result.push_back(std::move(sv));
     }
-    return result;
+    if (auto* tg = f.get("tags")) {
+        for (auto& kv : tg->obj) sf.tags[kv.first] = kv.second.as_str();
+    }
+    return sf;
 }
 
 static std::vector<SchemaField> parse_schema_fields(const Json& arr) {
     std::vector<SchemaField> result;
     if (!arr.is_arr()) return result;
     for (auto& f : arr.arr) {
-        SchemaField sf;
-        if (auto* nm = f.get("name")) sf.name = nm->as_str();
-        if (auto* tp = f.get("type")) sf.type = tp->as_str();
-        if (auto* fl = f.get("fields")) sf.fields = parse_schema_fields(*fl);
-        if (auto* vs = f.get("variants")) sf.variants = parse_schema_variants(*vs);
-        if (auto* tg = f.get("tags")) {
-            for (auto& kv : tg->obj) sf.tags[kv.first] = kv.second.as_str();
-        }
-        result.push_back(std::move(sf));
+        auto* nm = f.get("name");
+        result.push_back(parse_schema_node(f, nm ? nm->as_str() : ""));
     }
     return result;
 }
@@ -717,10 +720,27 @@ static void serify_collect_unsupported(const SchemaField& sf, std::set<std::stri
 
 // Every kind in the schema this library does not implement, sorted. An unknown
 // kind's parameters are not looked into, since nothing here knows their shape.
-static std::vector<std::string> unsupported_kinds(const std::vector<SchemaField>& schema) {
+static std::vector<std::string> unsupported_kinds(const SchemaField& schema) {
     std::set<std::string> missing;
-    for (auto& sf : schema) serify_collect_unsupported(sf, missing);
+    serify_collect_unsupported(schema, missing);
     return {missing.begin(), missing.end()};
+}
+
+// The one-key object a sum, an option or an enum travels as.
+static const std::pair<std::string, Json>& serify_single_tag(const Json& el) {
+    if (!el.is_obj() || el.obj.size() != 1) {
+        std::ostringstream os;
+        json_write(os, el);
+        throw std::runtime_error("expected a one-key object, got " + os.str());
+    }
+    return el.obj[0];
+}
+
+// Is `arm` one of enum<a,b,c>'s arms?
+static bool serify_enum_has_arm(const std::string& t, const std::string& arm) {
+    for (auto& a : serify_split_top_level(t.substr(5, t.size() - 6)))
+        if (serify_trim(a) == arm) return true;
+    return false;
 }
 
 // Split "array<T,N>" into its element type and length.
@@ -849,7 +869,13 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
             // other element type decodes through the scalar path and carries a
             // null as std::monostate.
             std::string elem = t.substr(9, t.size()-10);
-            if (el->is_null()) {
+            auto& [tag, payload] = serify_single_tag(*el);
+            if (tag != "none" && tag != "some")
+                throw std::runtime_error("an option is none or some, not \"" + tag + "\"");
+            if (tag == "none" && !payload.is_null())
+                throw std::runtime_error("option none carries a value, not null");
+            el = &payload;
+            if (tag == "none") {
                 if (elem=="string") fm.set_optional_string(n,std::nullopt);
                 else if (elem=="struct") fm.set_optional_struct(n,std::nullopt);
                 else fm.set_raw(n, std::monostate{});
@@ -878,22 +904,31 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
             FieldMap tmp = decode_field_map(holder, std::vector<SchemaField>{lsf});
             fm.set_raw(n, tmp.raw().at(n));
         }
-        // enum<a,b,c>: the variant name travels as a string.
-        else if (t.rfind("enum<",0)==0) fm.set_string(n, el->as_str());
+        // enum<a,b,c>: {arm: null}, like a sum's unit arm, held as the arm's
+        // name.
+        else if (t.rfind("enum<",0)==0) {
+            auto& [arm, payload] = serify_single_tag(*el);
+            if (!payload.is_null())
+                throw std::runtime_error("enum arm \"" + arm + "\" carries a value, not null");
+            if (!serify_enum_has_arm(t, arm))
+                throw std::runtime_error("\"" + arm + "\" is not an arm of " + t);
+            fm.set_string(n, arm);
+        }
         // sum<a, b: T>: {tag: payload} on the wire (payload null for a unit
         // variant). The payload is decoded through the variant's own schema by
         // re-entering this function with a one-field schema.
         else if (t.rfind("sum<",0)==0) {
-            if (el->obj.size() != 1)
-                throw std::runtime_error("sum must name exactly one variant, got " +
-                                         std::to_string(el->obj.size()));
-            auto& tag = el->obj[0].first;
+            auto& [tag, arm_payload] = serify_single_tag(*el);
             auto& sv  = sf.find_variant(tag);
-            if (sv.payload.empty()) { fm.set_variant(n, tag); }
+            if (sv.payload.empty()) {
+                if (!arm_payload.is_null())
+                    throw std::runtime_error("variant \"" + tag + "\" carries nothing, got a value");
+                fm.set_variant(n, tag);
+            }
             else {
                 auto& psf = sv.payload[0];
                 Json wrapper = Json::obj_();
-                wrapper.set(psf.name, el->obj[0].second);
+                wrapper.set(psf.name, arm_payload);
                 FieldMap tmp = decode_field_map(wrapper, sv.payload);
                 if (!tmp.raw().count(psf.name))
                     throw std::runtime_error("variant \"" + tag +
@@ -997,8 +1032,11 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
         }
 
         auto& v=fm.raw().at(n);
-        // enum<a,b,c>: the variant name goes back out as a plain string.
-        if (t.rfind("enum<",0)==0) out.set(n,Json::str_(std::get<std::string>(v)));
+        if (t.rfind("enum<",0)==0) {
+            auto obj = Json::obj_();
+            obj.set(std::get<std::string>(v), Json::null_());
+            out.set(n, obj);
+        }
         else if (t=="uint8")  out.set(n,Json::num_(std::get<uint8_t>(v)));
         else if (t=="uint16") out.set(n,Json::num_(std::get<uint16_t>(v)));
         else if (t=="uint32") out.set(n,Json::num_(std::get<uint32_t>(v)));
@@ -1083,20 +1121,23 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
         }
         else if (t.rfind("optional<",0)==0) {
             std::string elem = t.substr(9, t.size()-10);
+            auto none = Json::obj_();
+            none.set("none", Json::null_());
+            auto some = [](Json x) { auto o = Json::obj_(); o.set("some", std::move(x)); return o; };
             if (elem=="string") {
                 auto& opt=std::get<std::optional<std::string>>(v);
-                out.set(n, opt ? Json::str_(*opt) : Json::null_());
+                out.set(n, opt ? some(Json::str_(*opt)) : none);
             } else if (elem=="struct") {
                 auto& opt=std::get<std::optional<StructPtr>>(v);
-                if (!opt || !*opt) out.set(n, Json::null_());
-                else out.set(n, encode_field_map(**opt, sf.fields));
+                if (!opt || !*opt) out.set(n, none);
+                else out.set(n, some(encode_field_map(**opt, sf.fields)));
             } else if (std::holds_alternative<std::monostate>(v)) {
-                out.set(n, Json::null_());
+                out.set(n, none);
             } else {
                 SchemaField isf; isf.name = n; isf.type = elem; isf.fields = sf.fields;
                 FieldMap tmp; tmp.set_raw(n, v);
                 Json one = encode_field_map(tmp, std::vector<SchemaField>{isf});
-                if (auto* got = one.get(n)) out.set(n, *got);
+                out.set(n, some(*one.get(n)));
             }
         }
         else if (t.rfind("array<",0)==0) {
@@ -1117,7 +1158,7 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-static const int PROTOCOL_VERSION = 3;
+static const int PROTOCOL_VERSION = 4;
 
 // Audit helpers. They live in `detail`, not `serify`: detect_zero_copy_cpp
 // mutates its buffer argument in place with no synchronization, which is safe
@@ -1221,11 +1262,78 @@ struct ModelAuditHook {
     std::function<FieldMap()> deser_probe;
 };
 
+// For a sum or an enum under test, which has no FieldMap: the value itself, an
+// enum's arm as a unit variant.
+using VariantSerFn   = std::function<std::vector<uint8_t>(const Variant&)>;
+using VariantDeserFn = std::function<Variant(const std::vector<uint8_t>&)>;
+
 struct FormatPair {
     SerFn serialize;
     DeserFn deserialize;
     std::shared_ptr<ModelAuditHook> model_audit;
+    VariantSerFn serialize_variant;
+    VariantDeserFn deserialize_variant;
 };
+
+namespace detail {
+
+// The key a sum or an enum under test is held under inside the run loop, which
+// works on FieldMaps: it names the value in an audit finding, where there are
+// no fields to name.
+inline const std::string kRoot = "(root)";
+
+// The type under test as the field list the FieldMap functions take: a
+// record's fields, or a sum or an enum as the one field kRoot.
+inline std::vector<SchemaField> root_fields(SchemaField root) {
+    if (root.type == "struct") return root.fields;
+    root.name = kRoot;
+    return {root};
+}
+
+// Decodes a value of the type under test into the FieldMap the run loop holds.
+inline FieldMap decode_root(const SchemaField& root, const Json& data) {
+    if (root.type == "struct") return decode_field_map(data, root.fields);
+    Json holder = Json::obj_();
+    holder.set(kRoot, data);
+    return decode_field_map(holder, root_fields(root));
+}
+
+// The inverse of decode_root.
+inline Json encode_root(const SchemaField& root, const FieldMap& fm) {
+    if (root.type == "struct") return encode_field_map(fm, root.fields);
+    return *encode_field_map(fm, root_fields(root)).get(kRoot);
+}
+
+// The run loop's functions for a sum or an enum under test: the FormatPair's
+// Variant functions, adapted to the FieldMap holding the value under kRoot.
+inline std::pair<SerFn, DeserFn> variant_functions(const FormatPair& pair, const SchemaField& root) {
+    bool is_enum = root.type.rfind("enum<", 0) == 0;
+    auto missing = [&root](const char* dir) {
+        return std::runtime_error(std::string("the type under test is ") + root.type + ", not a record: its " +
+                                  dir + " is registered with " + dir + "_variant, which this format lacks");
+    };
+    SerFn ser = [f = pair.serialize_variant, is_enum, missing](const FieldMap& fm) {
+        if (!f) throw missing("serialize");
+        return f(is_enum ? Variant{fm.get_string(kRoot), nullptr} : fm.get_variant(kRoot));
+    };
+    DeserFn deser = [f = pair.deserialize_variant, is_enum, missing](const std::vector<uint8_t>& data) {
+        if (!f) throw missing("deserialize");
+        Variant v = f(data);
+        FieldMap fm;
+        if (is_enum) {
+            if (!v.is_unit()) throw std::runtime_error("enum arm \"" + v.tag + "\" carries a payload");
+            fm.set_string(kRoot, v.tag);
+        } else if (v.is_unit()) {
+            fm.set_variant(kRoot, v.tag);
+        } else {
+            fm.set_variant(kRoot, v.tag, *v.value);
+        }
+        return fm;
+    };
+    return {ser, deser};
+}
+
+} // namespace detail
 // type name -> format name -> pair
 using SuiteMap = std::map<std::string, std::map<std::string, FormatPair>>;
 
@@ -1295,6 +1403,8 @@ inline void run_suite(const SuiteMap& suite) {
     SerFn serialize;
     DeserFn deserialize;
     std::shared_ptr<ModelAuditHook> model_audit;
+    SchemaField root;
+    // root as the run loop holds it: see detail::root_fields.
     std::vector<SchemaField> schema;
     bool audit_enabled = false;
     std::string line;
@@ -1338,8 +1448,10 @@ inline void run_suite(const SuiteMap& suite) {
             emit(r);
         }
         else if (op == "bind") {
-            schema.clear();
-            if (auto* s = msg.get("schema")) schema = parse_schema_fields(*s);
+            auto* schema_el = msg.get("schema");
+            if (!schema_el) throw std::runtime_error("bind has no schema");
+            root = parse_schema_node(*schema_el, "");
+            schema = detail::root_fields(root);
             if (auto* a = msg.get("audit")) audit_enabled = a->as_bool();
 
             std::string type_name, format_name;
@@ -1357,7 +1469,7 @@ inline void run_suite(const SuiteMap& suite) {
 
             auto r = Json::obj_();
             r.set("op", Json::str_("bind"));
-            auto kinds = pair == nullptr ? std::vector<std::string>{} : unsupported_kinds(schema);
+            auto kinds = pair == nullptr ? std::vector<std::string>{} : unsupported_kinds(root);
             if (pair == nullptr || !kinds.empty()) {
                 serialize = nullptr;
                 deserialize = nullptr;
@@ -1370,10 +1482,14 @@ inline void run_suite(const SuiteMap& suite) {
                     for (auto& k : kinds) arr.push(Json::str_(k));
                     r.set("kinds", arr);
                 }
-            } else {
+            } else if (root.type == "struct") {
                 serialize = pair->serialize;
                 deserialize = pair->deserialize;
                 model_audit = pair->model_audit;
+                r.set("status", Json::str_("OK"));
+            } else {
+                std::tie(serialize, deserialize) = detail::variant_functions(*pair, root);
+                model_audit = nullptr;
                 r.set("status", Json::str_("OK"));
             }
             emit(r);
@@ -1382,7 +1498,7 @@ inline void run_suite(const SuiteMap& suite) {
             try {
                 auto* data_el = msg.get("data");
                 if (!data_el) throw std::runtime_error("missing data");
-                auto fm  = decode_field_map(*data_el, schema);
+                auto fm  = detail::decode_root(root, *data_el);
 
                 Json before = audit_enabled ? encode_field_map(fm, schema) : Json();
 
@@ -1457,7 +1573,7 @@ inline void run_suite(const SuiteMap& suite) {
                 auto data  = encode_field_map(fm, schema);
                 auto r     = Json::obj_();
                 r.set("id",Json::str_(id)); r.set("op",Json::str_("deserialize"));
-                r.set("status",Json::str_("OK")); r.set("data",data);
+                r.set("status",Json::str_("OK"));
 
                 if (audit_enabled) {
                     auto audit = Json::obj_();
@@ -1497,6 +1613,7 @@ inline void run_suite(const SuiteMap& suite) {
 
                     set_audit(r, audit);
                 }
+                r.set("data", detail::encode_root(root, fm));
                 emit(r);
             } catch (std::exception& e) { emit_err(id,"deserialize","ERROR",e.what()); }
         }

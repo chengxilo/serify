@@ -25,10 +25,10 @@ const float32ByteLen = 4
 // float64ByteLen is the wire size of a float64 in bytes (IEEE 754 double).
 const float64ByteLen = 8
 
-// SchemaField describes one field from the bind message.
-// Fields carries the nested schema for struct types.
+// SchemaField describes one field from the bind message, or, without a Name,
+// the type under test. Fields carries the nested schema for struct types.
 type SchemaField struct {
-	Name     string            `json:"name"`
+	Name     string            `json:"name,omitempty"`
 	Type     string            `json:"type"`
 	Fields   []SchemaField     `json:"fields,omitempty"`   // nested schema for struct / list<struct> / optional<struct> / map<K,struct>
 	KeyType  string            `json:"key_type,omitempty"` // map key type, e.g. "string"
@@ -46,7 +46,7 @@ type SchemaVariant struct {
 // unsupportedKinds returns, sorted, every kind in schema this library does not
 // implement. A kind is the name a type string starts with; an unknown one's
 // parameters are not looked into, since nothing here knows their shape.
-func unsupportedKinds(schema []SchemaField) []string {
+func unsupportedKinds(schema SchemaField) []string {
 	missing := map[string]bool{}
 	var typ func(t string)
 	typ = func(t string) {
@@ -78,9 +78,7 @@ func unsupportedKinds(schema []SchemaField) []string {
 			}
 		}
 	}
-	for _, sf := range schema {
-		field(sf)
-	}
+	field(schema)
 	kinds := make([]string, 0, len(missing))
 	for k := range missing {
 		kinds = append(kinds, k)
@@ -96,6 +94,72 @@ func findSchemaVariant(vs []SchemaVariant, tag string) *SchemaVariant {
 		}
 	}
 	return nil
+}
+
+// Tags of an option on the wire, where it travels as the sum none | some(T).
+const (
+	tagNone = "none"
+	tagSome = "some"
+)
+
+// decodeValue converts the "data" of a request, a value of the type under test,
+// into what a worker's functions take: a *FieldMap for a record, a *Variant for
+// a sum, the arm's name for an enum.
+func decodeValue(root SchemaField, r json.RawMessage) (any, error) {
+	if root.Type == kind.Struct {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(r, &obj); err != nil {
+			return nil, err
+		}
+		return DecodeFieldMap(obj, root.Fields)
+	}
+	tmp := NewFieldMap()
+	if err := decodeField(tmp, root, r); err != nil {
+		return nil, err
+	}
+	return tmp.fields[root.Name], nil
+}
+
+// encodeValue is the inverse of decodeValue.
+func encodeValue(root SchemaField, v any) (any, error) {
+	if root.Type == kind.Struct {
+		fm, ok := v.(*FieldMap)
+		if !ok {
+			return nil, fmt.Errorf("expected *FieldMap for a record, got %T", v)
+		}
+		return EncodeFieldMap(fm, root.Fields)
+	}
+	return encodeField(root, v)
+}
+
+// singleTag reads the one-key object a sum, an option or an enum travels as.
+func singleTag(r json.RawMessage) (string, json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(r, &obj); err != nil {
+		return "", nil, err
+	}
+	if len(obj) != 1 {
+		return "", nil, fmt.Errorf("expected exactly one tag, got %d", len(obj))
+	}
+	for tag, payload := range obj {
+		return tag, payload, nil
+	}
+	panic("unreachable: a one-key map yields one entry")
+}
+
+// decodeEnum reads {arm: null}, checking the arm is one of enum<a,b,c>.
+func decodeEnum(typ string, r json.RawMessage) (string, error) {
+	arm, payload, err := singleTag(r)
+	if err != nil {
+		return "", err
+	}
+	if string(payload) != "null" {
+		return "", fmt.Errorf("enum arm %q carries %s, not null", arm, payload)
+	}
+	if !slices.Contains(EnumVariants(typ), arm) {
+		return "", fmt.Errorf("%q is not an arm of %s", arm, typ)
+	}
+	return arm, nil
 }
 
 // DecodeFieldMap converts the "data" object from the protocol into a FieldMap.
@@ -131,9 +195,9 @@ func decodeField(fm *FieldMap, sf SchemaField, r json.RawMessage) error {
 	case strings.HasPrefix(typ, "map<"):
 		return decodeMap(fm, sf, r)
 	case strings.HasPrefix(typ, "enum<"):
-		// The variant name travels as a string; the type carries the variants
-		// (enum<a,b,c>), so a worker derives its ordinal with EnumVariants.
-		v, err := jsonValue[string](r)
+		// The type carries the arms (enum<a,b,c>), so a worker derives its
+		// ordinal with EnumVariants.
+		v, err := decodeEnum(typ, r)
 		if err != nil {
 			return err
 		}
@@ -154,29 +218,26 @@ func decodeField(fm *FieldMap, sf SchemaField, r json.RawMessage) error {
 // decodeSum decodes a sum wire value {tag: payload} (payload null for a
 // unit variant) into a *Variant, decoding the payload per the variant's schema.
 func decodeSum(fm *FieldMap, sf SchemaField, r json.RawMessage) error {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(r, &obj); err != nil {
-		return err
+	tag, payload, err := singleTag(r)
+	if err != nil {
+		return fmt.Errorf("sum: %w", err)
 	}
-	if len(obj) != 1 {
-		return fmt.Errorf("sum must name exactly one variant, got %d", len(obj))
+	sv := findSchemaVariant(sf.Variants, tag)
+	if sv == nil {
+		return fmt.Errorf("unknown variant %q", tag)
 	}
-	for tag, payload := range obj {
-		sv := findSchemaVariant(sf.Variants, tag)
-		if sv == nil {
-			return fmt.Errorf("unknown variant %q", tag)
+	if sv.Payload == nil {
+		if string(payload) != "null" {
+			return fmt.Errorf("variant %q carries nothing, got %s", tag, payload)
 		}
-		if sv.Payload == nil {
-			fm.fields[sf.Name] = &Variant{Tag: tag}
-			return nil
-		}
-		tmp := NewFieldMap()
-		if err := decodeField(tmp, *sv.Payload, payload); err != nil {
-			return fmt.Errorf("variant %q: %w", tag, err)
-		}
-		fm.fields[sf.Name] = &Variant{Tag: tag, Value: tmp.fields[sv.Payload.Name]}
+		fm.fields[sf.Name] = &Variant{Tag: tag}
 		return nil
 	}
+	tmp := NewFieldMap()
+	if err := decodeField(tmp, *sv.Payload, payload); err != nil {
+		return fmt.Errorf("variant %q: %w", tag, err)
+	}
+	fm.fields[sf.Name] = &Variant{Tag: tag, Value: tmp.fields[sv.Payload.Name]}
 	return nil
 }
 
@@ -291,8 +352,16 @@ func decodeList(fm *FieldMap, sf SchemaField, elemType string, r json.RawMessage
 	return nil
 }
 
-func decodeOptional(fm *FieldMap, sf SchemaField, elemType string, r json.RawMessage) error {
-	if string(r) == "null" {
+func decodeOptional(fm *FieldMap, sf SchemaField, elemType string, tagged json.RawMessage) error {
+	tag, r, err := singleTag(tagged)
+	if err != nil {
+		return fmt.Errorf("option: %w", err)
+	}
+	switch tag {
+	case tagNone:
+		if string(r) != "null" {
+			return fmt.Errorf("option none carries %s, not null", r)
+		}
 		switch elemType {
 		case kind.String:
 			fm.SetOptionalString(sf.Name, nil)
@@ -302,6 +371,9 @@ func decodeOptional(fm *FieldMap, sf SchemaField, elemType string, r json.RawMes
 			fm.fields[sf.Name] = nil
 		}
 		return nil
+	case tagSome:
+	default:
+		return fmt.Errorf("an option is none or some, not %q", tag)
 	}
 	switch elemType {
 	case kind.String:
@@ -422,7 +494,7 @@ func encodeField(sf SchemaField, v any) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("expected a string enum variant, got %T", v)
 		}
-		return sv, nil
+		return map[string]any{sv: nil}, nil
 	case strings.HasPrefix(typ, "sum<"):
 		return encodeSum(sf, v)
 	case strings.HasPrefix(typ, "array<"):
@@ -567,24 +639,29 @@ func encodeList(sf SchemaField, elemType string, v any) (any, error) {
 }
 
 func encodeOptional(sf SchemaField, elemType string, v any) (any, error) {
+	none := map[string]any{tagNone: nil}
 	if v == nil {
-		return nil, nil //nolint:nilnil // sentinel error not appropriate: EncodeFieldMap callers check err != nil
+		return none, nil
 	}
 	switch elemType {
 	case kind.String:
 		switch x := v.(type) {
 		case string:
-			return x, nil
+			return map[string]any{tagSome: x}, nil
 		case *string:
 			if x == nil {
-				return nil, nil //nolint:nilnil // sentinel error not appropriate: EncodeFieldMap callers check err != nil
+				return none, nil
 			}
-			return *x, nil
+			return map[string]any{tagSome: *x}, nil
 		}
 		return nil, fmt.Errorf("optional<string>: unexpected type %T", v)
 	default:
 		// struct and scalar optionals both round-trip through encodeScalar.
-		return encodeScalar(elemType, sf.Fields, v)
+		enc, err := encodeScalar(elemType, sf.Fields, v)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{tagSome: enc}, nil
 	}
 }
 

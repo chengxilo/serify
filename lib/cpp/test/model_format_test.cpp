@@ -174,10 +174,10 @@ static void run_vector_tests() {
     std::stringstream raw;
     raw << in.rdbuf();
     for (auto& v : parse_json(raw.str()).arr) {
-        auto schema = parse_schema_fields(*v.get("schema"));
+        auto root = parse_schema_node(*v.get("schema"), "");
         const Json& data = *v.get("data");
         std::string what = v.get("name")->as_str() + " round-trips";
-        check(canonical(encode_field_map(decode_field_map(data, schema), schema)) == canonical(data), what.c_str());
+        check(canonical(detail::encode_root(root, detail::decode_root(root, data))) == canonical(data), what.c_str());
     }
 }
 
@@ -194,12 +194,29 @@ static void run_kind_tests() {
     };
     for (auto& v : read("vectors.json").arr) {
         std::string what = v.get("name")->as_str() + " needs no unsupported kind";
-        check(unsupported_kinds(parse_schema_fields(*v.get("schema"))).empty(), what.c_str());
+        check(unsupported_kinds(parse_schema_node(*v.get("schema"), "")).empty(), what.c_str());
     }
     for (auto& k : read("kinds.json").arr) {
         std::vector<std::string> want;
         for (auto& n : k.get("unsupported")->arr) want.push_back(n.as_str());
-        check(unsupported_kinds(parse_schema_fields(*k.get("schema"))) == want, k.get("name")->as_str().c_str());
+        check(unsupported_kinds(parse_schema_node(*k.get("schema"), "")) == want, k.get("name")->as_str().c_str());
+    }
+}
+
+// An option travels as the sum none | some(T) and an enum as {arm: null}; the
+// bare v3 forms fail.
+static void run_tagged_tests() {
+    auto root = parse_schema_node(parse_json(
+        R"({"type":"struct","fields":[{"name":"o","type":"optional<uint64>"},{"name":"e","type":"enum<red,green>"}]})"), "");
+    for (const char* bad : {
+            R"({"o":"5","e":{"red":null}})",
+            R"({"o":null,"e":{"red":null}})",
+            R"({"o":{"maybe":"5"},"e":{"red":null}})",
+            R"({"o":{"none":null},"e":"red"})",
+            R"({"o":{"none":null},"e":{"blue":null}})"}) {
+        bool rejected = false;
+        try { detail::decode_root(root, parse_json(bad)); } catch (const std::runtime_error&) { rejected = true; }
+        check(rejected, (std::string("rejects ") + bad).c_str());
     }
 }
 
@@ -212,6 +229,7 @@ int main() {
         run_json_tests();
         run_vector_tests();
         run_kind_tests();
+        run_tagged_tests();
     } catch (const std::exception& e) {
         std::printf("FAIL threw: %s\n", e.what());
         failures++;

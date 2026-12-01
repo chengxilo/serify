@@ -162,19 +162,24 @@ public final class WorkerLib {
         }
     }
 
-    // Package-private for VectorsCheck, which runs the shared vectors.
     static List<SchemaField> parseSchemaFields(JsonNode arr) {
         var result = new ArrayList<SchemaField>();
-        for (var f : arr) {
-            var name = f.path("name").asText();
-            var type = f.path("type").asText();
-            var nested = f.has("fields") ? parseSchemaFields(f.get("fields")) : List.<SchemaField>of();
-            var tags = new LinkedHashMap<String, String>();
-            if (f.has("tags")) f.get("tags").fields().forEachRemaining(e -> tags.put(e.getKey(), e.getValue().asText()));
-            var variants = f.has("variants") ? parseSchemaVariants(f.get("variants")) : List.<SchemaVariant>of();
-            result.add(new SchemaField(name, type, nested, tags, variants));
-        }
+        for (var f : arr) result.add(parseSchemaNode(f, f.path("name").asText()));
         return result;
+    }
+
+    /**
+     * Parses one schema node: a named field, or, named "", the type under test.
+     * Package-private for VectorsCheck, which runs the shared vectors.
+     */
+    static SchemaField parseSchemaNode(JsonNode f, String name) {
+        if (!f.hasNonNull("type")) throw new IllegalArgumentException("schema node \"" + name + "\" has no type: " + f);
+        var type = f.path("type").asText();
+        var nested = f.has("fields") ? parseSchemaFields(f.get("fields")) : List.<SchemaField>of();
+        var tags = new LinkedHashMap<String, String>();
+        if (f.has("tags")) f.get("tags").fields().forEachRemaining(e -> tags.put(e.getKey(), e.getValue().asText()));
+        var variants = f.has("variants") ? parseSchemaVariants(f.get("variants")) : List.<SchemaVariant>of();
+        return new SchemaField(name, type, nested, tags, variants);
     }
 
     private static List<SchemaVariant> parseSchemaVariants(JsonNode arr) {
@@ -183,9 +188,7 @@ public final class WorkerLib {
             var payloadNode = v.get("payload");
             SchemaField payload = null;
             if (payloadNode != null && payloadNode.isObject()) {
-                // Reuse the field parser by wrapping the payload in a one-element array.
-                var wrapper = new ObjectMapper().createArrayNode().add(payloadNode);
-                payload = parseSchemaFields(wrapper).get(0);
+                payload = parseSchemaNode(payloadNode, payloadNode.path("name").asText());
             }
             result.add(new SchemaVariant(v.path("name").asText(), payload));
         }
@@ -200,7 +203,7 @@ public final class WorkerLib {
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private static final int PROTOCOL_VERSION = 3;
+    private static final int PROTOCOL_VERSION = 4;
 
     // Audit helpers. They stay private: detectZeroCopy mutates its buffer
     // argument in place with no synchronization, which is safe only because the
@@ -311,6 +314,32 @@ public final class WorkerLib {
         return v;
     }
 
+    /**
+     * Names, in a finding, a value under test that is not a record: with no
+     * fields to name, the finding is about the whole value.
+     */
+    private static final String ROOT_FINDING = "(root)";
+
+    /**
+     * The encoded value under test as the object the audit diffs: a record's
+     * fields, or any other value as a single entry.
+     */
+    private static ObjectNode auditView(SchemaField schema, Object root, ObjectMapper mapper) {
+        var enc = encodeValue(schema, root, mapper);
+        if (schema.type.equals("struct")) return (ObjectNode) enc;
+        var view = mapper.createObjectNode();
+        view.set(ROOT_FINDING, enc);
+        return view;
+    }
+
+    /** detectZeroCopy for any value under test. */
+    private static List<String> detectRootZeroCopy(Object root, byte[] buf) {
+        if (root instanceof FieldMap fm) return detectZeroCopy(fm, buf);
+        var view = new FieldMap();
+        view.raw().put(ROOT_FINDING, root);
+        return detectZeroCopy(view, buf);
+    }
+
     private static List<String> detectZeroCopy(FieldMap fm, byte[] buf) {
         if (buf.length == 0) return List.of();
 
@@ -338,18 +367,53 @@ public final class WorkerLib {
         return aliased;
     }
 
-    /** One (serialize, deserialize) pair for a single format, at FieldMap level. */
-    public record FormatPair(Function<FieldMap, byte[]> serialize,
-                             Function<byte[], FieldMap> deserialize,
-                             ModelAuditHook modelAudit) {
+    /**
+     * One (serialize, deserialize) pair for a single format, taking and returning
+     * the value under test itself: a FieldMap for a record, through the
+     * constructors, or, through {@link #of}, a Variant for a sum or the arm's
+     * name (a String) for an enum.
+     */
+    public static final class FormatPair {
+        private final Function<Object, byte[]> serialize;
+        private final Function<byte[], Object> deserialize;
+        private final ModelAuditHook modelAudit;
+
+        private FormatPair(Function<Object, byte[]> serialize, Function<byte[], Object> deserialize,
+                           ModelAuditHook modelAudit) {
+            this.serialize = serialize;
+            this.deserialize = deserialize;
+            this.modelAudit = modelAudit;
+        }
+
         public FormatPair(Function<FieldMap, byte[]> serialize) {
-            this(serialize, null, null);
+            this(serialize, null);
         }
 
         public FormatPair(Function<FieldMap, byte[]> serialize,
                           Function<byte[], FieldMap> deserialize) {
-            this(serialize, deserialize, null);
+            this(taking(FieldMap.class, serialize), deserialize == null ? null : deserialize::apply, null);
         }
+
+        /** A pair whose functions take and return a value of {@code type}. */
+        public static <V> FormatPair of(Class<V> type, Function<V, byte[]> serialize,
+                                        Function<byte[], V> deserialize) {
+            return new FormatPair(taking(type, serialize), deserialize == null ? null : deserialize::apply, null);
+        }
+
+        private static <V> Function<Object, byte[]> taking(Class<V> type, Function<V, byte[]> f) {
+            if (f == null) return null;
+            return value -> {
+                if (!type.isInstance(value)) {
+                    throw new IllegalArgumentException("the serializer takes a " + type.getSimpleName()
+                            + ", but the value under test is a " + value.getClass().getSimpleName());
+                }
+                return f.apply(type.cast(value));
+            };
+        }
+
+        public Function<Object, byte[]> serialize() { return serialize; }
+        public Function<byte[], Object> deserialize() { return deserialize; }
+        public ModelAuditHook modelAudit() { return modelAudit; }
     }
 
     /**
@@ -361,15 +425,15 @@ public final class WorkerLib {
      */
     public static final class ModelAuditHook {
         /** The model's state on entry — the mutation check's baseline. */
-        volatile FieldMap before;
+        volatile Object before;
         volatile Object live;
 
-        public FieldMap auditBefore() { return before; }
+        public Object auditBefore() { return before; }
 
         /** The model's current state, or null before the first call. */
-        public FieldMap auditProbe() {
+        public Object auditProbe() {
             var m = live;
-            return m == null ? null : SerifyModelHelper.toFieldMap(m);
+            return m == null ? null : SerifyModelHelper.toValue(m);
         }
     }
 
@@ -393,6 +457,8 @@ public final class WorkerLib {
      *     Map.of("binary", new ModelFormatPair<>(LedgerEntry::marshal, LedgerEntry::unmarshal)))
      * }</pre>
      *
+     * <p>A sum under test has a sealed interface for its model.
+     *
      * <p>{@link #formats} is the other path, for a type with no natural class
      * (the audit fixtures mutate a FieldMap on purpose).
      *
@@ -405,7 +471,7 @@ public final class WorkerLib {
         /** null means this type does not implement {@code format}. */
         FormatPair resolve(String format);
 
-        /** The model-less path: the functions take and return the FieldMap itself. */
+        /** The model-less path: the functions take and return the value under test itself. */
         static TypeEntry formats(Map<String, FormatPair> formats) {
             return formats::get;
         }
@@ -426,15 +492,15 @@ public final class WorkerLib {
 
                 return new FormatPair(
                         ser == null ? null
-                                : fm -> {
-                                    var m = SerifyModelHelper.fromFieldMap(fm, model);
-                                    hook.before = snapshot(SerifyModelHelper.toFieldMap(m));
+                                : value -> {
+                                    var m = SerifyModelHelper.fromValue(value, model);
+                                    hook.before = snapshotValue(SerifyModelHelper.toValue(m));
                                     var out = ser.apply(m);
                                     hook.live = m;
                                     return out;
                                 },
                         deser == null ? null
-                                : data -> SerifyModelHelper.toFieldMap(deser.apply(data)),
+                                : data -> SerifyModelHelper.toValue(deser.apply(data)),
                         hook);
             };
         }
@@ -470,12 +536,12 @@ public final class WorkerLib {
     private static void runLoop(
             java.util.function.BiFunction<String, String, FormatPair> resolve) {
 
-        Function<FieldMap, byte[]> serialize = null;
-        Function<byte[], FieldMap> deserialize = null;
+        Function<Object, byte[]> serialize = null;
+        Function<byte[], Object> deserialize = null;
         ModelAuditHook modelAudit = null;
 
         var mapper = new ObjectMapper();
-        var schema = new ArrayList<SchemaField>();
+        SchemaField schema = null;
         var out    = new PrintStream(new BufferedOutputStream(System.out), false, java.nio.charset.StandardCharsets.UTF_8);
         boolean auditEnabled = false;
 
@@ -499,8 +565,7 @@ public final class WorkerLib {
                         out.flush();
                     }
                     case "bind" -> {
-                        schema.clear();
-                        if (msg.has("schema")) schema.addAll(parseSchemaFields(msg.get("schema")));
+                        schema = parseSchemaNode(msg.path("schema"), "");
                         auditEnabled = msg.path("audit").asBoolean(false);
                         var pair = resolve.apply(msg.path("type").asText(""), msg.path("format").asText(""));
                         var resp = mapper.createObjectNode();
@@ -543,9 +608,9 @@ public final class WorkerLib {
                                 out.flush();
                                 break;
                             }
-                            var fm  = decodeFieldMap(msg.path("data"), schema);
+                            var fm  = decodeValue(schema, msg.path("data"));
 
-                            ObjectNode before = auditEnabled ? encodeFieldMap(fm, schema, mapper) : null;
+                            ObjectNode before = auditEnabled ? auditView(schema, fm, mapper) : null;
 
                             byte[] outputBytes = serialize.apply(fm);
                             var hex = bytesToHex(outputBytes);
@@ -566,14 +631,15 @@ public final class WorkerLib {
                                 // blind on the model path.
                                 final var liveAudit = modelAudit;
                                 final var liveFm = fm;
+                                final var liveSchema = schema;
                                 Supplier<ObjectNode> current = () -> {
                                     var live = liveAudit == null ? null : liveAudit.auditProbe();
-                                    return encodeFieldMap(live != null ? live : liveFm, schema, mapper);
+                                    return auditView(liveSchema, live != null ? live : liveFm, mapper);
                                 };
 
                                 if (modelAudit != null) {
                                     var mb = modelAudit.auditBefore();
-                                    if (mb != null) baseline = encodeFieldMap(mb, schema, mapper);
+                                    if (mb != null) baseline = auditView(schema, mb, mapper);
                                 }
                                 var after = current.get();
                                 var diffs = dictDiffs(baseline, after);
@@ -633,21 +699,21 @@ public final class WorkerLib {
 
                             var r = mapper.createObjectNode();
                             r.put("id", id); r.put("op", "deserialize");
-                            r.put("status", "OK"); r.set("data", encodeFieldMap(fm, schema, mapper));
+                            r.put("status", "OK"); r.set("data", encodeValue(schema, fm, mapper));
 
                             if (auditEnabled && bufSnapshot != null) {
                                 var audit = mapper.createObjectNode();
 
                                 // Deserialize stability: re-deserialize from a fresh clone.
-                                FieldMap fm2 = null;
+                                Object fm2 = null;
                                 try {
                                     fm2 = deserialize.apply(bufSnapshot.clone());
                                 } catch (Exception e) {
                                     audit.put("deser_stable", false);
                                     audit.put("deser_stable_error", e.toString());
                                 }
-                                if (fm2 != null && !dictDiffs(encodeFieldMap(fm, schema, mapper),
-                                        encodeFieldMap(fm2, schema, mapper)).isEmpty())
+                                if (fm2 != null && !dictDiffs(auditView(schema, fm, mapper),
+                                        auditView(schema, fm2, mapper)).isEmpty())
                                     audit.put("deser_stable", false);
 
                                 // Input-buffer mutation
@@ -655,7 +721,7 @@ public final class WorkerLib {
                                     audit.put("input_mutated", true);
 
                                 // Zero-copy: XOR-flip buffer, check FieldMap, restore.
-                                var zc = detectZeroCopy(fm, bytes);
+                                var zc = detectRootZeroCopy(fm, bytes);
                                 if (!zc.isEmpty()) audit.set("zero_copy_fields", mapper.valueToTree(zc));
 
                                 if (!audit.isEmpty()) r.set("audit", audit);
@@ -682,6 +748,28 @@ public final class WorkerLib {
     // ─────────────────────────────────────────────────────────────────────────
     // Decode
     // ─────────────────────────────────────────────────────────────────────────
+
+    /** The one-key object a sum, an option or an enum travels as. */
+    private static Map.Entry<String, JsonNode> singleTag(JsonNode el) {
+        if (!el.isObject() || el.size() != 1)
+            throw new IllegalArgumentException("expected a one-key object, got " + el);
+        return el.fields().next();
+    }
+
+    /**
+     * Decodes the "data" of a request, a value of the type under test: a
+     * FieldMap for a record, a Variant for a sum, the arm's name for an enum.
+     */
+    public static Object decodeValue(SchemaField root, JsonNode data) {
+        var tmp = new FieldMap();
+        decodeField(tmp, root, data);
+        return tmp.raw().get(root.name);
+    }
+
+    /** The inverse of {@link #decodeValue}. */
+    public static JsonNode encodeValue(SchemaField root, Object v, ObjectMapper mapper) {
+        return encodeField(root, v, mapper);
+    }
 
     public static FieldMap decodeFieldMap(JsonNode data, List<SchemaField> schema) {
         var fm = new FieldMap();
@@ -731,8 +819,17 @@ public final class WorkerLib {
                         throw new IllegalArgumentException(
                             "array " + name + ": expected " + parts.len() + " elements, got " + got);
                 }
-                // enum<a,b,c>: the variant name travels as a string.
-                else if (type.startsWith("enum<")) { fm.setString(name, el.asText()); }
+                // enum<a,b,c>: {arm: null}, like a sum's unit arm, held as the
+                // arm's name.
+                else if (type.startsWith("enum<")) {
+                    var arm = singleTag(el);
+                    if (!arm.getValue().isNull())
+                        throw new IllegalArgumentException("enum arm \"" + arm.getKey() + "\" carries " + arm.getValue() + ", not null");
+                    var arms = Arrays.stream(type.substring(5, type.length() - 1).split(",")).map(String::trim).toList();
+                    if (!arms.contains(arm.getKey()))
+                        throw new IllegalArgumentException("\"" + arm.getKey() + "\" is not an arm of " + type);
+                    fm.setString(name, arm.getKey());
+                }
                 else if (type.startsWith("sum<")) { decodeSum(fm, sf, el); }
                 else if (type.startsWith("map<")) {
                     var parts = splitMapTypes(type);
@@ -750,12 +847,14 @@ public final class WorkerLib {
      * into a Variant, decoding the payload per the variant's own schema.
      */
     private static void decodeSum(FieldMap fm, SchemaField sf, JsonNode el) {
-        if (el.size() != 1) {
-            throw new IllegalArgumentException("sum must name exactly one variant, got " + el.size());
-        }
-        var entry = el.fields().next();
+        var entry = singleTag(el);
         var sv = sf.findVariant(entry.getKey());
-        if (sv.payload == null) { fm.setVariant(sf.name, entry.getKey(), null); return; }
+        if (sv.payload == null) {
+            if (!entry.getValue().isNull())
+                throw new IllegalArgumentException("variant \"" + entry.getKey() + "\" carries nothing, got " + entry.getValue());
+            fm.setVariant(sf.name, entry.getKey(), null);
+            return;
+        }
         var tmp = new FieldMap();
         decodeField(tmp, sv.payload, entry.getValue());
         fm.setVariant(sf.name, entry.getKey(), tmp.raw().get(sv.payload.name));
@@ -802,8 +901,13 @@ public final class WorkerLib {
         fm.raw().put(sf.name, out);
     }
 
-    private static void decodeOptional(FieldMap fm, SchemaField sf, String elem, JsonNode el) {
-        if (el.isNull()) {
+    private static void decodeOptional(FieldMap fm, SchemaField sf, String elem, JsonNode tagged) {
+        var option = singleTag(tagged);
+        var el = option.getValue();
+        if (!option.getKey().equals("none") && !option.getKey().equals("some"))
+            throw new IllegalArgumentException("an option is none or some, not \"" + option.getKey() + "\"");
+        if (option.getKey().equals("none")) {
+            if (!el.isNull()) throw new IllegalArgumentException("option none carries " + el + ", not null");
             switch (elem) {
                 case "string" -> fm.setOptionalString(sf.name, null);
                 case "struct" -> fm.setOptionalStruct(sf.name, null);
@@ -853,9 +957,9 @@ public final class WorkerLib {
      * unknown kind's parameters are not looked into, since nothing here knows
      * their shape.
      */
-    static List<String> unsupportedKinds(List<SchemaField> schema) {
+    static List<String> unsupportedKinds(SchemaField schema) {
         var missing = new TreeSet<String>();
-        for (var sf : schema) collectUnsupported(sf, missing);
+        collectUnsupported(schema, missing);
         return new ArrayList<>(missing);
     }
 
@@ -1010,7 +1114,7 @@ public final class WorkerLib {
                 if (type.startsWith("list<")) yield encodeList(sf, type.substring(5, type.length()-1), v, mapper);
                 if (type.startsWith("optional<")) yield encodeOptional(sf, type.substring(9, type.length()-1), v, mapper);
                 if (type.startsWith("array<")) yield encodeList(sf, splitArrayType(type).elem(), v, mapper);
-                if (type.startsWith("enum<")) yield new TextNode((String) v);
+                if (type.startsWith("enum<")) yield mapper.createObjectNode().putNull((String) v);
                 if (type.startsWith("sum<")) yield encodeSum(sf, v, mapper);
                 if (type.startsWith("map<")) {
                     var parts = splitMapTypes(type);
@@ -1041,12 +1145,13 @@ public final class WorkerLib {
     }
 
     private static JsonNode encodeOptional(SchemaField sf, String elem, Object v, ObjectMapper mapper) {
-        if (v == null) return NullNode.instance;
-        return switch (elem) {
+        var tagged = mapper.createObjectNode();
+        if (v == null) return tagged.putNull("none");
+        return tagged.set("some", switch (elem) {
             case "string" -> new TextNode((String) v);
             case "struct" -> encodeFieldMap((FieldMap) v, sf.fields, mapper);
             default -> encodeField(new SchemaField(sf.name, elem, sf.fields, sf.tags), v, mapper);
-        };
+        });
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1132,6 +1237,34 @@ public final class WorkerLib {
                 }
             }
             return fm;
+        }
+
+        /**
+         * Convert a model to the value under test: a sealed interface is a sum,
+         * rendered as its Variant; any other model is a record.
+         */
+        public static Object toValue(Object obj) {
+            for (var c = obj.getClass(); c != null; c = c.getSuperclass()) {
+                for (var i : c.getInterfaces()) if (i.isSealed()) return toVariant(i, obj);
+            }
+            return toFieldMap(obj);
+        }
+
+        /** The inverse of {@link #toValue}. */
+        @SuppressWarnings("unchecked")
+        public static <T> T fromValue(Object value, Class<T> cls) {
+            if (cls.isSealed()) {
+                if (!(value instanceof Variant v)) {
+                    throw new IllegalArgumentException(cls.getSimpleName() + " is a sum, but the value under test is a "
+                            + value.getClass().getSimpleName());
+                }
+                return (T) fromVariant(cls, v);
+            }
+            if (!(value instanceof FieldMap fm)) {
+                throw new IllegalArgumentException(cls.getSimpleName() + " is a record, but the value under test is a "
+                        + value.getClass().getSimpleName() + ": a sum under test has a sealed interface for its model");
+            }
+            return fromFieldMap(fm, cls);
         }
 
         /** Populate a @SerifyModel from a FieldMap. */

@@ -27,20 +27,6 @@ var (
 	minInt128  = new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 127))
 )
 
-// decodeRoot decodes one case's value against the type under test. A record's
-// value is its fields; a sum's is carried under `value`, where the wire's bind
-// schema puts it.
-func decodeRoot(root FieldType, v *idl.Value) (map[string]any, error) {
-	d, err := decodeValue(root, v)
-	if err != nil {
-		return nil, err
-	}
-	if root.Base == kind.Struct {
-		return d.(map[string]any), nil
-	}
-	return map[string]any{sumValueKey: d}, nil
-}
-
 // decodeValue decodes v as a value of ft and checks it against ft's
 // refinements.
 func decodeValue(ft FieldType, v *idl.Value) (any, error) {

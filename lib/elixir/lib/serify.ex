@@ -21,7 +21,7 @@ defmodule WorkerLib do
 
   # The protocol revision this library speaks. The runner requires an exact
   # match and refuses to start a worker reporting anything else.
-  @protocol_version 3
+  @protocol_version 4
 
   defmodule Variant do
     @moduledoc """
@@ -67,7 +67,7 @@ defmodule WorkerLib do
   the runner as SKIPPED rather than failing the run.
   """
   def run_suite(suite) do
-    loop(suite, nil, nil, [], false)
+    loop(suite, nil, nil, nil, false)
   end
 
   @doc """
@@ -100,7 +100,13 @@ defmodule WorkerLib do
     case Map.get(formats, format) || Map.get(formats, "*") do
       {ser, deser} ->
         {
-          fn fm -> fm |> model.from_field_map() |> ser.() end,
+          fn
+            fm when is_map(fm) and not is_struct(fm) -> fm |> model.from_field_map() |> ser.()
+            other ->
+              raise ArgumentError,
+                    "model #{inspect(model)} is a record, but the type under test is not one " <>
+                      "(#{inspect(other)}): register it with no model, its functions taking the value itself"
+          end,
           fn data -> data |> deser.() |> model.to_field_map() end
         }
 
@@ -146,7 +152,7 @@ defmodule WorkerLib do
   end
 
   defp handle_bind(suite, msg) do
-    schema = parse_schema_fields(Map.get(msg, "schema", []))
+    schema = parse_schema_node(Map.fetch!(msg, "schema"), "")
     audit_enabled = Map.get(msg, "audit", false)
 
     pair = resolve_registered(suite, Map.get(msg, "type", ""), Map.get(msg, "format", ""))
@@ -178,6 +184,15 @@ defmodule WorkerLib do
     end) |> Enum.sort()
   end
 
+  # Names, in a finding, a value under test that is not a record: with no fields
+  # to name, the finding is about the whole value.
+  @root_finding "(root)"
+
+  # The encoded value under test as the map the audit diffs: a record's fields,
+  # or any other value as a single entry.
+  defp audit_view(%{type: "struct"} = schema, root), do: encode_value(schema, root)
+  defp audit_view(schema, root), do: %{@root_finding => encode_value(schema, root)}
+
   # Reports which field-map entries alias the input buffer — always none on the
   # BEAM: a binary is immutable, so there is nothing to flip and nothing that
   # could alias it.
@@ -188,9 +203,9 @@ defmodule WorkerLib do
   defp handle(%{"op" => "serialize", "id" => id, "data" => data}, schema, ser, _deser, audit_enabled) do
     result =
       try do
-        fm = decode_field_map(data, schema)
+        fm = decode_value(schema, data)
 
-        before = if audit_enabled, do: encode_field_map(fm, schema), else: nil
+        before = if audit_enabled, do: audit_view(schema, fm), else: nil
 
         bytes = ser.(fm)
         hex = Base.encode16(bytes, case: :lower)
@@ -199,7 +214,7 @@ defmodule WorkerLib do
           a = %{}
 
           # Mutation: compare before/after
-          after_map = encode_field_map(fm, schema)
+          after_map = audit_view(schema, fm)
           diffs = dict_diffs(before, after_map)
           a = if diffs != [], do: Map.put(a, "mutations", diffs), else: a
 
@@ -243,7 +258,7 @@ defmodule WorkerLib do
         buf_snapshot = if audit_enabled, do: bytes, else: nil
 
         fm = deser.(bytes)
-        data = encode_field_map(fm, schema)
+        data = encode_value(schema, fm)
 
         audit = if audit_enabled do
           a = %{}
@@ -262,7 +277,7 @@ defmodule WorkerLib do
             e -> Map.merge(a, %{"deser_stable" => false, "deser_stable_error" => Exception.message(e)})
           else
             fm2 ->
-              if encode_field_map(fm2, schema) == data, do: a, else: Map.put(a, "deser_stable", false)
+              if encode_value(schema, fm2) == data, do: a, else: Map.put(a, "deser_stable", false)
           end
 
           # Zero-copy
@@ -298,15 +313,20 @@ defmodule WorkerLib do
 
   @doc false
   def parse_schema_fields(raw_fields) do
-    Enum.map(raw_fields, fn f ->
-      %{
-        name:     f["name"],
-        type:     f["type"],
-        fields:   parse_schema_fields(Map.get(f, "fields", [])),
-        variants: parse_schema_variants(Map.get(f, "variants", [])),
-        tags:     Map.get(f, "tags", %{})
-      }
-    end)
+    Enum.map(raw_fields, fn f -> parse_schema_node(f, f["name"]) end)
+  end
+
+  @doc """
+  Parses one schema node: a named field, or, named "", the type under test.
+  """
+  def parse_schema_node(f, name) do
+    %{
+      name:     name,
+      type:     Map.fetch!(f, "type"),
+      fields:   parse_schema_fields(Map.get(f, "fields", [])),
+      variants: parse_schema_variants(Map.get(f, "variants", [])),
+      tags:     Map.get(f, "tags", %{})
+    }
   end
 
   # Every kind this library implements: the names a schema type string starts with.
@@ -318,7 +338,7 @@ defmodule WorkerLib do
   kind's parameters are not looked into, since nothing here knows their shape.
   """
   def unsupported_kinds(schema) do
-    schema |> Enum.flat_map(&field_kinds/1) |> Enum.reject(&MapSet.member?(@kinds, &1)) |> Enum.uniq() |> Enum.sort()
+    schema |> field_kinds() |> Enum.reject(&MapSet.member?(@kinds, &1)) |> Enum.uniq() |> Enum.sort()
   end
 
   defp field_kinds(sf) do
@@ -362,8 +382,7 @@ defmodule WorkerLib do
       payload =
         case v["payload"] do
           nil -> nil
-          # Reuse the field parser by wrapping the payload in a one-element list.
-          p -> parse_schema_fields([p]) |> hd()
+          p -> parse_schema_node(p, p["name"])
         end
 
       %{name: v["name"], payload: payload}
@@ -378,6 +397,19 @@ defmodule WorkerLib do
   end
 
   # Decode
+
+  # The one-key object a sum, an option or an enum travels as.
+  defp single_tag(v) when is_map(v) and map_size(v) == 1, do: v |> Map.to_list() |> hd()
+  defp single_tag(v), do: raise(ArgumentError, "expected a one-key object, got #{inspect(v)}")
+
+  @doc """
+  Decodes the "data" of a request, a value of the type under test: a field map
+  for a record, a %Variant{} for a sum, the arm's name for an enum.
+  """
+  def decode_value(root, data), do: decode_field(root, data)
+
+  @doc "The inverse of `decode_value/2`."
+  def encode_value(root, v), do: encode_field(root, v)
 
   def decode_field_map(data, schema) do
     Enum.reduce(schema, %{}, fn sf, acc ->
@@ -411,8 +443,14 @@ defmodule WorkerLib do
     decode_field_map(v, nested_schema)
   end
   defp decode_field(%{type: "list<string>"}, v), do: v
-  defp decode_field(%{type: "optional<string>"}, nil), do: nil
-  defp decode_field(%{type: "optional<string>"}, v),   do: v
+  defp decode_field(%{type: "optional<" <> rest} = sf, v) do
+    case single_tag(v) do
+      {"none", nil} -> nil
+      {"none", p} -> raise ArgumentError, "option none carries #{inspect(p)}, not null"
+      {"some", p} -> decode_field(%{sf | type: String.replace_suffix(rest, ">", "")}, p)
+      {tag, _} -> raise ArgumentError, ~s(an option is none or some, not "#{tag}")
+    end
+  end
   # An array<T,N> is a list whose length the schema fixes, so it shares the
   # list clause outright and adds only the length check.
   defp decode_field(%{type: "array<" <> rest} = sf, v) do
@@ -428,37 +466,32 @@ defmodule WorkerLib do
   defp decode_field(%{type: "list<struct>", fields: nested_schema}, v) do
     Enum.map(v, fn item -> decode_field_map(item, nested_schema) end)
   end
-  defp decode_field(%{type: "optional<struct>", fields: _nested_schema}, nil), do: nil
-  defp decode_field(%{type: "optional<struct>", fields: nested_schema}, v) do
-    decode_field_map(v, nested_schema)
-  end
-  defp decode_field(%{type: "optional<" <> rest}, v) do
-    inner = String.trim_trailing(rest, ">")
-    if v == nil do
-      nil
-    else
-      decode_field(%{type: inner, fields: []}, v)
-    end
-  end
   defp decode_field(%{type: "list<" <> rest}, v) do
     inner = String.trim_trailing(rest, ">")
     Enum.map(v, fn item -> decode_field(%{type: inner, fields: []}, item) end)
   end
-  # enum<a,b,c>: the variant name travels as a string.
-  defp decode_field(%{type: "enum<" <> _rest}, v), do: v
+  # enum<a,b,c>: {arm: null}, like a sum's unit arm, held as the arm's name.
+  defp decode_field(%{type: "enum<" <> rest}, v) do
+    arms = rest |> String.replace_suffix(">", "") |> String.split(",") |> Enum.map(&String.trim/1)
+
+    case single_tag(v) do
+      {arm, nil} ->
+        if arm in arms, do: arm, else: raise(ArgumentError, ~s("#{arm}" is not an arm of enum<#{rest}))
+
+      {arm, p} ->
+        raise ArgumentError, ~s(enum arm "#{arm}" carries #{inspect(p)}, not null)
+    end
+  end
 
   # sum<a, b: T>: {tag: payload} on the wire (payload null for a unit variant);
   # the payload is decoded through the variant's own schema.
   defp decode_field(%{type: "sum<" <> _rest} = sf, v) do
-    case Map.to_list(v) do
-      [{tag, payload}] ->
-        case find_schema_variant(sf, tag).payload do
-          nil -> %Variant{tag: tag}
-          psf -> %Variant{tag: tag, value: decode_field(psf, payload)}
-        end
+    {tag, payload} = single_tag(v)
 
-      other ->
-        raise ArgumentError, "sum must name exactly one variant, got #{length(other)}"
+    case {find_schema_variant(sf, tag).payload, payload} do
+      {nil, nil} -> %Variant{tag: tag}
+      {nil, p} -> raise ArgumentError, ~s(variant "#{tag}" carries nothing, got #{inspect(p)})
+      {psf, p} -> %Variant{tag: tag, value: decode_field(psf, p)}
     end
   end
 
@@ -533,7 +566,10 @@ defmodule WorkerLib do
     encode_field_map(v, nested_schema)
   end
   defp encode_field(%{type: "list<string>"}, v), do: v
-  defp encode_field(%{type: "optional<string>"}, v), do: v
+  defp encode_field(%{type: "optional<" <> _rest}, nil), do: %{"none" => nil}
+  defp encode_field(%{type: "optional<" <> rest} = sf, v) do
+    %{"some" => encode_field(%{sf | type: String.replace_suffix(rest, ">", "")}, v)}
+  end
   defp encode_field(%{type: "array<" <> rest} = sf, v) do
     {elem, _n} = split_array(rest)
     encode_field(%{sf | type: "list<#{elem}>"}, v)
@@ -541,19 +577,11 @@ defmodule WorkerLib do
   defp encode_field(%{type: "list<struct>", fields: nested_schema}, v) do
     Enum.map(v, fn item -> encode_field_map(item, nested_schema) end)
   end
-  defp encode_field(%{type: "optional<struct>", fields: _nested_schema}, nil), do: nil
-  defp encode_field(%{type: "optional<struct>", fields: nested_schema}, v) do
-    encode_field_map(v, nested_schema)
-  end
-  defp encode_field(%{type: "optional<" <> rest}, v) do
-    inner = String.trim_trailing(rest, ">")
-    if v == nil, do: nil, else: encode_field(%{type: inner, fields: []}, v)
-  end
   defp encode_field(%{type: "list<" <> rest}, v) do
     inner = String.trim_trailing(rest, ">")
     Enum.map(v, fn item -> encode_field(%{type: inner, fields: []}, item) end)
   end
-  defp encode_field(%{type: "enum<" <> _rest}, v), do: v
+  defp encode_field(%{type: "enum<" <> _rest}, v), do: %{v => nil}
 
   # Inverse of the sum decode clause: a %Variant{} becomes {tag: payload}.
   defp encode_field(%{type: "sum<" <> _rest} = sf, %Variant{} = var) do

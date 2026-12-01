@@ -20,6 +20,15 @@ func field(name, base string) conf.Field {
 	return conf.Field{Name: name, Type: conf.FieldType{Base: base}}
 }
 
+// encodeRecord encodes data as a value of a record with the given fields.
+func encodeRecord(data map[string]any, fields []conf.Field) (map[string]any, error) {
+	out, err := EncodeData(data, conf.FieldType{Base: kind.Struct, Fields: fields})
+	if err != nil {
+		return nil, err
+	}
+	return out.(map[string]any), nil
+}
+
 func TestEncodeData_Scalars(t *testing.T) {
 	schema := []conf.Field{
 		field("name", kind.String),
@@ -28,7 +37,7 @@ func TestEncodeData_Scalars(t *testing.T) {
 	}
 	data := map[string]any{"name": "alice", "age": 30, "active": true}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 	assert.Equal(t, "alice", out["name"], "name = %v", out["name"])
 	assert.Equal(t, 30, out["age"], "age = %v", out["age"])
@@ -39,7 +48,7 @@ func TestEncodeData_Float32(t *testing.T) {
 	schema := []conf.Field{field("val", kind.Float32)}
 	data := map[string]any{"val": 1.5}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 
 	var expected [4]byte
@@ -53,7 +62,7 @@ func TestEncodeData_Float64(t *testing.T) {
 	schema := []conf.Field{field("val", kind.Float64)}
 	data := map[string]any{"val": 3.14}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 
 	var expected [8]byte
@@ -69,7 +78,7 @@ func TestEncodeData_BigInts(t *testing.T) {
 			schema := []conf.Field{field("n", base)}
 			data := map[string]any{"n": 12345}
 
-			out, err := EncodeData(data, schema)
+			out, err := encodeRecord(data, schema)
 			require.NoError(t, err)
 			assert.Equal(t, "12345", out["n"], "got %v, want %q", out["n"], "12345")
 		})
@@ -81,14 +90,14 @@ func TestEncodeData_Bytes(t *testing.T) {
 
 	t.Run("array", func(t *testing.T) {
 		data := map[string]any{"data": []any{0xde, 0xad}}
-		out, err := EncodeData(data, schema)
+		out, err := encodeRecord(data, schema)
 		require.NoError(t, err)
 		assert.Equal(t, "dead", out["data"], "got %v, want %q", out["data"], "dead")
 	})
 
 	t.Run("hex_string", func(t *testing.T) {
 		data := map[string]any{"data": "beef"}
-		out, err := EncodeData(data, schema)
+		out, err := encodeRecord(data, schema)
 		require.NoError(t, err)
 		assert.Equal(t, "beef", out["data"], "got %v, want %q", out["data"], "beef")
 	})
@@ -101,15 +110,15 @@ func TestEncodeData_Optional(t *testing.T) {
 	}}
 
 	t.Run("nil", func(t *testing.T) {
-		out, err := EncodeData(map[string]any{"opt": nil}, schema)
+		out, err := encodeRecord(map[string]any{"opt": nil}, schema)
 		require.NoError(t, err)
-		assert.Nil(t, out["opt"], "got %v, want nil", out["opt"])
+		assert.Equal(t, map[string]any{"none": nil}, out["opt"])
 	})
 
 	t.Run("present", func(t *testing.T) {
-		out, err := EncodeData(map[string]any{"opt": "hello"}, schema)
+		out, err := encodeRecord(map[string]any{"opt": "hello"}, schema)
 		require.NoError(t, err)
-		assert.Equal(t, "hello", out["opt"], "got %v, want %q", out["opt"], "hello")
+		assert.Equal(t, map[string]any{"some": "hello"}, out["opt"])
 	})
 }
 
@@ -120,7 +129,7 @@ func TestEncodeData_List(t *testing.T) {
 	}}
 	data := map[string]any{"nums": []any{1, 2, 3}}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 	arr := out["nums"].([]any)
 	assert.Equal(t, []any{"1", "2", "3"}, arr, "got %v", arr)
@@ -133,7 +142,7 @@ func TestEncodeData_Array(t *testing.T) {
 	}}
 	data := map[string]any{"pair": []any{"a", "b"}}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 	arr := out["pair"].([]any)
 	assert.Equal(t, []any{"a", "b"}, arr, "got %v", arr)
@@ -146,7 +155,7 @@ func TestEncodeData_ArrayLengthMismatch(t *testing.T) {
 	}}
 	data := map[string]any{"pair": []any{"a"}}
 
-	_, err := EncodeData(data, schema)
+	_, err := encodeRecord(data, schema)
 	require.Error(t, err, "expected error for array length mismatch")
 }
 
@@ -161,7 +170,7 @@ func TestEncodeData_Map(t *testing.T) {
 	}}
 	data := map[string]any{"kv": map[string]any{"x": 42}}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 	m := out["kv"].(map[string]any)
 	assert.Equal(t, "42", m["x"], "got %v", m["x"])
@@ -180,7 +189,7 @@ func TestEncodeData_Struct(t *testing.T) {
 	}}
 	data := map[string]any{"addr": map[string]any{"city": "NYC", "zip": 10001}}
 
-	out, err := EncodeData(data, schema)
+	out, err := encodeRecord(data, schema)
 	require.NoError(t, err)
 	addr := out["addr"].(map[string]any)
 	assert.Equal(t, "NYC", addr["city"], "got %v", addr)
@@ -191,8 +200,27 @@ func TestEncodeData_UnknownField(t *testing.T) {
 	schema := []conf.Field{field("name", kind.String)}
 	data := map[string]any{"unknown": "val"}
 
-	_, err := EncodeData(data, schema)
+	_, err := encodeRecord(data, schema)
 	require.Error(t, err, "expected error for unknown field")
+}
+
+// An enum is a sum whose arms carry nothing, and travels as one.
+func TestEncodeData_Enum(t *testing.T) {
+	schema := []conf.Field{{Name: "status", Type: conf.FieldType{Base: kind.Enum, Values: []string{"idle", "busy"}}}}
+	out, err := encodeRecord(map[string]any{"status": "busy"}, schema)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"busy": nil}, out["status"])
+}
+
+// A sum under test travels bare, as a value of the root type.
+func TestEncodeData_SumRoot(t *testing.T) {
+	root := conf.FieldType{Base: kind.Sum, Variants: []conf.Variant{
+		{Name: "silent"},
+		{Name: "push", Type: &conf.FieldType{Base: kind.Uint64}},
+	}}
+	out, err := EncodeData(map[string]any{"push": uint64(1) << 60}, root)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"push": "1152921504606846976"}, out)
 }
 
 // The wire must carry type names literally. Writer.Write deliberately disables
@@ -202,17 +230,18 @@ func TestWriter_NoHTMLEscaping(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf)
 	require.NoError(t, w.Write(NewBindRequest(
-		[]SchemaField{{Name: "profile", Type: "optional<string>"}},
+		SchemaField{Type: kind.Struct, Fields: []SchemaField{{Name: "profile", Type: "optional<string>"}}},
 		"customer", "binary", false)))
 	line := buf.String()
 	assert.Contains(t, line, `"optional<string>"`)
 	assert.NotContains(t, line, `\u003c`)
 	assert.Contains(t, line, `"op":"bind"`)
+	assert.Contains(t, line, `"schema":{"type":"struct","fields":`, "the root node has no name")
 }
 
 func TestNewRequests_StampOp(t *testing.T) {
 	assert.Equal(t, OpPing, NewPingRequest().Op)
-	assert.Equal(t, OpBind, NewBindRequest(nil, "", "", false).Op)
+	assert.Equal(t, OpBind, NewBindRequest(SchemaField{}, "", "", false).Op)
 	assert.Equal(t, OpSerialize, NewSerializeRequest("", nil).Op)
 	assert.Equal(t, OpDeserialize, NewDeserializeRequest("", "").Op)
 	assert.Equal(t, OpExit, NewExitRequest().Op)

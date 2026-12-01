@@ -54,9 +54,9 @@ func (ft FieldType) label() string {
 	return ft.String()
 }
 
-// KindsIn returns, sorted, every kind the schema holds at any depth: what a
-// worker's library must implement to bind it.
-func KindsIn(schema []Field) []string {
+// KindsIn returns, sorted, every kind root holds at any depth, root's own
+// included: what a worker's library must implement to bind it.
+func KindsIn(root FieldType) []string {
 	seen := map[string]bool{}
 	var walk func(ft *FieldType)
 	walk = func(ft *FieldType) {
@@ -73,9 +73,7 @@ func KindsIn(schema []Field) []string {
 			walk(v.Type)
 		}
 	}
-	for _, f := range schema {
-		walk(&f.Type)
-	}
+	walk(&root)
 	kinds := make([]string, 0, len(seen))
 	for k := range seen {
 		kinds = append(kinds, k)
@@ -141,12 +139,10 @@ type CasesFile struct {
 	Path              string   // the case file it was loaded from
 	Formats           []string // the formats its test block names
 	ReferenceLanguage string   // set by the caller (--ref, or the suite block)
-	// Root is the type under test; Schema is the field list the wire's bind
-	// message carries for it — Root's own fields for a record, Root under the
-	// single field `value` for a sum.
-	Root   FieldType
-	Schema []Field
-	Cases  []TestCase
+	// Root is the type under test, a record or a sum: the bind message carries
+	// it as the schema, and each case's value travels as a value of it.
+	Root  FieldType
+	Cases []TestCase
 	// Oracles maps each of Formats to its comparison oracle. It is declared per
 	// type because map-ness is a property of the type, not of the format: one
 	// format name is shared by map-bearing and map-free types, which want
@@ -205,8 +201,8 @@ func (s *CasesSet) TestIDs() []string {
 // or, for a case with no value, the bytes its decoders must reject.
 type TestCase struct {
 	Name        string
-	Description string         // the `///` comment above the case
-	Data        map[string]any // nil when the case rejects bytes
+	Description string // the `///` comment above the case
+	Data        any    // a value of the tested type; nil when the case rejects bytes
 	// Expects maps a format to the bytes the case must encode to in it, where
 	// the case pins them down.
 	Expects map[string]*idl.CaseBytes
@@ -281,12 +277,8 @@ func LoadSuite(dir string) (*CasesSet, error) {
 // decoded against the type it tests.
 func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 	root := lowerDecl(s, s.Lookup(t.Type))
-	var schema []Field
 	switch root.Base {
-	case kind.Struct:
-		schema = root.Fields
-	case kind.Sum, kind.Enum:
-		schema = []Field{{Name: sumValueKey, Type: root}}
+	case kind.Struct, kind.Sum, kind.Enum:
 	default:
 		return nil, fmt.Errorf("%s: type %s is %s; a tested type must be a record or a sum", t.Pos, t.Type, root)
 	}
@@ -297,7 +289,7 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 			cases[i].Rejects = byFormat(c.Rejects)
 			continue
 		}
-		data, err := decodeRoot(root, c.Value)
+		data, err := decodeValue(root, c.Value)
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +303,6 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 		Oracles:  map[string]string{},
 		Faults:   map[string]bool{},
 		Root:     root,
-		Schema:   schema,
 		Cases:    cases,
 	}
 	for _, f := range t.Formats {

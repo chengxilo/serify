@@ -25,7 +25,7 @@ func loadOneCase(t *testing.T, fields, value string, extra ...string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	return set.Types[0].Cases[0].Data, nil
+	return set.Types[0].Cases[0].Data.(map[string]any), nil
 }
 
 // An integer is read exactly through big.Int, never through a float64.

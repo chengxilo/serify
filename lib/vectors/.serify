@@ -81,3 +81,15 @@ test Maps {
     mf32: { "a": 1.5 }, mf64: { "a": -2.0 }, mb: { "a": true, "b": false },
     ms: { "a": "x", "": "" }, mby: { "a": [0xde, 0xad], "b": [] } }
 }
+
+test Shape {
+  formats: wire(bytes)
+  case unit = empty
+  case scalar = circle(9)
+  case record = named({ n: 4, s: "sq" })
+}
+
+test Color {
+  formats: wire(bytes)
+  case one = green
+}

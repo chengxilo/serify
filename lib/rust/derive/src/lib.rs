@@ -140,17 +140,32 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
     }
 
     Ok(quote! {
-        impl serify::SerifyModel for #name {
-            fn from_field_map(fm: &serify::FieldMap) -> ::std::result::Result<Self, ::std::string::String> {
+        impl #name {
+            pub fn from_field_map(fm: &serify::FieldMap) -> ::std::result::Result<Self, ::std::string::String> {
                 ::std::result::Result::Ok(Self {
                     #(#from_entries,)*
                 })
             }
 
-            fn to_field_map(&self) -> serify::FieldMap {
+            pub fn to_field_map(&self) -> serify::FieldMap {
                 let mut fm = serify::FieldMap::new();
                 #(#to_stmts)*
                 fm
+            }
+        }
+
+        // Under test, a product type is a record.
+        impl serify::SerifyModel for #name {
+            fn from_value(v: &serify::FieldValue) -> ::std::result::Result<Self, ::std::string::String> {
+                match v {
+                    serify::FieldValue::Struct(inner) => Self::from_field_map(inner),
+                    other => ::std::result::Result::Err(
+                        format!("{} is a record, got {other:?}", stringify!(#name))),
+                }
+            }
+
+            fn to_value(&self) -> serify::FieldValue {
+                serify::FieldValue::Struct(::std::boxed::Box::new(self.to_field_map()))
             }
         }
 
@@ -159,16 +174,10 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             fn from_payload(v: &serify::FieldValue)
                 -> ::std::result::Result<Self, ::std::string::String>
             {
-                match v {
-                    serify::FieldValue::Struct(inner) =>
-                        <Self as serify::SerifyModel>::from_field_map(inner),
-                    other => ::std::result::Result::Err(
-                        format!("expected a struct payload, got {other:?}")),
-                }
+                <Self as serify::SerifyModel>::from_value(v)
             }
             fn to_payload(&self) -> serify::FieldValue {
-                serify::FieldValue::Struct(::std::boxed::Box::new(
-                    <Self as serify::SerifyModel>::to_field_map(self)))
+                <Self as serify::SerifyModel>::to_value(self)
             }
         }
 
@@ -177,11 +186,10 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             fn serify_read(fm: &serify::FieldMap, key: &str)
                 -> ::std::result::Result<Self, ::std::string::String>
             {
-                <Self as serify::SerifyModel>::from_field_map(
-                    fm.get_struct(key).ok_or_else(|| format!("missing {key}"))?)
+                Self::from_field_map(fm.get_struct(key).ok_or_else(|| format!("missing {key}"))?)
             }
             fn serify_write(&self, fm: &mut serify::FieldMap, key: &str) {
-                fm.set_struct(key, <Self as serify::SerifyModel>::to_field_map(self));
+                fm.set_struct(key, self.to_field_map());
             }
         }
     })
@@ -211,11 +219,10 @@ fn snake_case(s: &str) -> String {
 /// - A unit variant (`Balanced`) carries no payload.
 /// - A one-field tuple variant (`PartitionId(u32)`) carries that value.
 ///
-/// Two impls are emitted. `SerifyField` — as **inherent** functions, so they win
-/// over the blanket impl when an enclosing struct writes `T::serify_read(fm,
-/// key)` — puts the value under a key of the enclosing map. `SerifyModel` puts
-/// it under `"value"`, which is the one-field-record shape a standalone sum type
-/// under test uses.
+/// An enum whose variants are all unit variants is what a `.serify` sum whose
+/// arms carry nothing lowers to, an `enum<…>`, and is held as its arm's name;
+/// any other is a variant. `SerifyField` puts the value under a key of the
+/// enclosing map; `SerifyModel` is the value itself, for a sum under test.
 fn expand_enum(name: &syn::Ident, data: &syn::DataEnum) -> syn::Result<TokenStream2> {
     let mut read_arms: Vec<TokenStream2> = Vec::new();
     let mut write_arms: Vec<TokenStream2> = Vec::new();
@@ -264,14 +271,82 @@ fn expand_enum(name: &syn::Ident, data: &syn::DataEnum) -> syn::Result<TokenStre
         }
     }
 
+    let unit_only = data
+        .variants
+        .iter()
+        .all(|v| matches!(v.fields, Fields::Unit));
+    let (field_impl, value_impl) = if unit_only {
+        (
+            quote! {
+                fn serify_read(fm: &serify::FieldMap, key: &str)
+                    -> ::std::result::Result<Self, ::std::string::String>
+                {
+                    Self::__serify_from_arm(
+                        fm.get_string(key).ok_or_else(|| format!("field {key} is not an enum"))?,
+                        ::std::option::Option::None)
+                }
+                fn serify_write(&self, fm: &mut serify::FieldMap, key: &str) {
+                    fm.set_string(key, self.__serify_arm().0.into());
+                }
+            },
+            quote! {
+                fn from_value(v: &serify::FieldValue)
+                    -> ::std::result::Result<Self, ::std::string::String>
+                {
+                    match v {
+                        serify::FieldValue::Str(tag) =>
+                            Self::__serify_from_arm(tag, ::std::option::Option::None),
+                        other => ::std::result::Result::Err(
+                            format!("{} is an enum, got {other:?}", stringify!(#name))),
+                    }
+                }
+                fn to_value(&self) -> serify::FieldValue {
+                    serify::FieldValue::Str(self.__serify_arm().0.into())
+                }
+            },
+        )
+    } else {
+        (
+            quote! {
+                fn serify_read(fm: &serify::FieldMap, key: &str)
+                    -> ::std::result::Result<Self, ::std::string::String>
+                {
+                    let (tag, payload) = fm.get_variant(key)
+                        .ok_or_else(|| format!("field {key} is not a sum"))?;
+                    Self::__serify_from_arm(tag, payload)
+                }
+                fn serify_write(&self, fm: &mut serify::FieldMap, key: &str) {
+                    let (tag, payload) = self.__serify_arm();
+                    fm.set_variant(key, tag, payload);
+                }
+            },
+            quote! {
+                fn from_value(v: &serify::FieldValue)
+                    -> ::std::result::Result<Self, ::std::string::String>
+                {
+                    match v {
+                        serify::FieldValue::Variant { tag, value } =>
+                            Self::__serify_from_arm(tag, value.as_deref()),
+                        other => ::std::result::Result::Err(
+                            format!("{} is a sum, got {other:?}", stringify!(#name))),
+                    }
+                }
+                fn to_value(&self) -> serify::FieldValue {
+                    let (tag, payload) = self.__serify_arm();
+                    serify::FieldValue::Variant {
+                        tag: tag.into(),
+                        value: payload.map(::std::boxed::Box::new),
+                    }
+                }
+            },
+        )
+    };
+
     Ok(quote! {
-        // As a field of an enclosing model, a sum type is a variant.
-        impl serify::SerifyField for #name {
-            fn serify_read(fm: &serify::FieldMap, key: &str)
+        impl #name {
+            fn __serify_from_arm(tag: &str, payload: ::std::option::Option<&serify::FieldValue>)
                 -> ::std::result::Result<Self, ::std::string::String>
             {
-                let (tag, payload) = fm.get_variant(key)
-                    .ok_or_else(|| format!("field {key} is not a sum"))?;
                 ::std::result::Result::Ok(match (tag, payload) {
                     #(#read_arms,)*
                     (t, _) => return ::std::result::Result::Err(
@@ -279,26 +354,21 @@ fn expand_enum(name: &syn::Ident, data: &syn::DataEnum) -> syn::Result<TokenStre
                 })
             }
 
-            fn serify_write(&self, fm: &mut serify::FieldMap, key: &str) {
-                // Exactly one variant is live, so there are no inactive fields
-                // needing a default.
-                let (tag, payload) = match self { #(#write_arms,)* };
-                fm.set_variant(key, tag, payload);
+            // Exactly one variant is live, so there are no inactive fields
+            // needing a default.
+            fn __serify_arm(&self) -> (&'static str, ::std::option::Option<serify::FieldValue>) {
+                match self { #(#write_arms,)* }
             }
         }
 
-        impl serify::SerifyModel for #name {
-            fn from_field_map(fm: &serify::FieldMap)
-                -> ::std::result::Result<Self, ::std::string::String>
-            {
-                <Self as serify::SerifyField>::serify_read(fm, "value")
-            }
+        // As a field of an enclosing model.
+        impl serify::SerifyField for #name {
+            #field_impl
+        }
 
-            fn to_field_map(&self) -> serify::FieldMap {
-                let mut fm = serify::FieldMap::new();
-                <Self as serify::SerifyField>::serify_write(self, &mut fm, "value");
-                fm
-            }
+        // Under test.
+        impl serify::SerifyModel for #name {
+            #value_impl
         }
     })
 }
@@ -478,18 +548,15 @@ fn expand_transparent(
             }
         }
 
-        // Standalone, a transparent newtype is the one-field record its schema
-        // declares, carrying the value under "value".
+        // Under test, a transparent newtype is the value it wraps.
         impl serify::SerifyModel for #name {
-            fn from_field_map(fm: &serify::FieldMap)
+            fn from_value(v: &serify::FieldValue)
                 -> ::std::result::Result<Self, ::std::string::String>
             {
-                <Self as serify::SerifyField>::serify_read(fm, "value")
+                <Self as serify::SerifyPayload>::from_payload(v)
             }
-            fn to_field_map(&self) -> serify::FieldMap {
-                let mut fm = serify::FieldMap::new();
-                <Self as serify::SerifyField>::serify_write(self, &mut fm, "value");
-                fm
+            fn to_value(&self) -> serify::FieldValue {
+                <Self as serify::SerifyPayload>::to_payload(self)
             }
         }
     })
@@ -850,7 +917,7 @@ fn type_ops(
             },
             quote! {
                 fm.set_list_struct(#key, #receiver.#field_ident.iter()
-                    .map(serify::SerifyModel::to_field_map)
+                    .map(#nested_ty::to_field_map)
                     .collect());
             },
         ),
@@ -926,7 +993,7 @@ fn type_ops(
             quote! {
                 fm.set_map(#key, #receiver.#field_ident.iter()
                     .map(|(k, v)| (k.clone(), serify::FieldValue::Struct(
-                        ::std::boxed::Box::new(<#nested_ty as serify::SerifyModel>::to_field_map(v))
+                        ::std::boxed::Box::new(#nested_ty::to_field_map(v))
                     )))
                     .collect());
             },

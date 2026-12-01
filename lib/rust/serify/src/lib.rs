@@ -16,13 +16,15 @@ use std::io::{BufRead, Write};
 #[cfg(feature = "worker")]
 use std::rc::Rc;
 
-// SerifyModel - trait for structs that can round-trip through a FieldMap
+// SerifyModel - trait for types that can stand for the type under test
 
-/// Implement this trait (or `#[derive(SerifyModel)]`) to enable automatic
-/// field mapping between your struct and the schema's `FieldMap`.
+/// Implement this trait (or `#[derive(SerifyModel)]`) to map your type to and
+/// from a value of the type under test: a `FieldValue::Struct` for a record, a
+/// `FieldValue::Variant` for a sum, a `FieldValue::Str` (the arm's name) for an
+/// enum.
 pub trait SerifyModel: Sized {
-    fn from_field_map(fm: &FieldMap) -> Result<Self, String>;
-    fn to_field_map(&self) -> FieldMap;
+    fn from_value(v: &FieldValue) -> Result<Self, String>;
+    fn to_value(&self) -> FieldValue;
 }
 
 /// How a value of this type occupies one *field* of an enclosing FieldMap.
@@ -404,37 +406,42 @@ fn parse_schema_fields(arr: &[Value]) -> Vec<SchemaField> {
         .map(|f| {
             let name = f["name"]
                 .as_str()
-                .unwrap_or_else(|| panic!("schema field has no name: {f}"))
-                .to_string();
-            let typ = f["type"]
-                .as_str()
-                .unwrap_or_else(|| panic!("schema field {name} has no type"))
-                .to_string();
-            let fields = f["fields"]
-                .as_array()
-                .map(|a| parse_schema_fields(a))
-                .unwrap_or_default();
-            let variants = f["variants"]
-                .as_array()
-                .map(|a| parse_schema_variants(a))
-                .unwrap_or_default();
-            let tags = f["tags"]
-                .as_object()
-                .map(|o| {
-                    o.iter()
-                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-                        .collect()
-                })
-                .unwrap_or_default();
-            SchemaField {
-                name,
-                typ,
-                fields,
-                variants,
-                tags,
-            }
+                .unwrap_or_else(|| panic!("schema field has no name: {f}"));
+            parse_schema_node(f, name)
         })
         .collect()
+}
+
+/// Parses one schema node: a named field, or, named "", the type under test.
+#[cfg(feature = "worker")]
+fn parse_schema_node(f: &Value, name: &str) -> SchemaField {
+    let typ = f["type"]
+        .as_str()
+        .unwrap_or_else(|| panic!("schema node {name:?} has no type: {f}"))
+        .to_string();
+    let fields = f["fields"]
+        .as_array()
+        .map(|a| parse_schema_fields(a))
+        .unwrap_or_default();
+    let variants = f["variants"]
+        .as_array()
+        .map(|a| parse_schema_variants(a))
+        .unwrap_or_default();
+    let tags = f["tags"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    SchemaField {
+        name: name.to_string(),
+        typ,
+        fields,
+        variants,
+        tags,
+    }
 }
 
 #[cfg(feature = "worker")]
@@ -485,7 +492,7 @@ fn split_top_level(s: &str) -> Vec<&str> {
 /// Every kind in the schema this library does not implement, sorted. An unknown
 /// kind's parameters are not looked into, since nothing here knows their shape.
 #[cfg(feature = "worker")]
-fn unsupported_kinds(schema: &[SchemaField]) -> Vec<String> {
+fn unsupported_kinds(schema: &SchemaField) -> Vec<String> {
     fn typ(t: &str, missing: &mut std::collections::BTreeSet<String>) {
         let (base, inner) = match t.split_once('<') {
             Some((base, rest)) => (base, rest.strip_suffix('>')),
@@ -520,9 +527,7 @@ fn unsupported_kinds(schema: &[SchemaField]) -> Vec<String> {
         }
     }
     let mut missing = std::collections::BTreeSet::new();
-    for sf in schema {
-        field(sf, &mut missing);
-    }
+    field(schema, &mut missing);
     missing.into_iter().collect()
 }
 
@@ -541,6 +546,45 @@ fn map_value_type(typ: &str) -> &str {
         }
     }
     ""
+}
+
+/// Reads the one-key object a sum, an option or an enum travels as.
+#[cfg(feature = "worker")]
+fn single_tag(v: &Value) -> Result<(&str, &Value), String> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| format!("expected a one-key object, got {v}"))?;
+    if obj.len() != 1 {
+        return Err(format!("expected exactly one tag, got {}", obj.len()));
+    }
+    let (tag, payload) = obj.iter().next().unwrap();
+    Ok((tag.as_str(), payload))
+}
+
+/// The arms of `enum<a,b,c>`.
+#[cfg(feature = "worker")]
+fn enum_arms(typ: &str) -> Vec<&str> {
+    typ["enum<".len()..typ.len() - 1]
+        .split(',')
+        .map(str::trim)
+        .collect()
+}
+
+/// Decodes the "data" of a request, a value of the type under test.
+#[cfg(feature = "worker")]
+pub fn decode_value(root: &SchemaField, data: &Value) -> Result<FieldValue, String> {
+    let mut tmp = FieldMap::new();
+    decode_field(&mut tmp, root, data)?;
+    Ok(tmp
+        .fields
+        .remove(&root.name)
+        .expect("decode_field sets its field"))
+}
+
+/// The inverse of [`decode_value`].
+#[cfg(feature = "worker")]
+pub fn encode_value(root: &SchemaField, v: &FieldValue) -> Result<Value, String> {
+    encode_field(root, v)
 }
 
 #[cfg(feature = "worker")]
@@ -635,25 +679,31 @@ fn decode_field(fm: &mut FieldMap, sf: &SchemaField, v: &Value) -> Result<(), St
                 return Err(format!("array {name}: expected {want} elements, got {got}"));
             }
         }
-        // enum<a,b,c>: an enum value is just its variant name, stored as a plain
-        // String. Not a payload-less Variant — that is the sum representation and
-        // would leave a String-typed model field unreadable.
+        // enum<a,b,c>: on the wire {arm: null}, like a sum's unit arm. Held as
+        // the arm's name, a plain String, not a payload-less Variant: that is
+        // the sum representation and would leave a String-typed model field
+        // unreadable.
         typ if typ.starts_with("enum<") => {
-            let tag = v.as_str().ok_or("enum must be a string")?;
+            let (tag, payload) = single_tag(v)?;
+            if !payload.is_null() {
+                return Err(format!("enum arm {tag} carries {payload}, not null"));
+            }
+            if !enum_arms(typ).contains(&tag) {
+                return Err(format!("{tag} is not an arm of {typ}"));
+            }
             fm.set_string(name, tag.to_string());
         }
         typ if typ.starts_with("sum<") => {
-            let obj = v.as_object().ok_or("sum must be an object")?;
-            if obj.len() != 1 {
-                return Err(format!("sum must name one variant, got {}", obj.len()));
-            }
-            let (tag, payload) = obj.iter().next().unwrap();
+            let (tag, payload) = single_tag(v)?;
             let sv = sf
                 .variants
                 .iter()
-                .find(|x| &x.name == tag)
+                .find(|x| x.name == tag)
                 .ok_or_else(|| format!("unknown variant {tag}"))?;
             match &sv.payload {
+                None if !payload.is_null() => {
+                    return Err(format!("variant {tag} carries nothing, got {payload}"));
+                }
                 None => fm.set_variant(name, tag, None),
                 Some(p) => {
                     let mut tmp = FieldMap::new();
@@ -777,9 +827,16 @@ fn decode_optional(
     fm: &mut FieldMap,
     sf: &SchemaField,
     elem: &str,
-    v: &Value,
+    tagged: &Value,
 ) -> Result<(), String> {
-    if v.is_null() {
+    let (tag, v) = single_tag(tagged)?;
+    if !matches!(tag, "none" | "some") {
+        return Err(format!("an option is none or some, not {tag}"));
+    }
+    if tag == "none" {
+        if !v.is_null() {
+            return Err(format!("option none carries {v}, not null"));
+        }
         match elem {
             "string" => fm.set_optional_string(&sf.name, None),
             "struct" => fm.set_optional_struct(&sf.name, None),
@@ -955,10 +1012,9 @@ fn encode_field(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
             let (elem, _) = array_parts(typ)?;
             encode_list(sf, elem, fv)
         }
-        // enum<a,b,c>: the stored string goes back out as the bare variant name.
         typ if typ.starts_with("enum<") => {
             if let FieldValue::Str(v) = fv {
-                Ok(json!(v))
+                Ok(json!({ v: null }))
             } else {
                 Err("type mismatch enum".into())
             }
@@ -1065,19 +1121,21 @@ fn encode_list(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, S
 
 #[cfg(feature = "worker")]
 fn encode_optional(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, String> {
+    let some = |v: Value| json!({ "some": v });
+    let none = json!({ "none": null });
     // Dispatch on what the model actually stored, not on the element type:
     // decode_optional produces the dedicated Optional* variant, but a model may
     // hold a present value directly (a `#[serify(transparent)]` newtype writes
     // `Option<WireName>` as a plain String).
     match fv {
-        FieldValue::OptionalString(v) => return Ok(v.as_ref().map_or(Value::Null, |s| json!(s))),
+        FieldValue::OptionalString(v) => return Ok(v.as_ref().map_or(none, |s| some(json!(s)))),
         FieldValue::OptionalStruct(v) => {
             return match v {
-                None => Ok(Value::Null),
-                Some(nested) => encode_field_map(nested, &sf.fields),
+                None => Ok(none),
+                Some(nested) => Ok(some(encode_field_map(nested, &sf.fields)?)),
             };
         }
-        FieldValue::Null => return Ok(Value::Null),
+        FieldValue::Null => return Ok(none),
         _ => {}
     }
     // A present optional<T> encodes exactly as its T does.
@@ -1087,19 +1145,46 @@ fn encode_optional(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Valu
         fields: sf.fields.clone(),
         ..Default::default()
     };
-    encode_field(&inner, fv)
+    Ok(some(encode_field(&inner, fv)?))
 }
 
 // Suite / Type - multi-type multi-format runner
 
+/// Serializes a value of the type under test.
 #[cfg(feature = "worker")]
-pub type SerializeFn = Box<dyn Fn(&FieldMap) -> Result<Vec<u8>, String>>;
+pub type SerializeFn = Box<dyn Fn(&FieldValue) -> Result<Vec<u8>, String>>;
+/// Deserializes bytes into a value of the type under test.
 #[cfg(feature = "worker")]
-pub type DeserializeFn = Box<dyn Fn(&[u8]) -> Result<FieldMap, String>>;
+pub type DeserializeFn = Box<dyn Fn(&[u8]) -> Result<FieldValue, String>>;
 
-/// Re-derives a FieldMap from the model instance the most recent call used.
+/// Re-derives the value from the model instance the most recent call used.
 #[cfg(feature = "worker")]
-pub type ModelProbeFn = Box<dyn Fn() -> Option<FieldMap>>;
+pub type ModelProbeFn = Box<dyn Fn() -> Option<FieldValue>>;
+
+/// Adapts a FieldMap serializer to the value under test, which must then be a
+/// record.
+#[cfg(feature = "worker")]
+fn record_serializer<F>(f: F) -> SerializeFn
+where
+    F: Fn(&FieldMap) -> Result<Vec<u8>, String> + 'static,
+{
+    Box::new(move |v| match v {
+        FieldValue::Struct(fm) => f(fm),
+        other => Err(format!(
+            "this serializer takes a record's FieldMap, but the type under test is not a \
+             record ({other:?}): register it with Format::model and a SerifyModel"
+        )),
+    })
+}
+
+/// Adapts a FieldMap deserializer to return the value under test.
+#[cfg(feature = "worker")]
+fn record_deserializer<F>(f: F) -> DeserializeFn
+where
+    F: Fn(&[u8]) -> Result<FieldMap, String> + 'static,
+{
+    Box::new(move |b| f(b).map(|fm| FieldValue::Struct(Box::new(fm))))
+}
 
 /// Lets `--audit` probe the model a call actually used; otherwise a model format
 /// is a pure conversion and the probes only see a FieldMap the worker never
@@ -1107,7 +1192,7 @@ pub type ModelProbeFn = Box<dyn Fn() -> Option<FieldMap>>;
 #[cfg(feature = "worker")]
 struct ModelHook {
     /// The model's state on entry. Unused for deserialize.
-    before: Rc<RefCell<Option<FieldMap>>>,
+    before: Rc<RefCell<Option<FieldValue>>>,
     probe: ModelProbeFn,
 }
 
@@ -1117,7 +1202,8 @@ pub struct Format {
     serializer: Option<SerializeFn>,
     deserializer: Option<DeserializeFn>,
     /// Set only by [`Format::model`]; `None` means the worker's functions speak
-    /// the FieldMap directly, so the caller's `fm` already is the live state.
+    /// the FieldMap directly, so the value handed to them already is the live
+    /// state.
     ser_hook: Option<ModelHook>,
     deser_hook: Option<ModelHook>,
 }
@@ -1140,8 +1226,8 @@ impl Format {
         D: Fn(&[u8]) -> Result<FieldMap, String> + 'static,
     {
         Self {
-            serializer: Some(Box::new(serialize)),
-            deserializer: Some(Box::new(deserialize)),
+            serializer: Some(record_serializer(serialize)),
+            deserializer: Some(record_deserializer(deserialize)),
             ser_hook: None,
             deser_hook: None,
         }
@@ -1154,7 +1240,7 @@ impl Format {
         S: Fn(&FieldMap) -> Result<Vec<u8>, String> + 'static,
     {
         Self {
-            serializer: Some(Box::new(serialize)),
+            serializer: Some(record_serializer(serialize)),
             deserializer: None,
             ser_hook: None,
             deser_hook: None,
@@ -1171,9 +1257,10 @@ impl Format {
     ///     .deserializer(AllTypes::unmarshal)
     /// ```
     ///
-    /// `M` needs `#[derive(SerifyModel)]` or a hand-written impl. Use
-    /// [`Format::new`] instead when the type has no natural struct — the audit
-    /// fixtures deliberately work at FieldMap level.
+    /// `M` needs `#[derive(SerifyModel)]` or a hand-written impl; a sum under
+    /// test is an enum deriving it. Use [`Format::new`] instead when a record
+    /// has no natural struct — the audit fixtures deliberately work at FieldMap
+    /// level.
     pub fn model<M: SerifyModel + 'static>() -> ModelFormat<M> {
         ModelFormat::new()
     }
@@ -1182,7 +1269,7 @@ impl Format {
     where
         F: Fn(&FieldMap) -> Result<Vec<u8>, String> + 'static,
     {
-        self.serializer = Some(Box::new(f));
+        self.serializer = Some(record_serializer(f));
         self
     }
 
@@ -1190,7 +1277,7 @@ impl Format {
     where
         F: Fn(&[u8]) -> Result<FieldMap, String> + 'static,
     {
-        self.deserializer = Some(Box::new(f));
+        self.deserializer = Some(record_deserializer(f));
         self
     }
 }
@@ -1203,8 +1290,8 @@ impl Default for Format {
 }
 
 /// A [`Format`] under construction whose serializer takes `&M` and whose
-/// deserializer returns `M`; the FieldMap conversion happens on the way in and
-/// out. Build it with [`Format::model`] and hand it to `Type::with_format`,
+/// deserializer returns `M`; the conversion from and to the value under test
+/// happens on the way in and out. Build it with [`Format::model`] and hand it to `Type::with_format`,
 /// which takes anything that converts into a `Format`.
 #[cfg(feature = "worker")]
 pub struct ModelFormat<M> {
@@ -1235,24 +1322,24 @@ impl<M: SerifyModel + 'static> ModelFormat<M> {
         F: Fn(&M) -> Result<Vec<u8>, String> + 'static,
     {
         let live: Rc<RefCell<Option<M>>> = Rc::new(RefCell::new(None));
-        let before: Rc<RefCell<Option<FieldMap>>> = Rc::new(RefCell::new(None));
+        let before: Rc<RefCell<Option<FieldValue>>> = Rc::new(RefCell::new(None));
 
         let live_ser = Rc::clone(&live);
         let before_ser = Rc::clone(&before);
-        self.format = self.format.serializer(move |fm| {
-            let m = M::from_field_map(fm)?;
-            *before_ser.borrow_mut() = Some(m.to_field_map());
+        self.format.serializer = Some(Box::new(move |v| {
+            let m = M::from_value(v)?;
+            *before_ser.borrow_mut() = Some(m.to_value());
             let out = f(&m)?;
             // Moving the model moves its Vec/String headers, not the heap
             // buffers, so anything `out` aliases stays aliased.
             *live_ser.borrow_mut() = Some(m);
             Ok(out)
-        });
+        }));
 
         let live_probe = Rc::clone(&live);
         self.format.ser_hook = Some(ModelHook {
             before,
-            probe: Box::new(move || live_probe.borrow().as_ref().map(SerifyModel::to_field_map)),
+            probe: Box::new(move || live_probe.borrow().as_ref().map(SerifyModel::to_value)),
         });
         self
     }
@@ -1264,19 +1351,19 @@ impl<M: SerifyModel + 'static> ModelFormat<M> {
         let live: Rc<RefCell<Option<M>>> = Rc::new(RefCell::new(None));
 
         let live_de = Rc::clone(&live);
-        self.format = self.format.deserializer(move |data| {
+        self.format.deserializer = Some(Box::new(move |data| {
             let m = f(data)?;
-            let fm = m.to_field_map();
-            // `fm` is an owned copy; only the model still views the input
+            let v = m.to_value();
+            // `v` is an owned copy; only the model still views the input
             // buffer once it is flipped.
             *live_de.borrow_mut() = Some(m);
-            Ok(fm)
-        });
+            Ok(v)
+        }));
 
         let live_probe = Rc::clone(&live);
         self.format.deser_hook = Some(ModelHook {
             before: Rc::new(RefCell::new(None)),
-            probe: Box::new(move || live_probe.borrow().as_ref().map(SerifyModel::to_field_map)),
+            probe: Box::new(move || live_probe.borrow().as_ref().map(SerifyModel::to_value)),
         });
         self
     }
@@ -1347,7 +1434,7 @@ impl Default for Suite {
 #[cfg(feature = "worker")]
 /// The protocol revision this library speaks. The runner requires an exact
 /// match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION: u32 = 3;
+const PROTOCOL_VERSION: u32 = 4;
 
 // --- audit helpers ----------------------------------------------------------
 
@@ -1384,25 +1471,40 @@ pub(crate) fn field_map_diffs(before: &FieldMap, after: &FieldMap) -> Vec<String
     diffs
 }
 
-/// Active overwrite test: XOR-flip the input buffer and report which FieldMap
-/// fields changed (indicating they alias the buffer). Restores original values.
+/// Names, in a finding, a value under test that is not a record: with no
+/// fields to name, the finding is about the whole value.
 #[cfg(feature = "worker")]
-pub(crate) fn detect_zero_copy(fm: &mut FieldMap, buf: &mut [u8]) -> Vec<String> {
+const ROOT_FINDING: &str = "(root)";
+
+/// The fields that differ between two values under test.
+#[cfg(feature = "worker")]
+pub(crate) fn value_diffs(before: &FieldValue, after: &FieldValue) -> Vec<String> {
+    match (before, after) {
+        (FieldValue::Struct(b), FieldValue::Struct(a)) => field_map_diffs(b, a),
+        _ if before != after => vec![ROOT_FINDING.to_string()],
+        _ => vec![],
+    }
+}
+
+/// Active overwrite test: XOR-flip the input buffer and report which fields
+/// changed (indicating they alias the buffer). Restores original values.
+#[cfg(feature = "worker")]
+pub(crate) fn detect_zero_copy(v: &mut FieldValue, buf: &mut [u8]) -> Vec<String> {
     if buf.is_empty() {
         return vec![];
     }
 
-    // Deep-clone the whole FieldMap; fields aliasing `buf` change when it is
+    // Deep-clone the whole value; fields aliasing `buf` change when it is
     // flipped, and PartialEq compares FieldValue trees deeply, so nested
     // aliasing surfaces as a top-level diff.
-    let snap = fm.clone();
+    let snap = v.clone();
 
     xor_flip(buf);
 
-    let aliased = field_map_diffs(&snap, fm);
+    let aliased = value_diffs(&snap, v);
 
     // Restore pristine values (aliasing fields become owned copies).
-    *fm = snap;
+    *v = snap;
 
     aliased
 }
@@ -1415,7 +1517,7 @@ pub fn run_suite(suite: Suite) {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());
-    let mut schema: Vec<SchemaField> = Vec::new();
+    let mut schema = SchemaField::default();
 
     let mut active: Option<&Format> = None;
     let mut audit_enabled = false;
@@ -1453,10 +1555,7 @@ pub fn run_suite(suite: Suite) {
             }
 
             "bind" => {
-                schema = msg["schema"]
-                    .as_array()
-                    .map(|a| parse_schema_fields(a))
-                    .unwrap_or_default();
+                schema = parse_schema_node(&msg["schema"], "");
 
                 let type_name = msg["type"].as_str().unwrap_or("");
                 let format_name = msg["format"].as_str().unwrap_or("");
@@ -1501,25 +1600,25 @@ pub fn run_suite(suite: Suite) {
                         .serializer
                         .as_ref()
                         .ok_or_else(|| "format has no serializer".to_string())?;
-                    let fm = decode_field_map(&msg["data"], &schema)?;
+                    let root = decode_value(&schema, &msg["data"])?;
 
                     let mut audit_map = serde_json::Map::new();
 
                     let before_snap = if audit_enabled {
-                        Some(fm.clone())
+                        Some(root.clone())
                     } else {
                         None
                     };
 
-                    let mut b = ser(&fm)?;
+                    let mut b = ser(&root)?;
 
                     if audit_enabled {
-                        // With no model, `fm` already is the live state.
+                        // With no model, `root` already is the live state.
                         let hook = fmt.ser_hook.as_ref();
-                        let current = || -> FieldMap {
+                        let current = || -> FieldValue {
                             match hook {
-                                Some(h) => (h.probe)().unwrap_or_else(|| fm.clone()),
-                                None => fm.clone(),
+                                Some(h) => (h.probe)().unwrap_or_else(|| root.clone()),
+                                None => root.clone(),
                             }
                         };
                         let before = match hook {
@@ -1530,7 +1629,7 @@ pub fn run_suite(suite: Suite) {
                         let after = current();
 
                         if let Some(ref before) = before {
-                            let diffs = field_map_diffs(before, &after);
+                            let diffs = value_diffs(before, &after);
                             if !diffs.is_empty() {
                                 audit_map.insert("mutations".into(), json!(diffs));
                             }
@@ -1541,14 +1640,14 @@ pub fn run_suite(suite: Suite) {
                             xor_flip(&mut b);
                             let flipped = current();
                             xor_flip(&mut b); // involutive: restores aliased memory too
-                            let ozc = field_map_diffs(&after, &flipped);
+                            let ozc = value_diffs(&after, &flipped);
                             if !ozc.is_empty() {
                                 audit_map.insert("output_zero_copy_fields".into(), json!(ozc));
                             }
                         }
 
                         // Stability: serialize again, compare outputs.
-                        match ser(&fm) {
+                        match ser(&root) {
                             Ok(b2) if b2 == b => {}
                             Ok(_) => {
                                 audit_map.insert("stable".into(), json!(false));
@@ -1602,7 +1701,7 @@ pub fn run_suite(suite: Suite) {
                         None
                     };
 
-                    let mut fm = des(&bytes)?;
+                    let mut root = des(&bytes)?;
 
                     let mut audit: Option<Value> = None;
                     if audit_enabled {
@@ -1621,14 +1720,14 @@ pub fn run_suite(suite: Suite) {
                         // cannot react to the flip. Both arms restore the buffer.
                         let zc_fields = match fmt.deser_hook.as_ref() {
                             Some(h) => {
-                                let snap = fm.clone();
+                                let snap = root.clone();
                                 xor_flip(&mut bytes);
                                 let flipped = (h.probe)().unwrap_or_else(|| snap.clone());
                                 xor_flip(&mut bytes);
-                                field_map_diffs(&snap, &flipped)
+                                value_diffs(&snap, &flipped)
                             }
                             None => {
-                                let zc = detect_zero_copy(&mut fm, &mut bytes);
+                                let zc = detect_zero_copy(&mut root, &mut bytes);
                                 xor_flip(&mut bytes); // detect_zero_copy leaves it flipped
                                 zc
                             }
@@ -1641,7 +1740,7 @@ pub fn run_suite(suite: Suite) {
                         // pristine buffer snapshot.
                         if let Some(ref snap) = buf_snapshot {
                             match des(snap) {
-                                Ok(fm2) if fm2 == fm => {}
+                                Ok(root2) if root2 == root => {}
                                 Ok(_) => {
                                     a.insert("deser_stable".into(), json!(false));
                                 }
@@ -1657,7 +1756,7 @@ pub fn run_suite(suite: Suite) {
                         }
                     }
 
-                    let data = encode_field_map(&fm, &schema)?;
+                    let data = encode_value(&schema, &root)?;
                     Ok((data, audit))
                 })();
                 let resp = match result {
@@ -1763,11 +1862,11 @@ mod tests {
         let vectors: Vec<Value> = serde_json::from_str(&raw).expect("parse vectors.json");
         for v in vectors {
             let name = v["name"].as_str().expect("vector name");
-            let schema = parse_schema_fields(v["schema"].as_array().expect("vector schema"));
-            let fm = decode_field_map(&v["data"], &schema)
-                .unwrap_or_else(|e| panic!("{name}: decode: {e}"));
+            let schema = parse_schema_node(&v["schema"], "");
+            let root =
+                decode_value(&schema, &v["data"]).unwrap_or_else(|e| panic!("{name}: decode: {e}"));
             let back =
-                encode_field_map(&fm, &schema).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
+                encode_value(&schema, &root).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
             assert_eq!(back, v["data"], "{name} did not round-trip");
         }
     }
@@ -1781,14 +1880,85 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("parse")
         };
         for v in read("vectors.json") {
-            let schema = parse_schema_fields(v["schema"].as_array().expect("vector schema"));
+            let schema = parse_schema_node(&v["schema"], "");
             assert!(unsupported_kinds(&schema).is_empty(), "{}", v["name"]);
         }
         for k in read("kinds.json") {
-            let schema = parse_schema_fields(k["schema"].as_array().expect("schema"));
+            let schema = parse_schema_node(&k["schema"], "");
             let want: Vec<String> =
                 serde_json::from_value(k["unsupported"].clone()).expect("unsupported");
             assert_eq!(unsupported_kinds(&schema), want, "{}", k["name"]);
+        }
+    }
+
+    /// A sum under test is an enum deriving SerifyModel, its value the variant
+    /// itself; one whose variants carry nothing is an enum<…>, held by name.
+    #[test]
+    fn derive_sum_and_enum_under_test() {
+        #[derive(SerifyModel, Debug, PartialEq)]
+        enum Shape {
+            Empty,
+            Circle(u32),
+        }
+        #[derive(SerifyModel, Debug, PartialEq)]
+        enum Color {
+            Red,
+            Green,
+        }
+        let shape = SchemaField {
+            typ: "sum<empty, circle: uint32>".into(),
+            variants: vec![
+                SchemaVariant {
+                    name: "empty".into(),
+                    payload: None,
+                },
+                SchemaVariant {
+                    name: "circle".into(),
+                    payload: Some(Box::new(sf("circle", "uint32"))),
+                },
+            ],
+            ..Default::default()
+        };
+        for (wire, want) in [
+            (json!({"circle": 9}), Shape::Circle(9)),
+            (json!({"empty": null}), Shape::Empty),
+        ] {
+            let m = Shape::from_value(&decode_value(&shape, &wire).unwrap()).unwrap();
+            assert_eq!(m, want);
+            assert_eq!(encode_value(&shape, &m.to_value()).unwrap(), wire);
+        }
+
+        let color = sf("", "enum<red,green>");
+        let wire = json!({"green": null});
+        let m = Color::from_value(&decode_value(&color, &wire).unwrap()).unwrap();
+        assert_eq!(m, Color::Green);
+        assert_eq!(encode_value(&color, &m.to_value()).unwrap(), wire);
+        assert!(decode_value(&color, &json!({"blue": null})).is_err());
+        assert!(decode_value(&color, &json!("green")).is_err());
+    }
+
+    /// An option travels as the sum none | some(T); the bare v3 forms fail.
+    #[test]
+    fn option_is_tagged() {
+        let schema = vec![sf("o", "optional<uint64>")];
+        let fm = decode_field_map(&json!({"o": {"some": "5"}}), &schema).unwrap();
+        assert_eq!(fm.get_u64("o"), Some(5));
+        assert_eq!(
+            encode_field_map(&fm, &schema).unwrap(),
+            json!({"o": {"some": "5"}})
+        );
+        let fm = decode_field_map(&json!({"o": {"none": null}}), &schema).unwrap();
+        assert_eq!(
+            encode_field_map(&fm, &schema).unwrap(),
+            json!({"o": {"none": null}})
+        );
+        for bad in [
+            json!({"o": "5"}),
+            json!({"o": null}),
+            json!({"o": {"maybe": "5"}}),
+            json!({"o": {"none": "5"}}),
+        ] {
+            assert!(decode_field_map(&bad, &schema).is_err(), "{bad}");
         }
     }
 
