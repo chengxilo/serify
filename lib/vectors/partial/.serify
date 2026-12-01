@@ -1,0 +1,31 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// The source of vectors.json here: wire-form round-trip vectors of kinds only
+// some libraries implement. A library that implements every kind a vector's
+// schema holds round-trips it; the others answer it UNSUPPORTED. internal/orch
+// checks the JSON matches what the runner sends; SERIFY_UPDATE_VECTORS=1
+// go test ./internal/orch rewrites it.
+suite { reference: go }
+format wire
+
+type Big = {
+  u256: int[0..2^256-1], neg: int, small: int,
+  flags: bits[12], none: bits,
+  ints: list<int>, bitlists: list<bits>,
+  opt_int: option<int>, opt_bits: option<bits>,
+  m_int: map<string, int>, m_bits: map<string, bits>,
+}
+test Big {
+  formats: wire(bytes)
+  case wide = { u256: 2^256-1, neg: -2^300, small: 0,
+    flags: "101100000001", none: "",
+    ints: [2^64, -1, 0], bitlists: ["1", "", "0110"],
+    opt_int: -2^127-1, opt_bits: "10",
+    m_int: { "a": 2^128 }, m_bits: { "a": "01" } }
+  case empty = { u256: 0, neg: -1, small: 1,
+    flags: "000000000000", none: "",
+    ints: [], bitlists: [],
+    opt_int: null, opt_bits: null,
+    m_int: {}, m_bits: {} }
+}

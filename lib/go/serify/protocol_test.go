@@ -38,6 +38,31 @@ func TestVectors(t *testing.T) {
 	}
 }
 
+// TestPartialVectors round-trips the vectors of kinds only some libraries
+// implement; this one implements them all.
+func TestPartialVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "vectors", "partial", "vectors.json"))
+	require.NoError(t, err)
+	var vectors []struct {
+		Name   string
+		Schema SchemaField
+		Data   json.RawMessage
+	}
+	require.NoError(t, json.Unmarshal(raw, &vectors))
+	for _, v := range vectors {
+		t.Run(v.Name, func(t *testing.T) {
+			require.Empty(t, unsupportedKinds(v.Schema))
+			root, err := decodeValue(v.Schema, v.Data)
+			require.NoError(t, err)
+			enc, err := encodeValue(v.Schema, root)
+			require.NoError(t, err)
+			got, err := json.Marshal(enc)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(v.Data), string(got))
+		})
+	}
+}
+
 // TestUnsupportedKinds holds the library to the kinds every library shares:
 // each vector's schema is one it implements, and kinds.json names what it
 // must report missing.

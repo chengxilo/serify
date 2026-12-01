@@ -27,6 +27,9 @@ const (
 	Bool    = "bool"
 	String  = "string"
 	Bytes   = "bytes"
+	// Int is an integer of any size; Bits a sequence of bits of any length.
+	Int  = "int"
+	Bits = "bits"
 )
 
 // Composite type kinds. Struct is non-parametric; the others appear as
@@ -49,6 +52,7 @@ var Scalars = []string{
 	Int8, Int16, Int32, Int64, Int128,
 	Float32, Float64,
 	Bool, String, Bytes,
+	Int, Bits,
 }
 
 // AllBases lists every base kind a schema field can have (scalars + struct +

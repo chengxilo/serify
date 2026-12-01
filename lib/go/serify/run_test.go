@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,7 +91,7 @@ func TestRun_Bind(t *testing.T) {
 		"known":          {bindLine("u64rec", u64Schema), "OK"},
 		"unknown type":   {bindLine("nonexistent", u64Schema), "SKIPPED"},
 		"unknown format": {`{"op":"bind","schema":` + u64Schema + `,"type":"u64rec","format":"nonexistent"}`, "SKIPPED"},
-		"unknown kind":   {bindLine("u64rec", `{"type":"struct","fields":[{"name":"user_id","type":"list<int>"}]}`), "UNSUPPORTED"},
+		"unknown kind":   {bindLine("u64rec", `{"type":"struct","fields":[{"name":"user_id","type":"list<float16>"}]}`), "UNSUPPORTED"},
 		"no type":        {`{"op":"bind","schema":` + u64Schema + `}`, "ERROR"},
 	}
 	for name, tc := range tests {
@@ -100,7 +101,7 @@ func TestRun_Bind(t *testing.T) {
 			assert.Equal(t, "bind", resps[0]["op"])
 			assert.Equal(t, tc.status, resps[0]["status"])
 			if tc.status == "UNSUPPORTED" {
-				assert.Equal(t, []any{"int"}, resps[0]["kinds"])
+				assert.Equal(t, []any{"float16"}, resps[0]["kinds"])
 			}
 		})
 	}
@@ -359,4 +360,23 @@ func TestRun_TaggedOptionAndEnum(t *testing.T) {
 			assert.Equal(t, "ERROR", resps[1]["status"])
 		})
 	}
+}
+
+// An int reaches a model as a *big.Int and bits as a []bool, as a uint128 and a
+// list<bool> already do.
+func TestRun_IntAndBitsModel(t *testing.T) {
+	type wide struct {
+		Balance *big.Int `serify:"balance"`
+		Flags   []bool   `serify:"flags"`
+	}
+	suite := Suite{Types: map[string]Type{"wide": {Model: &wide{}, Formats: map[string]Format{"json": {
+		Serializer: func(w *wide) ([]byte, error) { return json.Marshal(w) },
+		Deserializer: func(b []byte) (*wide, error) {
+			var w wide
+			return &w, json.Unmarshal(b, &w)
+		},
+	}}}}}
+	schema := `{"type":"struct","fields":[{"name":"balance","type":"int"},{"name":"flags","type":"bits"}]}`
+	bind := `{"op":"bind","schema":` + schema + `,"type":"wide","format":"json"}`
+	roundTrip(t, suite, bind, `{"balance":"-115792089237316195423570985008687907853269984665640564039457584007913129639936","flags":"1011"}`)
 }
