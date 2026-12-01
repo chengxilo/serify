@@ -55,6 +55,9 @@ pub trait SerifyPayload: Sized {
 
 pub use serify_derive::SerifyModel;
 
+mod int;
+pub use int::Int;
+
 /// `SerifyField` + `SerifyPayload` for the built-in scalar types, so a
 /// `#[serify(transparent)]` newtype over any of them works without further
 /// machinery. Written out per type: a blanket impl would collide with the ones
@@ -82,6 +85,30 @@ macro_rules! serify_scalar {
             }
         }
     )*};
+}
+
+/// An `Int` sits in a field and in a sum payload as itself.
+impl SerifyField for Int {
+    fn serify_read(fm: &FieldMap, key: &str) -> Result<Self, String> {
+        fm.get_int(key)
+            .cloned()
+            .ok_or_else(|| format!("missing {key}"))
+    }
+    fn serify_write(&self, fm: &mut FieldMap, key: &str) {
+        fm.set_int(key, self.clone());
+    }
+}
+
+impl SerifyPayload for Int {
+    fn from_payload(v: &FieldValue) -> Result<Self, String> {
+        match v {
+            FieldValue::Int(x) => Ok(x.clone()),
+            other => Err(format!("expected Int, got {other:?}")),
+        }
+    }
+    fn to_payload(&self) -> FieldValue {
+        FieldValue::Int(self.clone())
+    }
 }
 
 serify_scalar! {
@@ -218,6 +245,11 @@ pub enum FieldValue {
     ListBool(Vec<bool>),
     ListBytes(Vec<Vec<u8>>),
     ListStruct(Vec<FieldMap>),
+    /// An `int`.
+    Int(Int),
+    ListInt(Vec<Int>),
+    /// A `list<bits>`; a `bits` is a `ListBool`, as a `list<bool>` is.
+    ListBits(Vec<Vec<bool>>),
     OptionalString(Option<String>),
     Struct(Box<FieldMap>),
     OptionalStruct(Option<Box<FieldMap>>),
@@ -301,6 +333,9 @@ impl FieldMap {
         ref get_list_bool, set_list_bool: ListBool(Vec<bool>);
         ref get_list_bytes, set_list_bytes: ListBytes(Vec<Vec<u8>>);
         ref get_list_struct, set_list_struct: ListStruct(Vec<FieldMap>);
+        ref get_int, set_int: Int(Int);
+        ref get_list_int, set_list_int: ListInt(Vec<Int>);
+        ref get_list_bits, set_list_bits: ListBits(Vec<Vec<bool>>);
         ref get_map, set_map: Map(HashMap<String, FieldValue>);
     }
 
@@ -466,7 +501,7 @@ fn parse_schema_variants(arr: &[Value]) -> Vec<SchemaVariant> {
 const KINDS: &[&str] = &[
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum",
+    "enum", "sum", "int", "bits",
 ];
 
 /// Splits on every comma not nested inside `<>` or `[]`.
@@ -657,6 +692,22 @@ fn decode_field(fm: &mut FieldMap, sf: &SchemaField, v: &Value) -> Result<(), St
             let s = v.as_str().ok_or("bytes must be hex")?;
             fm.set_bytes(name, hex::decode(s).map_err(|e| e.to_string())?);
         }
+        "int" => {
+            let s = v.as_str().ok_or("int must be a decimal string")?;
+            fm.set_int(name, s.parse()?);
+        }
+        "bits" => {
+            let s = v.as_str().ok_or("bits must be a string of 0 and 1")?;
+            let bits = s
+                .chars()
+                .map(|c| match c {
+                    '0' => Ok(false),
+                    '1' => Ok(true),
+                    _ => Err(format!("bits are a string of 0 and 1, got {s:?}")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            fm.set_list_bool(name, bits);
+        }
         "struct" => {
             let nested = decode_field_map(v, &sf.fields)?;
             fm.set_struct(name, nested);
@@ -806,6 +857,8 @@ fn decode_list(fm: &mut FieldMap, sf: &SchemaField, elem: &str, v: &Value) -> Re
         "bool" => pack!(ListBool, Bool),
         "string" => pack!(ListString, Str),
         "bytes" => pack!(ListBytes, Bytes),
+        "int" => pack!(ListInt, Int),
+        "bits" => pack!(ListBits, ListBool),
         "struct" => {
             let mut out = Vec::with_capacity(vals.len());
             for (i, fv) in vals.into_iter().enumerate() {
@@ -1000,6 +1053,23 @@ fn encode_field(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
                 Err("type mismatch struct".into())
             }
         }
+        "int" => {
+            if let FieldValue::Int(v) = fv {
+                Ok(json!(v.to_string()))
+            } else {
+                Err("type mismatch int".into())
+            }
+        }
+        "bits" => {
+            if let FieldValue::ListBool(v) = fv {
+                Ok(json!(v
+                    .iter()
+                    .map(|&b| if b { '1' } else { '0' })
+                    .collect::<String>()))
+            } else {
+                Err("type mismatch bits".into())
+            }
+        }
         typ if typ.starts_with("list<") => {
             let elem = &typ[5..typ.len() - 1];
             encode_list(sf, elem, fv)
@@ -1092,6 +1162,8 @@ fn encode_list(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, S
         "bool" => unpack!(ListBool, Bool),
         "string" => unpack!(ListString, Str),
         "bytes" => unpack!(ListBytes, Bytes),
+        "int" => unpack!(ListInt, Int),
+        "bits" => unpack!(ListBits, ListBool),
         "struct" => {
             if let FieldValue::ListStruct(v) = fv {
                 let arr: Result<Vec<_>, _> = v
@@ -1869,6 +1941,59 @@ mod tests {
                 encode_value(&schema, &root).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
             assert_eq!(back, v["data"], "{name} did not round-trip");
         }
+    }
+
+    /// The vectors of kinds only some libraries implement; this one implements
+    /// them all.
+    #[test]
+    fn partial_vectors_round_trip() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../vectors/partial/vectors.json"
+        );
+        let raw = std::fs::read_to_string(path).expect("read partial vectors.json");
+        let vectors: Vec<Value> = serde_json::from_str(&raw).expect("parse partial vectors.json");
+        for v in vectors {
+            let name = v["name"].as_str().expect("vector name");
+            let schema = parse_schema_node(&v["schema"], "");
+            assert!(unsupported_kinds(&schema).is_empty(), "{name}");
+            let root =
+                decode_value(&schema, &v["data"]).unwrap_or_else(|e| panic!("{name}: decode: {e}"));
+            let back =
+                encode_value(&schema, &root).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
+            assert_eq!(back, v["data"], "{name} did not round-trip");
+        }
+    }
+
+    /// An int reaches a model as an `Int` and bits as a `Vec<bool>`.
+    #[test]
+    fn derive_int_and_bits() {
+        #[derive(SerifyModel, Debug, PartialEq)]
+        struct Wide {
+            balance: Int,
+            flags: Vec<bool>,
+            ints: Vec<Int>,
+            bitlists: Vec<Vec<bool>>,
+            maybe: Option<Int>,
+        }
+        let schema = vec![
+            sf("balance", "int"),
+            sf("flags", "bits"),
+            sf("ints", "list<int>"),
+            sf("bitlists", "list<bits>"),
+            sf("maybe", "optional<int>"),
+        ];
+        let wire = json!({
+            "balance": "-340282366920938463463374607431768211456",
+            "flags": "1011",
+            "ints": ["1", "-2"],
+            "bitlists": ["", "01"],
+            "maybe": {"some": "7"},
+        });
+        let m = Wide::from_field_map(&decode_field_map(&wire, &schema).unwrap()).unwrap();
+        assert_eq!(m.flags, vec![true, false, true, true]);
+        assert_eq!(m.maybe, Some(Int::from(7u128)));
+        assert_eq!(encode_field_map(&m.to_field_map(), &schema).unwrap(), wire);
     }
 
     /// Each vector's schema is one the library implements, and kinds.json names
