@@ -108,6 +108,7 @@ than once per process, which is why it is not called init.
 | `type` | string | yes | Type name (e.g. `"user"`) — must be non-empty |
 | `format` | string | yes | Format name (e.g. `"binary"`, `"json"`) — must be non-empty |
 | `audit` | boolean | no | If true, enable unsafe-behaviour detection checks |
+| `definitions` | object | no | Each recursive type the schema refers to as `ref<Name>`, by `Name`: a schema node of type `struct` or `sum<…>`. Absent when the schema refers to none |
 
 The type under test is the schema itself, not a field of it, so a sum under test
 needs no field around it: `{"type": "sum<silent, sms: string>", "variants": […]}`
@@ -121,6 +122,7 @@ Each schema field:
 | `type` | string | Type string (see [Type System](#type-system)) |
 | `fields` | array | Nested schema for struct/list\<struct\>/map\<K,struct\> |
 | `key_type` | string | Map key type (e.g. `"string"`) |
+| `key` | object | The key's own schema node, for a map or an `omap` that travels as `[key, value]` entries; absent otherwise |
 | `variants` | array | Arms of a `sum<...>`; absent for every other type |
 | `tags` | object | Arbitrary metadata from the suite |
 
@@ -359,7 +361,12 @@ own byte encoding.
 | `optional<T>` | Single-key object, as the sum `none \| some(T)`: `{"none": null}`, or `{"some": encoded T}`; so an `optional<optional<T>>` nests, and some(none) is `{"some": {"none": null}}` | `{"some": "42"}`, `{"none": null}` |
 | `list<T>` | JSON array of encoded `T`; `T` may be any scalar or `struct` | `["42", "43"]` |
 | `array<T,N>` | JSON array of encoded `T`, length N | `[1, 2, 3, 4]` |
-| `map<K,V>` | JSON object with encoded values | `{"a": "42"}` |
+| `map<K,V>`, `K` a scalar or an enum | JSON object with encoded values | `{"a": "42"}` |
+| `map<K,V>`, any other `K` | JSON array of `[encoded key, encoded value]` entries, in no particular order | `[[{"x": 1}, "a"]]` |
+| `omap<K,V>` | JSON array of `[encoded key, encoded value]` entries; their order is part of the value | `[["z", 1], ["a", 2]]` |
+| `set<T>`, `bag<T>` | JSON array of encoded `T`; their order is not part of the value | `[3, 1, 2]` |
+| `float16`, `bfloat16` | IEEE-754 binary16 / bfloat16, little-endian hex; a case value rounds to the nearest, ties to even | `"003c"` (1.0) |
+| `ref<Name>` | Encoded as the definition `Name` | |
 | `struct` | JSON object with encoded fields | `{"street": "Main", "zip": 12345}` |
 | `enum<a,b,c>` | Single-key object `{arm: null}`, as a sum's unit variant; as a map key, the arm's name | `{"b": null}` |
 | `sum<a, b: T>` | Single-key object `{tag: encoded payload}`; `null` payload for a unit variant | `{"b": "42"}`, `{"a": null}` |
@@ -472,10 +479,15 @@ The canonical type names used in the `type` field of schema entries:
 |----------|-------|
 | Unsigned ints | `uint8`, `uint16`, `uint32`, `uint64`, `uint128` |
 | Signed ints | `int8`, `int16`, `int32`, `int64`, `int128` |
-| Floats | `float32`, `float64` |
+| Floats | `float32`, `float64`, `float16`, `bfloat16` |
 | Other scalars | `bool`, `string`, `bytes` |
-| Unbounded | `int` (an integer of any size), `bits` (a sequence of bits of any length); Go, Rust, Java and Node implement them so far |
-| Compound | `optional<T>`, `list<T>`, `array<T,N>`, `map<K,V>`, `struct` |
+| Unbounded | `int` (an integer of any size), `bits` (a sequence of bits of any length) |
+| Compound | `optional<T>`, `list<T>`, `array<T,N>`, `map<K,V>`, `struct`, `set<T>`, `bag<T>`, `omap<K,V>` |
+| Recursion | `ref<Name>`: a recursive type's use inside its own definition, which the bind message's `definitions` hold |
+
+Go and Rust implement every kind above. Java and Node implement `int` and
+`bits` beyond the stage-1 kinds, and the other libraries the stage-1 kinds
+alone; each answers a bind holding any other kind `UNSUPPORTED`.
 | Enum | `enum<a,b,c>` — self-describing variant list; the variant name travels as a string, and a worker can derive an ordinal for its byte layout from the declared order |
 | Sum | `sum<a, b: T, c: U>` — a tagged union: a value is *exactly one* variant, its tag plus a typed payload |
 
