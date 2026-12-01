@@ -91,7 +91,7 @@ func TestRun_Bind(t *testing.T) {
 		"known":          {bindLine("u64rec", u64Schema), "OK"},
 		"unknown type":   {bindLine("nonexistent", u64Schema), "SKIPPED"},
 		"unknown format": {`{"op":"bind","schema":` + u64Schema + `,"type":"u64rec","format":"nonexistent"}`, "SKIPPED"},
-		"unknown kind":   {bindLine("u64rec", `{"type":"struct","fields":[{"name":"user_id","type":"list<float16>"}]}`), "UNSUPPORTED"},
+		"unknown kind":   {bindLine("u64rec", `{"type":"struct","fields":[{"name":"user_id","type":"list<float128>"}]}`), "UNSUPPORTED"},
 		"no type":        {`{"op":"bind","schema":` + u64Schema + `}`, "ERROR"},
 	}
 	for name, tc := range tests {
@@ -101,7 +101,7 @@ func TestRun_Bind(t *testing.T) {
 			assert.Equal(t, "bind", resps[0]["op"])
 			assert.Equal(t, tc.status, resps[0]["status"])
 			if tc.status == "UNSUPPORTED" {
-				assert.Equal(t, []any{"float16"}, resps[0]["kinds"])
+				assert.Equal(t, []any{"float128"}, resps[0]["kinds"])
 			}
 		})
 	}

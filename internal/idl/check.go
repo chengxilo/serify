@@ -383,13 +383,14 @@ func (s *Schema) checkRefinement(t *Type) error {
 	if r.Pattern != nil && what != kind.String {
 		return errorf(r.Pos, "a pattern constrains a string, not %s", what)
 	}
-	if r.Finite && what != kind.Float32 && what != kind.Float64 {
+	isFloat := what == kind.Float32 || what == kind.Float64 || what == kind.Float16 || what == kind.BFloat16
+	if r.Finite && !isFloat {
 		return errorf(r.Pos, "`finite` constrains a float, not %s", what)
 	}
 	switch {
 	case what == kind.Bool:
 		return errorf(r.Pos, "bool cannot be refined")
-	case what == kind.Float32 || what == kind.Float64:
+	case isFloat:
 		if len(r.Ranges) > 0 {
 			return errorf(r.Pos, "a float can only be refined with `finite`")
 		}

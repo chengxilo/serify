@@ -152,5 +152,104 @@
       "small": "1",
       "u256": "0"
     }
+  },
+  {
+    "name": "half/values",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "h",
+          "type": "float16"
+        },
+        {
+          "name": "b",
+          "type": "bfloat16"
+        },
+        {
+          "name": "hs",
+          "type": "list\u003cfloat16\u003e"
+        },
+        {
+          "name": "bs",
+          "type": "list\u003cbfloat16\u003e"
+        },
+        {
+          "name": "oh",
+          "type": "optional\u003cfloat16\u003e"
+        },
+        {
+          "name": "mb",
+          "type": "map\u003cstring,bfloat16\u003e",
+          "key_type": "string"
+        }
+      ]
+    },
+    "data": {
+      "b": "4940",
+      "bs": [
+        "803f",
+        "20c0"
+      ],
+      "h": "662e",
+      "hs": [
+        "ff7b",
+        "0080",
+        "0100"
+      ],
+      "mb": {
+        "a": "003f"
+      },
+      "oh": {
+        "some": "003e"
+      }
+    }
+  },
+  {
+    "name": "half/specials",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "h",
+          "type": "float16"
+        },
+        {
+          "name": "b",
+          "type": "bfloat16"
+        },
+        {
+          "name": "hs",
+          "type": "list\u003cfloat16\u003e"
+        },
+        {
+          "name": "bs",
+          "type": "list\u003cbfloat16\u003e"
+        },
+        {
+          "name": "oh",
+          "type": "optional\u003cfloat16\u003e"
+        },
+        {
+          "name": "mb",
+          "type": "map\u003cstring,bfloat16\u003e",
+          "key_type": "string"
+        }
+      ]
+    },
+    "data": {
+      "b": "80ff",
+      "bs": [
+        "c07f"
+      ],
+      "h": "007e",
+      "hs": [
+        "007c"
+      ],
+      "mb": {},
+      "oh": {
+        "none": null
+      }
+    }
   }
 ]

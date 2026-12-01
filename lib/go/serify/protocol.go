@@ -16,8 +16,21 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/chengxilo/serify/internal/half"
 	"github.com/chengxilo/serify/internal/kind"
 )
+
+// halfByteLen is the wire size of a float16 or bfloat16 in bytes.
+const halfByteLen = 2
+
+// halfFormat is the layout of a float16 or a bfloat16, which a FieldMap holds
+// as the float32 that holds every value of either exactly.
+func halfFormat(typ string) half.Format {
+	if typ == kind.BFloat16 {
+		return half.BFloat16
+	}
+	return half.Float16
+}
 
 // float32ByteLen is the wire size of a float32 in bytes (IEEE 754 single).
 const float32ByteLen = 4
@@ -270,6 +283,12 @@ func decodeScalar(typ string, fields []SchemaField, r json.RawMessage) (any, err
 		return anyIntFromString(r)
 	case kind.Bits:
 		return bitsFromString(r)
+	case kind.Float16, kind.BFloat16:
+		b, err := hexBytes(r, halfByteLen)
+		if err != nil {
+			return nil, err
+		}
+		return float32(halfFormat(typ).ToFloat64(binary.LittleEndian.Uint16(b))), nil
 	case kind.Float32:
 		b, err := hexBytes(r, float32ByteLen)
 		if err != nil {
@@ -336,7 +355,7 @@ func decodeList(fm *FieldMap, sf SchemaField, elemType string, r json.RawMessage
 		out, err = collectList[*big.Int](sf, elemType, arr)
 	case kind.Bits:
 		out, err = collectList[[]bool](sf, elemType, arr)
-	case kind.Float32:
+	case kind.Float32, kind.Float16, kind.BFloat16:
 		out, err = collectList[float32](sf, elemType, arr)
 	case kind.Float64:
 		out, err = collectList[float64](sf, elemType, arr)
@@ -589,6 +608,12 @@ func encodeScalar(typ string, fields []SchemaField, v any) (any, error) {
 			return nil, fmt.Errorf("expected int64, got %T", v)
 		}
 		return strconv.FormatInt(n, 10), nil
+	case kind.Float16, kind.BFloat16:
+		f, ok := v.(float32)
+		if !ok {
+			return nil, fmt.Errorf("expected float32 for %s, got %T", typ, v)
+		}
+		return floatHex(uint64(halfFormat(typ).FromFloat64(float64(f))), halfByteLen), nil
 	case kind.Float32:
 		f, ok := v.(float32)
 		if !ok {
@@ -643,7 +668,7 @@ func encodeList(sf SchemaField, elemType string, v any) (any, error) {
 		return encodeEachList[*big.Int](sf, elemType, v)
 	case kind.Bits:
 		return encodeEachList[[]bool](sf, elemType, v)
-	case kind.Float32:
+	case kind.Float32, kind.Float16, kind.BFloat16:
 		return encodeEachList[float32](sf, elemType, v)
 	case kind.Float64:
 		return encodeEachList[float64](sf, elemType, v)

@@ -164,7 +164,7 @@ func TestParse_Errors(t *testing.T) {
 		{"type T = { x: string ~ /abc }", "unterminated pattern"},
 		{"type P = { x: bool }\ntype T = { m: map<P, bool> }", "a map key must be a scalar or a sum whose arms carry nothing"},
 		{"type S = a(bool) | b\ntype T = { m: map<S, bool> }", "a map key must be a scalar"},
-		{"type T = { x: float16 }", "`float16` is not supported yet: it arrives in stage 2"},
+		{"type T = { x: set<uint8> }", "`set` is not supported yet: it arrives in stage 2"},
 		{"type T = { x: set<string> }", "`set` is not supported yet"},
 		{"type T = { x: optional<string> }", "`optional<T>` is spelled `option<T>`"},
 		{"type T = { x: array<uint8,4> }", "`array<T,N>` is spelled `list<T>[N]`"},

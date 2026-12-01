@@ -30,6 +30,9 @@ const (
 	// Int is an integer of any size; Bits a sequence of bits of any length.
 	Int  = "int"
 	Bits = "bits"
+	// Float16 is IEEE-754 binary16; BFloat16 a float32 cut to its top 16 bits.
+	Float16  = "float16"
+	BFloat16 = "bfloat16"
 )
 
 // Composite type kinds. Struct is non-parametric; the others appear as
@@ -52,7 +55,7 @@ var Scalars = []string{
 	Int8, Int16, Int32, Int64, Int128,
 	Float32, Float64,
 	Bool, String, Bytes,
-	Int, Bits,
+	Int, Bits, Float16, BFloat16,
 }
 
 // AllBases lists every base kind a schema field can have (scalars + struct +

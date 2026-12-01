@@ -2,33 +2,33 @@
   {
     "name": "kinds no library implements, at every depth",
     "schema": {"type": "struct", "fields": [
-      {"name": "a", "type": "float16"},
-      {"name": "b", "type": "list<bfloat16>"},
-      {"name": "c", "type": "map<string,set<uint8>>", "key_type": "string"},
-      {"name": "d", "type": "struct", "fields": [{"name": "e", "type": "float16"}]},
-      {"name": "f", "type": "sum<x, y: omap<string,uint8>>", "variants": [
+      {"name": "a", "type": "float128"},
+      {"name": "b", "type": "list<uuid>"},
+      {"name": "c", "type": "map<string,tuple<uint8>>", "key_type": "string"},
+      {"name": "d", "type": "struct", "fields": [{"name": "e", "type": "float128"}]},
+      {"name": "f", "type": "sum<x, y: decimal<2>>", "variants": [
         {"name": "x"},
-        {"name": "y", "payload": {"name": "y", "type": "omap<string,uint8>"}}
+        {"name": "y", "payload": {"name": "y", "type": "decimal<2>"}}
       ]},
-      {"name": "g", "type": "array<bag<uint8>,2>"},
-      {"name": "h", "type": "optional<float16>"},
+      {"name": "g", "type": "array<uuid,2>"},
+      {"name": "h", "type": "optional<float128>"},
       {"name": "i", "type": "uint64"}
     ]},
-    "unsupported": ["bag", "bfloat16", "float16", "omap", "set"]
+    "unsupported": ["decimal", "float128", "tuple", "uuid"]
   },
   {
     "name": "a kind in a list of structs",
     "schema": {"type": "struct", "fields": [
-      {"name": "items", "type": "list<struct>", "fields": [{"name": "n", "type": "bfloat16"}]}
+      {"name": "items", "type": "list<struct>", "fields": [{"name": "n", "type": "uuid"}]}
     ]},
-    "unsupported": ["bfloat16"]
+    "unsupported": ["uuid"]
   },
   {
     "name": "a kind in a sum under test",
-    "schema": {"type": "sum<x, y: float16>", "variants": [
+    "schema": {"type": "sum<x, y: float128>", "variants": [
       {"name": "x"},
-      {"name": "y", "payload": {"name": "y", "type": "float16"}}
+      {"name": "y", "payload": {"name": "y", "type": "float128"}}
     ]},
-    "unsupported": ["float16"]
+    "unsupported": ["float128"]
   }
 ]
