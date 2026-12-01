@@ -1,0 +1,34 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// A few of Ethereum's consensus types, in SSZ (Simple Serialize). The expected
+// bytes in each test are SSZ's own rules applied by hand, not a worker's
+// output, so every worker, the reference included, is held to the spec.
+//
+// SSZ, as these types use it: integers little-endian; a fixed-size container
+// its fields back to back; a variable-size field (here a Bitlist) a 4-byte
+// offset in the fixed part, its bytes after it; a Bitlist its bits packed
+// least-significant first, then one more 1 bit marking its length.
+suite { reference: go }
+format ssz
+
+type Root = bytes[32]
+type Checkpoint = { epoch: uint64, root: Root }
+type AttestationData = {
+  slot: uint64,
+  index: uint64,
+  beacon_block_root: Root,
+  source: Checkpoint,
+  target: Checkpoint,
+}
+type Attestation = {
+  aggregation_bits: bits[..2048],   // Bitlist[MAX_VALIDATORS_PER_COMMITTEE]
+  data: AttestationData,
+  signature: bytes[96],             // BLSSignature
+}
+// An execution payload header's fee fields: the base fee is a uint256.
+type ExecutionFee = {
+  block_number: uint64,
+  base_fee_per_gas: int[0..2^256-1],
+  block_hash: Root,
+}
