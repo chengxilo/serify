@@ -633,7 +633,7 @@ enum TypeKind {
     // Option<T> for any scalar T — the FieldMap carries it as the scalar or Null
     OptionScalar(String),
     // Option<T> where T: SerifyModel
-    OptionNested(syn::Ident),
+    OptionNested(Type),
     // [T; N] for any scalar T and any N. The library carries an array<T,N> as
     // the same Vec<T> a list<T> uses, so this holds the element type and length.
     ArrayN(String, usize),
@@ -765,7 +765,7 @@ fn classify(ty: &Type) -> TypeKind {
                                         | "i32" | "i64" | "i128" | "f32" | "f64" | "bool" => {
                                             return TypeKind::OptionScalar(is.ident.to_string());
                                         }
-                                        _ => return TypeKind::OptionNested(is.ident.clone()),
+                                        _ => return TypeKind::OptionNested(inner.clone()),
                                     }
                                 }
                             }
