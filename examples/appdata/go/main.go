@@ -69,6 +69,15 @@ func main() {
 					},
 				},
 			},
+			"stake": {
+				Model: &Stake{},
+				Formats: map[string]serify.Format{
+					"binary": {
+						Serializer:   (*Stake).MarshalBinary,
+						Deserializer: (*Stake).UnmarshalBinary,
+					},
+				},
+			},
 			"notification": {
 				Model: &NotificationRecord{},
 				Formats: map[string]serify.Format{

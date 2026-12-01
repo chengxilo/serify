@@ -15,5 +15,6 @@ produce define the layout every other worker has to reproduce.
 | `notification.go` | `NotificationRecord` and the `Channel` sum type, bridged by a `serify.Converter`.    |
 | `order.go`        | `OrderRecord` and `LineItem`: an enum, `list`/`map`/`optional` of structs.          |
 | `signals.go`      | `SignalCapture`: a `list<T>` of every scalar, and `array<T,N>`.                     |
+| `stake.go`        | `Stake`: `int` as `*big.Int` and `bits` as `[]bool`, laid out as SSZ.               |
 | `telemetry.go`    | `TelemetryFrame`: uint128, `optional<float32>`, NaN and ±Inf.                       |
 | `wire.go`         | The layout conventions every worker in every language reproduces, and the helpers for them. |

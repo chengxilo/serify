@@ -21,6 +21,7 @@ mod ledger;
 mod notification;
 mod order;
 mod signals;
+mod stake;
 mod telemetry;
 mod wire;
 
@@ -31,6 +32,7 @@ use crate::ledger::LedgerEntry;
 use crate::notification::NotificationRecord;
 use crate::order::OrderRecord;
 use crate::signals::SignalCapture;
+use crate::stake::Stake;
 use crate::telemetry::TelemetryFrame;
 
 fn main() {
@@ -77,6 +79,15 @@ fn main() {
                     Format::model::<TelemetryFrame>()
                         .serializer(TelemetryFrame::marshal)
                         .deserializer(TelemetryFrame::unmarshal),
+                ),
+            )
+            .with_type(
+                "stake",
+                Type::new().with_format(
+                    "binary",
+                    Format::model::<Stake>()
+                        .serializer(Stake::marshal)
+                        .deserializer(Stake::unmarshal),
                 ),
             )
             .with_type(
