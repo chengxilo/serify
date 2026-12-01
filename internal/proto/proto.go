@@ -16,6 +16,7 @@ import (
 	"slices"
 
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/half"
 	"github.com/chengxilo/serify/internal/kind"
 )
 
@@ -260,6 +261,19 @@ const (
 //nolint:gocognit,funlen // one encode branch per schema type
 func encodeValue(v any, ft conf.FieldType) (any, error) {
 	switch ft.Base {
+	case kind.Float16, kind.BFloat16:
+		f, ok := v.(float64)
+		if !ok {
+			return nil, fmt.Errorf("expected a float, got %T", v)
+		}
+		h := half.Float16
+		if ft.Base == kind.BFloat16 {
+			h = half.BFloat16
+		}
+		var b [2]byte
+		binary.LittleEndian.PutUint16(b[:], h.FromFloat64(f))
+		return hex.EncodeToString(b[:]), nil
+
 	case kind.Float32:
 		f, ok := v.(float64)
 		if !ok {

@@ -18,12 +18,10 @@ var constructors = []string{"list", "option", "map"}
 // rejected by name rather than reported as unknown, so the message can say the
 // construct exists and is not available yet.
 var reserved = map[string]string{
-	"float16":  "it arrives in stage 2",
-	"bfloat16": "it arrives in stage 2",
-	"set":      "it arrives in stage 2",
-	"bag":      "it arrives in stage 2",
-	"omap":     "it arrives in stage 2",
-	"never":    "it is reserved for a later stage",
+	"set":   "it arrives in stage 2",
+	"bag":   "it arrives in stage 2",
+	"omap":  "it arrives in stage 2",
+	"never": "it is reserved for a later stage",
 }
 
 // respelled are spellings from the YAML `fields:` sections the IDL replaced,

@@ -29,3 +29,14 @@ test Big {
     opt_int: null, opt_bits: null,
     m_int: {}, m_bits: {} }
 }
+
+type Half = {
+  h: float16, b: bfloat16, hs: list<float16>, bs: list<bfloat16>,
+  oh: option<float16>, mb: map<string, bfloat16>,
+}
+test Half {
+  formats: wire(bytes)
+  case values = { h: 0.1, b: 3.140625, hs: [65504, -0.0, 5.960464477539063e-8], bs: [1, -2.5],
+    oh: 1.5, mb: { "a": 0.5 } }
+  case specials = { h: nan, b: -inf, hs: [inf], bs: [nan], oh: null, mb: {} }
+}

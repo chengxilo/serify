@@ -60,6 +60,7 @@ pub trait SerifyPayload: Sized {
 
 pub use serify_derive::SerifyModel;
 
+mod half;
 mod int;
 pub use int::Int;
 
@@ -537,7 +538,7 @@ fn parse_schema_variants(arr: &[Value]) -> Vec<SchemaVariant> {
 const KINDS: &[&str] = &[
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum", "int", "bits",
+    "enum", "sum", "int", "bits", "float16", "bfloat16",
 ];
 
 /// Splits on every comma not nested inside `<>` or `[]`.
@@ -617,6 +618,16 @@ fn map_value_type(typ: &str) -> &str {
         }
     }
     ""
+}
+
+/// The layout of a `float16` or a `bfloat16`.
+#[cfg(feature = "worker")]
+fn half_format(typ: &str) -> half::Format {
+    if typ == "bfloat16" {
+        half::BFLOAT16
+    } else {
+        half::FLOAT16
+    }
 }
 
 /// Reads the one-key object a sum, an option or an enum travels as.
@@ -721,6 +732,14 @@ fn decode_field(fm: &mut FieldMap, sf: &SchemaField, v: &Value) -> Result<(), St
                 name,
                 f64::from_bits(u64::from_le_bytes(b.try_into().unwrap())),
             );
+        }
+        "float16" | "bfloat16" => {
+            let s = v.as_str().ok_or("a 16-bit float must be hex")?;
+            let b = hex::decode(s).map_err(|e| e.to_string())?;
+            let bits: [u8; 2] = b
+                .try_into()
+                .map_err(|_| format!("{}: expected 2 bytes", sf.typ))?;
+            fm.set_f32(name, half_format(&sf.typ).decode(u16::from_le_bytes(bits)));
         }
         "bool" => fm.set_bool(name, v.as_bool().ok_or("bool")?),
         "string" => fm.set_string(name, v.as_str().ok_or("string")?.to_string()),
@@ -890,6 +909,7 @@ fn decode_list(fm: &mut FieldMap, sf: &SchemaField, elem: &str, v: &Value) -> Re
         "int128" => pack!(ListI128, I128),
         "float32" => pack!(ListF32, F32),
         "float64" => pack!(ListF64, F64),
+        "float16" | "bfloat16" => pack!(ListF32, F32),
         "bool" => pack!(ListBool, Bool),
         "string" => pack!(ListString, Str),
         "bytes" => pack!(ListBytes, Bytes),
@@ -1078,6 +1098,15 @@ fn encode_field(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
                 Err("type mismatch f64".into())
             }
         }
+        "float16" | "bfloat16" => {
+            if let FieldValue::F32(v) = fv {
+                Ok(json!(hex::encode(
+                    half_format(&sf.typ).encode(*v).to_le_bytes()
+                )))
+            } else {
+                Err(format!("type mismatch {}", sf.typ))
+            }
+        }
         "bool" => {
             if let FieldValue::Bool(v) = fv {
                 Ok(json!(v))
@@ -1212,6 +1241,7 @@ fn encode_list(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, S
         "int128" => unpack!(ListI128, I128),
         "float32" => unpack!(ListF32, F32),
         "float64" => unpack!(ListF64, F64),
+        "float16" | "bfloat16" => unpack!(ListF32, F32),
         "bool" => unpack!(ListBool, Bool),
         "string" => unpack!(ListString, Str),
         "bytes" => unpack!(ListBytes, Bytes),

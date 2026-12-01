@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/chengxilo/serify/internal/half"
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
 )
@@ -87,7 +88,7 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 		}
 		return v.Str, nil
 
-	case kind.Float32, kind.Float64:
+	case kind.Float32, kind.Float64, kind.Float16, kind.BFloat16:
 		return decodeFloat(ft.Base, v)
 
 	case kind.Bool:
@@ -222,6 +223,8 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 	return nil, valueErr(v, "cannot write a value of %s yet", ft.label())
 }
 
+var halfFormats = map[string]half.Format{kind.Float16: half.Float16, kind.BFloat16: half.BFloat16}
+
 var smallIntRange = map[string][2]int64{
 	kind.Uint8:  {0, math.MaxUint8},
 	kind.Uint16: {0, math.MaxUint16},
@@ -261,6 +264,12 @@ func decodeFloat(base string, v *idl.Value) (float64, error) {
 	}
 	if base == kind.Float32 && !math.IsInf(f, 0) && math.IsInf(float64(float32(f)), 0) {
 		return 0, valueErr(v, "value %v out of range for float32", f)
+	}
+	if h, ok := halfFormats[base]; ok {
+		rounded := h.ToFloat64(h.FromFloat64(f))
+		if !math.IsInf(f, 0) && math.IsInf(rounded, 0) {
+			return 0, valueErr(v, "value %v out of range for %s", f, base)
+		}
 	}
 	return f, nil
 }
@@ -332,7 +341,7 @@ func checkRefinement(ft FieldType, r *idl.Refinement, v any) error {
 		if b := asBigInt(v); !r.ContainsInt(b) {
 			return fmt.Errorf("value %s is outside %s", b, declared)
 		}
-	case kind.Float32, kind.Float64:
+	case kind.Float32, kind.Float64, kind.Float16, kind.BFloat16:
 		if f := v.(float64); r.Finite && (math.IsNaN(f) || math.IsInf(f, 0)) {
 			return fmt.Errorf("value %v is not finite, as %s requires", f, declared)
 		}
