@@ -53,6 +53,18 @@ public final class VectorsCheck {
             k.get("unsupported").forEach(n -> want.add(n.asText()));
             failures += report(got.equals(want), k.get("name").asText(), got);
         }
+        // The vectors of kinds only some libraries implement; this one implements
+        // them all.
+        for (JsonNode v : mapper.readTree(new File(new File(args[0]).getParentFile(), "partial/vectors.json"))) {
+            var schema = WorkerLib.parseSchemaNode(v.get("schema"), "");
+            var name = v.get("name").asText();
+            var kinds = WorkerLib.unsupportedKinds(schema);
+            failures += report(kinds.isEmpty(), name + " (partial) needs no unsupported kind", kinds);
+            var out = WorkerLib.encodeValue(schema, WorkerLib.decodeValue(schema, v.get("data")), mapper);
+            var ok = mapper.readTree(mapper.writeValueAsString(out)).equals(v.get("data"));
+            failures += report(ok, name + " (partial) round-trips", out);
+        }
+
         // An option travels as the sum none | some(T) and an enum as {arm: null};
         // the bare v3 forms fail.
         var tagged = WorkerLib.parseSchemaNode(mapper.readTree(

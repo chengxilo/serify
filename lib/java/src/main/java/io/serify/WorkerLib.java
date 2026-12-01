@@ -805,6 +805,23 @@ public final class WorkerLib {
             case "bool"   -> fm.setBool(name, el.booleanValue());
             case "string" -> fm.setString(name, el.asText());
             case "bytes"  -> fm.setBytes(name, hexToBytes(el.asText()));
+            // int: a decimal string of any size, held as the BigInteger a
+            // uint128 is.
+            case "int" -> {
+                var text = el.asText();
+                if (!el.isTextual() || !text.matches("-?[0-9]+"))
+                    throw new IllegalArgumentException("int must be a decimal string, got " + el);
+                fm.setBig(name, new BigInteger(text));
+            }
+            // bits: a string of 0 and 1, held as the List<Boolean> a list<bool> is.
+            case "bits" -> {
+                var text = el.asText();
+                if (!el.isTextual() || !text.matches("[01]*"))
+                    throw new IllegalArgumentException("bits must be a string of 0 and 1, got " + el);
+                var bits = new ArrayList<Object>(text.length());
+                for (var c : text.toCharArray()) bits.add(c == '1');
+                fm.raw().put(name, bits);
+            }
             case "struct" -> fm.setStruct(name, decodeFieldMap(el, sf.fields));
             default -> {
                 if (type.startsWith("list<"))    { decodeList(fm, sf, type.substring(5, type.length()-1), el); }
@@ -875,7 +892,7 @@ public final class WorkerLib {
     private static final Set<String> LIST_ELEMS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128",
-        "float32", "float64", "bool", "string", "bytes",
+        "float32", "float64", "bool", "string", "bytes", "int", "bits",
         "struct");
 
     /**
@@ -936,7 +953,7 @@ public final class WorkerLib {
     private static final Set<String> KINDS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum");
+        "enum", "sum", "int", "bits");
 
     /** Splits on every comma not nested inside {@code <>} or {@code []}. */
     private static List<String> splitTopLevel(String s) {
@@ -995,67 +1012,33 @@ public final class WorkerLib {
         return new String[]{"", inner.trim()};
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * Decodes every value through {@link #decodeField}, so a map supports exactly
+     * the value types a bare field does.
+     */
     private static Map<String, Object> decodeMap(String valType,
             List<SchemaField> nestedSchema, JsonNode el) {
+        var valSf = new SchemaField("v", valType, nestedSchema, Map.of());
         var m = new LinkedHashMap<String, Object>();
         var it = el.fields();
         while (it.hasNext()) {
             var kv = it.next();
-            m.put(kv.getKey(), switch (valType) {
-                case "struct" -> decodeFieldMap(kv.getValue(), nestedSchema);
-                case "uint8", "int8" -> (byte) kv.getValue().asInt();
-                case "uint16", "int16" -> (short) kv.getValue().asInt();
-                case "uint32" -> (int) kv.getValue().asLong();
-                case "int32" -> kv.getValue().asInt();
-                case "bool" -> kv.getValue().asBoolean();
-                case "string" -> kv.getValue().asText();
-                case "uint64" -> Long.parseUnsignedLong(kv.getValue().asText());
-                case "int64" -> Long.parseLong(kv.getValue().asText());
-                case "uint128", "int128" -> new BigInteger(kv.getValue().asText());
-                case "float32" -> {
-                    byte[] b = hexToBytes(kv.getValue().asText());
-                    yield ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getFloat();
-                }
-                case "float64" -> {
-                    byte[] b = hexToBytes(kv.getValue().asText());
-                    yield ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getDouble();
-                }
-                case "bytes" -> hexToBytes(kv.getValue().asText());
-                default -> (Object) kv.getValue();
-            });
+            var tmp = new FieldMap();
+            decodeField(tmp, valSf, kv.getValue());
+            m.put(kv.getKey(), tmp.raw().get("v"));
         }
         return m;
     }
 
+    /** Inverse of {@link #decodeMap}: every value goes back out through {@link #encodeField}. */
     @SuppressWarnings("unchecked")
     private static JsonNode encodeMap(SchemaField sf, String valType, Object v, ObjectMapper mapper) {
+        var valSf = new SchemaField("v", valType, sf.fields, Map.of());
         var src = (Map<String, Object>) v;
         var an = mapper.createObjectNode();
         var keys = new ArrayList<>(src.keySet());
         Collections.sort(keys);
-        for (var k : keys) {
-            var item = src.get(k);
-            an.set(k, switch (valType) {
-                case "struct" -> encodeFieldMap((FieldMap) item, sf.fields, mapper);
-                case "uint8" -> new IntNode(Byte.toUnsignedInt((Byte) item));
-                case "uint16" -> new IntNode(Short.toUnsignedInt((Short) item));
-                case "uint32" -> new LongNode(Integer.toUnsignedLong(((Number) item).intValue()));
-                case "uint64" -> new TextNode(Long.toUnsignedString((Long) item));
-                case "int64" -> new TextNode(Long.toString((Long) item));
-                case "uint128", "int128" -> new TextNode(((BigInteger) item).toString());
-                case "float32" -> {
-                    var bb = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
-                    bb.putFloat((Float) item); yield new TextNode(bytesToHex(bb.array()));
-                }
-                case "float64" -> {
-                    var bb = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
-                    bb.putDouble((Double) item); yield new TextNode(bytesToHex(bb.array()));
-                }
-                case "bytes" -> new TextNode(bytesToHex((byte[]) item));
-                default -> mapper.valueToTree(item);
-            });
-        }
+        for (var k : keys) an.set(k, encodeField(valSf, src.get(k), mapper));
         return an;
     }
 
@@ -1097,7 +1080,12 @@ public final class WorkerLib {
             case "uint32" -> new LongNode(Integer.toUnsignedLong((Integer) v));
             case "uint64" -> new TextNode(Long.toUnsignedString((Long) v));
             case "int64" -> new TextNode(Long.toString((Long) v));
-            case "uint128", "int128" -> new TextNode(((BigInteger) v).toString());
+            case "uint128", "int128", "int" -> new TextNode(((BigInteger) v).toString());
+            case "bits" -> {
+                var sb = new StringBuilder();
+                for (var b : (List<?>) v) sb.append((Boolean) b ? '1' : '0');
+                yield new TextNode(sb.toString());
+            }
             case "float32" -> {
                 var bb = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
                 bb.putFloat((Float) v); yield new TextNode(bytesToHex(bb.array()));
