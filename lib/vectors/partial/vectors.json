@@ -154,6 +154,222 @@
     }
   },
   {
+    "name": "collections/full",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "s",
+          "type": "set\u003cuint32\u003e"
+        },
+        {
+          "name": "b",
+          "type": "bag\u003cstring\u003e"
+        },
+        {
+          "name": "o",
+          "type": "omap\u003cstring,uint64\u003e",
+          "key_type": "string",
+          "key": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sp",
+          "type": "set\u003cstruct\u003e",
+          "fields": [
+            {
+              "name": "x",
+              "type": "int32"
+            },
+            {
+              "name": "y",
+              "type": "int32"
+            }
+          ]
+        },
+        {
+          "name": "op",
+          "type": "omap\u003cuint8,struct\u003e",
+          "fields": [
+            {
+              "name": "x",
+              "type": "int32"
+            },
+            {
+              "name": "y",
+              "type": "int32"
+            }
+          ],
+          "key_type": "uint8",
+          "key": {
+            "type": "uint8"
+          }
+        },
+        {
+          "name": "pm",
+          "type": "map\u003cstruct,string\u003e",
+          "key_type": "struct",
+          "key": {
+            "type": "struct",
+            "fields": [
+              {
+                "name": "x",
+                "type": "int32"
+              },
+              {
+                "name": "y",
+                "type": "int32"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "data": {
+      "b": [
+        "a",
+        "a",
+        "b"
+      ],
+      "o": [
+        [
+          "z",
+          "1"
+        ],
+        [
+          "a",
+          "18446744073709551615"
+        ]
+      ],
+      "op": [
+        [
+          2,
+          {
+            "x": 0,
+            "y": 0
+          }
+        ],
+        [
+          1,
+          {
+            "x": -1,
+            "y": 1
+          }
+        ]
+      ],
+      "pm": [
+        [
+          {
+            "x": 1,
+            "y": 2
+          },
+          "a"
+        ],
+        [
+          {
+            "x": 0,
+            "y": 0
+          },
+          "o"
+        ]
+      ],
+      "s": [
+        3,
+        1,
+        2
+      ],
+      "sp": [
+        {
+          "x": 1,
+          "y": 2
+        }
+      ]
+    }
+  },
+  {
+    "name": "collections/empty",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "s",
+          "type": "set\u003cuint32\u003e"
+        },
+        {
+          "name": "b",
+          "type": "bag\u003cstring\u003e"
+        },
+        {
+          "name": "o",
+          "type": "omap\u003cstring,uint64\u003e",
+          "key_type": "string",
+          "key": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sp",
+          "type": "set\u003cstruct\u003e",
+          "fields": [
+            {
+              "name": "x",
+              "type": "int32"
+            },
+            {
+              "name": "y",
+              "type": "int32"
+            }
+          ]
+        },
+        {
+          "name": "op",
+          "type": "omap\u003cuint8,struct\u003e",
+          "fields": [
+            {
+              "name": "x",
+              "type": "int32"
+            },
+            {
+              "name": "y",
+              "type": "int32"
+            }
+          ],
+          "key_type": "uint8",
+          "key": {
+            "type": "uint8"
+          }
+        },
+        {
+          "name": "pm",
+          "type": "map\u003cstruct,string\u003e",
+          "key_type": "struct",
+          "key": {
+            "type": "struct",
+            "fields": [
+              {
+                "name": "x",
+                "type": "int32"
+              },
+              {
+                "name": "y",
+                "type": "int32"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "data": {
+      "b": [],
+      "o": [],
+      "op": [],
+      "pm": [],
+      "s": [],
+      "sp": []
+    }
+  },
+  {
     "name": "half/values",
     "schema": {
       "type": "struct",

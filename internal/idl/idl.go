@@ -82,6 +82,9 @@ const (
 	Option
 	Map
 	Named
+	Set  // lists of distinct elements, order free
+	Bag  // lists, order free
+	OMap // maps whose entry order is part of the value
 )
 
 // Type is a type expression.
@@ -90,8 +93,8 @@ type Type struct {
 	Kind   TypeKind
 	Scalar string      // Scalar: one of kind.Scalars
 	Name   string      // Named: the declaration referred to
-	Elem   *Type       // List and Option: the element; Map: the value
-	Key    *Type       // Map: the key
+	Elem   *Type       // List, Option, Set and Bag: the element; Map and OMap: the value
+	Key    *Type       // Map and OMap: the key
 	Refine *Refinement // nil when the expression is not refined
 }
 

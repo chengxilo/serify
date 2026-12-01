@@ -177,6 +177,7 @@ func Run(
 		opts:    opts,
 		refLang: cases.ReferenceLanguage,
 	}
+	r.root = cases.Root
 	r.record = cases.Root.Base == kind.Struct
 	r.fieldNames = make([]string, len(cases.Root.Fields))
 	r.floatFields = make(map[string]bool)
@@ -228,12 +229,14 @@ type runner struct {
 	// field. fieldNames orders that comparison. floatFields carry their value as
 	// IEEE-754 hex on the wire, where DataDiff treats any two NaN encodings as
 	// equal (see cmp.DataDiff).
+	root        conf.FieldType
 	record      bool
 	fieldNames  []string
 	floatFields map[string]bool
 }
 
 func (r *runner) dataDiff(expected, got any) string {
+	expected, got = canonical(expected, r.root), canonical(got, r.root)
 	if !r.record {
 		return cmp.ValueDiff(expected, got)
 	}

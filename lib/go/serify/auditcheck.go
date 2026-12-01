@@ -157,6 +157,15 @@ func cloneValue(v any) any {
 		return out
 	case Some:
 		return Some{Value: cloneValue(x.Value)}
+	case []Entry:
+		if x == nil {
+			return x // typed nil: see the note on valuesEqual
+		}
+		out := make([]Entry, len(x))
+		for i, e := range x {
+			out[i] = Entry{Key: cloneValue(e.Key), Value: cloneValue(e.Value)}
+		}
+		return out
 	case *Variant:
 		// A sum payload is aliasing-capable (bytes, string, nested struct), so
 		// the snapshot needs its own copy or a mutation would show up in both.

@@ -340,17 +340,7 @@ func (s *Schema) checkShapes() error {
 	for _, d := range s.order {
 		err := d.types(func(t *Type) error {
 			if t.Refine != nil {
-				if err := s.checkRefinement(t); err != nil {
-					return err
-				}
-			}
-			switch t.Kind {
-			case Map:
-				u, kd := s.Underlying(t.Key)
-				if (u == nil || u.Kind != Scalar) && (kd == nil || !kd.Unit()) {
-					return errorf(t.Key.Pos, "a map key must be a scalar or a sum whose arms carry nothing; "+
-						"other key types arrive in stage 2")
-				}
+				return s.checkRefinement(t)
 			}
 			return nil
 		})
@@ -379,6 +369,12 @@ func (s *Schema) checkRefinement(t *Type) error {
 		what = "list"
 	case Map:
 		what = "map"
+	case Set:
+		what = "set"
+	case Bag:
+		what = "bag"
+	case OMap:
+		what = "omap"
 	}
 	if r.Pattern != nil && what != kind.String {
 		return errorf(r.Pos, "a pattern constrains a string, not %s", what)
@@ -399,7 +395,7 @@ func (s *Schema) checkRefinement(t *Type) error {
 	case intBounds[what][1] != nil:
 		return checkRanges(r, what, intBounds[what][0], intBounds[what][1])
 	default:
-		// The length of a string, bytes, bits, list or map.
+		// The length of a string, bytes, bits, list, set, bag, map or omap.
 		return checkRanges(r, what+" length", big.NewInt(0), big.NewInt(math.MaxInt32))
 	}
 	return nil

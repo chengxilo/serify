@@ -47,6 +47,11 @@ const (
 	// Sum is a native sum type (tagged union): sum<name: T, …>. A value is
 	// exactly one variant — its tag plus typed payload (see conf.Variant).
 	Sum = "sum"
+	// Set holds distinct elements and Bag any, both order free; an OMap is a
+	// map whose entry order is part of the value.
+	Set  = "set"
+	Bag  = "bag"
+	OMap = "omap"
 )
 
 // Scalars lists every scalar kind, in declaration order.
@@ -60,7 +65,7 @@ var Scalars = []string{
 
 // AllBases lists every base kind a schema field can have (scalars + struct +
 // the composite bases).
-var AllBases = slices.Concat(Scalars, []string{Struct, Optional, List, Array, Map, Enum, Sum})
+var AllBases = slices.Concat(Scalars, []string{Struct, Optional, List, Array, Map, Enum, Sum, Set, Bag, OMap})
 
 // SplitTopLevel splits s on every comma that is not nested inside <> or [],
 // leaving each part untrimmed. A parameterized type's arguments may themselves

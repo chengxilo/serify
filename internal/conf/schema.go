@@ -51,21 +51,25 @@ func loadSchema(dir string) (*idl.Schema, error) {
 	return idl.ParseFiles(paths...)
 }
 
+var oneParamBase = map[idl.TypeKind]string{
+	idl.List: kind.List, idl.Option: kind.Optional, idl.Set: kind.Set, idl.Bag: kind.Bag,
+}
+
 func lower(s *idl.Schema, t *idl.Type) FieldType {
 	var ft FieldType
 	switch t.Kind {
 	case idl.Scalar:
 		ft = FieldType{Base: t.Scalar}
-	case idl.List, idl.Option:
+	case idl.List, idl.Option, idl.Set, idl.Bag:
 		elem := lower(s, t.Elem)
-		base := kind.List
-		if t.Kind == idl.Option {
-			base = kind.Optional
-		}
-		ft = FieldType{Base: base, Elem: &elem}
-	case idl.Map:
+		ft = FieldType{Base: oneParamBase[t.Kind], Elem: &elem}
+	case idl.Map, idl.OMap:
 		key, val := lower(s, t.Key), lower(s, t.Elem)
-		ft = FieldType{Base: kind.Map, Key: &key, Elem: &val}
+		base := kind.Map
+		if t.Kind == idl.OMap {
+			base = kind.OMap
+		}
+		ft = FieldType{Base: base, Key: &key, Elem: &val}
 	case idl.Named:
 		ft = lowerDecl(s, s.Lookup(t.Name))
 	}

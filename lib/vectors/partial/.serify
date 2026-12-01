@@ -40,3 +40,16 @@ test Half {
     oh: 1.5, mb: { "a": 0.5 } }
   case specials = { h: nan, b: -inf, hs: [inf], bs: [nan], oh: null, mb: {} }
 }
+
+type Point = { x: int32, y: int32 }
+type Collections = {
+  s: set<uint32>, b: bag<string>, o: omap<string, uint64>,
+  sp: set<Point>, op: omap<uint8, Point>, pm: map<Point, string>,
+}
+test Collections {
+  formats: wire(bytes)
+  case full = { s: [3, 1, 2], b: ["a", "a", "b"], o: { "z": 1, "a": 18446744073709551615 },
+    sp: [{ x: 1, y: 2 }], op: { 2: { x: 0, y: 0 }, 1: { x: -1, y: 1 } },
+    pm: { { x: 1, y: 2 }: "a", { x: 0, y: 0 }: "o" } }
+  case empty = { s: [], b: [], o: {}, sp: [], op: {}, pm: {} }
+}

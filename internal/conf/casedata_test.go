@@ -140,6 +140,33 @@ func TestCaseData_NestedOption(t *testing.T) {
 	assert.Equal(t, Some{Value: 6}, data["alias"])
 }
 
+// A set rejects a repeated element and a bag does not; an omap keeps its
+// entries' order; a map with a record key holds its entries as a list.
+func TestCaseData_SetBagOMap(t *testing.T) {
+	data, err := loadOneCase(t,
+		"s: set<uint8>, b: bag<uint8>, o: omap<string, uint8>, m: map<P, bool>, sized: set<string>[..2]",
+		`s: [3, 1], b: [1, 1], o: { "z": 1, "a": 2 }, m: { { x: 1 }: true }, sized: ["a"]`,
+		"type P = { x: uint8 }")
+	require.NoError(t, err)
+	assert.Equal(t, []any{3, 1}, data["s"])
+	assert.Equal(t, []any{1, 1}, data["b"])
+	assert.Equal(t, []Entry{{"z", 1}, {"a", 2}}, data["o"])
+	assert.Equal(t, []Entry{{map[string]any{"x": 1}, true}}, data["m"])
+
+	for _, tc := range []struct{ fields, value, want string }{
+		{"s: set<uint8>", "s: [1, 1]", "a set holds each element once"},
+		{"o: omap<string, uint8>", `o: { "a": 1, "a": 2 }`, "this key appears twice"},
+		{"m: map<P, bool>", "m: { { x: 1 }: true, { x: 1 }: false }", "this key appears twice"},
+		{"s: set<string>[..1]", `s: ["a", "b"]`, "2 elements, outside set<string>[..1]"},
+		{"o: omap<string, uint8>[1..]", "o: {}", "0 entries, outside omap<string,uint8>[1..]"},
+	} {
+		_, err := loadOneCase(t, tc.fields, tc.value, "type P = { x: uint8 }")
+		if assert.Error(t, err, "%s = %s", tc.fields, tc.value) {
+			assert.Contains(t, err.Error(), tc.want, "%s = %s", tc.fields, tc.value)
+		}
+	}
+}
+
 // int has no range of its own, and bits are a string of 0 and 1, refined by
 // their count.
 func TestCaseData_IntAndBits(t *testing.T) {

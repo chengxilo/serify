@@ -283,6 +283,9 @@ pub enum FieldValue {
     ListInt(Vec<Int>),
     /// A `list<bits>`; a `bits` is a `ListBool`, as a `list<bool>` is.
     ListBits(Vec<Vec<bool>>),
+    /// An omap's entries, or a map's whose key no JSON object can carry (a
+    /// record, say), in order.
+    Entries(Vec<(FieldValue, FieldValue)>),
     /// The present value of an option whose element is itself an option, so
     /// that some(none) stays apart from none. Every other option holds its
     /// value bare.
@@ -462,6 +465,9 @@ pub struct SchemaField {
     pub fields: Vec<SchemaField>, // nested schema for struct / list<struct> / optional<struct>
     pub variants: Vec<SchemaVariant>, // for sum<...>
     pub tags: HashMap<String, String>,
+    /// The key's own schema, for a map or an omap that travels as a list of
+    /// [key, value] entries.
+    pub key: Option<Box<SchemaField>>,
 }
 
 /// One arm of a sum: a tag and its payload schema (None for a unit variant).
@@ -499,6 +505,10 @@ fn parse_schema_node(f: &Value, name: &str) -> SchemaField {
         .as_array()
         .map(|a| parse_schema_variants(a))
         .unwrap_or_default();
+    let key = f
+        .get("key")
+        .filter(|k| !k.is_null())
+        .map(|k| Box::new(parse_schema_node(k, "")));
     let tags = f["tags"]
         .as_object()
         .map(|o| {
@@ -513,6 +523,7 @@ fn parse_schema_node(f: &Value, name: &str) -> SchemaField {
         fields,
         variants,
         tags,
+        key,
     }
 }
 
@@ -538,7 +549,7 @@ fn parse_schema_variants(arr: &[Value]) -> Vec<SchemaVariant> {
 const KINDS: &[&str] = &[
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum", "int", "bits", "float16", "bfloat16",
+    "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
 ];
 
 /// Splits on every comma not nested inside `<>` or `[]`.
@@ -597,6 +608,9 @@ fn unsupported_kinds(schema: &SchemaField) -> Vec<String> {
                 field(p, missing);
             }
         }
+        if let Some(k) = &sf.key {
+            field(k, missing);
+        }
     }
     let mut missing = std::collections::BTreeSet::new();
     field(schema, &mut missing);
@@ -605,9 +619,72 @@ fn unsupported_kinds(schema: &SchemaField) -> Vec<String> {
 
 // decode_field_map / encode_field_map
 
+/// Decodes a map or an omap that travels as [key, value] entries, in their
+/// order: an omap's order is part of its value, and a map with keys no JSON
+/// object can carry has no HashMap to hold them.
+#[cfg(feature = "worker")]
+fn decode_entries(fm: &mut FieldMap, sf: &SchemaField, v: &Value) -> Result<(), String> {
+    let pairs = v
+        .as_array()
+        .ok_or_else(|| format!("{}: expected a list of [key, value] entries", sf.typ))?;
+    let (key_sf, val_sf) = entry_schemas(sf);
+    let mut out = Vec::with_capacity(pairs.len());
+    for (i, pair) in pairs.iter().enumerate() {
+        let [k, val] = pair.as_array().map(Vec::as_slice).unwrap_or_default() else {
+            return Err(format!(
+                "[{i}]: an entry is a [key, value] pair, got {pair}"
+            ));
+        };
+        let mut tmp = FieldMap::new();
+        decode_field(&mut tmp, &key_sf, k).map_err(|e| format!("[{i}] key: {e}"))?;
+        decode_field(&mut tmp, &val_sf, val).map_err(|e| format!("[{i}] value: {e}"))?;
+        out.push((
+            tmp.fields.remove("k").expect("decode_field sets its field"),
+            tmp.fields.remove("v").expect("decode_field sets its field"),
+        ));
+    }
+    fm.fields.insert(sf.name.clone(), FieldValue::Entries(out));
+    Ok(())
+}
+
+/// The inverse of [`decode_entries`].
+#[cfg(feature = "worker")]
+fn encode_entries(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
+    let FieldValue::Entries(entries) = fv else {
+        return Err(format!("type mismatch {}", sf.typ));
+    };
+    let (key_sf, val_sf) = entry_schemas(sf);
+    let out: Result<Vec<_>, String> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, (k, v))| {
+            Ok(json!([
+                encode_field(&key_sf, k).map_err(|e| format!("[{i}] key: {e}"))?,
+                encode_field(&val_sf, v).map_err(|e| format!("[{i}] value: {e}"))?,
+            ]))
+        })
+        .collect();
+    Ok(Value::Array(out?))
+}
+
+/// The schemas of an entry's key and value, named "k" and "v".
+#[cfg(feature = "worker")]
+fn entry_schemas(sf: &SchemaField) -> (SchemaField, SchemaField) {
+    let mut key_sf = (**sf.key.as_ref().expect("an entry list has a key schema")).clone();
+    key_sf.name = "k".into();
+    let val_sf = SchemaField {
+        name: "v".into(),
+        typ: map_value_type(&sf.typ).to_string(),
+        fields: sf.fields.clone(),
+        ..Default::default()
+    };
+    (key_sf, val_sf)
+}
+
 #[cfg(feature = "worker")]
 fn map_value_type(typ: &str) -> &str {
-    let inner = &typ[4..typ.len() - 1]; // strip "map<" and ">"
+    let open = typ.find('<').expect("a map type has parameters"); // "map<" or "omap<"
+    let inner = &typ[open + 1..typ.len() - 1];
     let mut depth = 0i32;
     for (i, c) in inner.char_indices() {
         match c {
@@ -771,6 +848,12 @@ fn decode_field(fm: &mut FieldMap, sf: &SchemaField, v: &Value) -> Result<(), St
             let elem = &typ[5..typ.len() - 1];
             decode_list(fm, sf, elem, v)?;
         }
+        // Held as the list it travels as; the order is the runner's to ignore.
+        typ if typ.starts_with("set<") || typ.starts_with("bag<") => {
+            let elem = &typ[4..typ.len() - 1];
+            decode_list(fm, sf, elem, v)?;
+        }
+        _ if sf.key.is_some() => decode_entries(fm, sf, v)?,
         typ if typ.starts_with("optional<") => {
             let elem = &typ[9..typ.len() - 1];
             decode_optional(fm, sf, elem, v)?;
@@ -1156,6 +1239,11 @@ fn encode_field(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
             let elem = &typ[5..typ.len() - 1];
             encode_list(sf, elem, fv)
         }
+        typ if typ.starts_with("set<") || typ.starts_with("bag<") => {
+            let elem = &typ[4..typ.len() - 1];
+            encode_list(sf, elem, fv)
+        }
+        _ if sf.key.is_some() => encode_entries(sf, fv),
         typ if typ.starts_with("optional<") => {
             let elem = &typ[9..typ.len() - 1];
             encode_optional(sf, elem, fv)

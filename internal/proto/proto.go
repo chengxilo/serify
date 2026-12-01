@@ -74,10 +74,13 @@ type BindRequest struct {
 // Name, of the type under test. Nested struct fields are carried in Fields; Tags
 // holds arbitrary metadata.
 type SchemaField struct {
-	Name     string            `json:"name,omitempty"`
-	Type     string            `json:"type"`
-	Fields   []SchemaField     `json:"fields,omitempty"`   // nested schema for struct / map<K,struct>
-	KeyType  string            `json:"key_type,omitempty"` // map key type, e.g. "string"
+	Name    string        `json:"name,omitempty"`
+	Type    string        `json:"type"`
+	Fields  []SchemaField `json:"fields,omitempty"`   // nested schema for struct / map<K,struct>
+	KeyType string        `json:"key_type,omitempty"` // map key type, e.g. "string"
+	// Key is the key's own schema, for a map or an omap that travels as a list
+	// of [key, value] entries (see conf.PairKeyed).
+	Key      *SchemaField      `json:"key,omitempty"`
 	Variants []SchemaVariant   `json:"variants,omitempty"` // for sum<...>
 	Tags     map[string]string `json:"tags,omitempty"`
 }
@@ -342,7 +345,7 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		}
 		return map[string]any{tagSome: enc}, nil
 
-	case kind.List, kind.Array:
+	case kind.List, kind.Array, kind.Set, kind.Bag:
 		arr, ok := v.([]any)
 		if !ok {
 			return nil, fmt.Errorf("expected %s, got %T", ft.Base, v)
@@ -360,7 +363,10 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		}
 		return out, nil
 
-	case kind.Map:
+	case kind.Map, kind.OMap:
+		if conf.PairKeyed(ft) {
+			return encodeEntries(v, ft)
+		}
 		obj, ok := v.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("expected object for map, got %T", v)
@@ -415,6 +421,28 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 	}
 }
 
+// encodeEntries encodes a map or an omap held as a list of entries: a JSON
+// array of [key, value] pairs, in the entries' order.
+func encodeEntries(v any, ft conf.FieldType) (any, error) {
+	entries, ok := v.([]conf.Entry)
+	if !ok {
+		return nil, fmt.Errorf("expected []conf.Entry for %s, got %T", ft.Base, v)
+	}
+	out := make([]any, len(entries))
+	for i, e := range entries {
+		k, err := encodeValue(e.Key, *ft.Key)
+		if err != nil {
+			return nil, fmt.Errorf("[%d] key: %w", i, err)
+		}
+		val, err := encodeValue(e.Value, *ft.Elem)
+		if err != nil {
+			return nil, fmt.Errorf("[%d] value: %w", i, err)
+		}
+		out[i] = []any{k, val}
+	}
+	return out, nil
+}
+
 // encodeBytes turns a bytes value into the wire hex string. conf decodes a hex
 // literal to its hex digits and a list literal to a list of ints.
 func encodeBytes(v any) (any, error) {
@@ -460,7 +488,7 @@ func schemaFieldOfType(name string, ft conf.FieldType) SchemaField {
 	switch ft.Base {
 	case kind.Struct:
 		sf.Fields = SchemaFields(ft.Fields)
-	case kind.List, kind.Array, kind.Optional:
+	case kind.List, kind.Array, kind.Optional, kind.Set, kind.Bag:
 		elem := ft.Elem
 		for elem.Base == kind.Optional {
 			elem = elem.Elem
@@ -468,8 +496,12 @@ func schemaFieldOfType(name string, ft conf.FieldType) SchemaField {
 		if elem.Base == kind.Struct {
 			sf.Fields = SchemaFields(elem.Fields)
 		}
-	case kind.Map:
+	case kind.Map, kind.OMap:
 		sf.KeyType = ft.Key.String()
+		if conf.PairKeyed(ft) {
+			key := schemaFieldOfType("", *ft.Key)
+			sf.Key = &key
+		}
 		if ft.Elem.Base == kind.Struct {
 			sf.Fields = SchemaFields(ft.Elem.Fields)
 		}
