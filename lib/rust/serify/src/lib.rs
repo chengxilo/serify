@@ -38,6 +38,11 @@ pub trait SerifyModel: Sized {
 /// reads and writes a nested struct, on an enum a variant. There is no blanket
 /// impl — one for `T: SerifyModel` would collide with the enum derive's own.
 pub trait SerifyField: Sized {
+    /// Whether the type is itself an `Option`. An `Option` of one holds its
+    /// present value as a `FieldValue::Some`, so that some(none) stays apart
+    /// from none.
+    const IS_OPTION: bool = false;
+
     fn serify_read(fm: &FieldMap, key: &str) -> Result<Self, String>;
     fn serify_write(&self, fm: &mut FieldMap, key: &str);
 }
@@ -146,8 +151,15 @@ serify_scalar! {
 /// newtype writes itself straight in, a product type nests — and an enclosing
 /// `Option` must not re-decide it.
 impl<T: SerifyField> SerifyField for Option<T> {
+    const IS_OPTION: bool = true;
+
     fn serify_read(fm: &FieldMap, key: &str) -> Result<Self, String> {
         match fm.fields.get(key) {
+            Some(FieldValue::Some(inner)) if T::IS_OPTION => {
+                let mut bare = FieldMap::new();
+                bare.fields.insert(key.into(), (**inner).clone());
+                Ok(Some(T::serify_read(&bare, key)?))
+            }
             // Absent, and the three spellings of "present but null".
             None
             | Some(FieldValue::Null)
@@ -173,6 +185,13 @@ impl<T: SerifyField> SerifyField for Option<T> {
     fn serify_write(&self, fm: &mut FieldMap, key: &str) {
         match self {
             None => fm.set_null(key),
+            Some(v) if T::IS_OPTION => {
+                let mut bare = FieldMap::new();
+                v.serify_write(&mut bare, key);
+                let inner = bare.fields.remove(key).expect("serify_write sets its key");
+                fm.fields
+                    .insert(key.into(), FieldValue::Some(Box::new(inner)));
+            }
             Some(v) => v.serify_write(fm, key),
         }
     }
@@ -263,6 +282,10 @@ pub enum FieldValue {
     ListInt(Vec<Int>),
     /// A `list<bits>`; a `bits` is a `ListBool`, as a `list<bool>` is.
     ListBits(Vec<Vec<bool>>),
+    /// The present value of an option whose element is itself an option, so
+    /// that some(none) stays apart from none. Every other option holds its
+    /// value bare.
+    Some(Box<FieldValue>),
     OptionalString(Option<String>),
     Struct(Box<FieldMap>),
     OptionalStruct(Option<Box<FieldMap>>),
@@ -899,6 +922,23 @@ fn decode_optional(
     if !matches!(tag, "none" | "some") {
         return Err(format!("an option is none or some, not {tag}"));
     }
+    if tag == "some" && elem.starts_with("optional<") {
+        let inner_sf = SchemaField {
+            name: sf.name.clone(),
+            typ: elem.to_string(),
+            fields: sf.fields.clone(),
+            ..Default::default()
+        };
+        let mut tmp = FieldMap::new();
+        decode_field(&mut tmp, &inner_sf, v)?;
+        let inner = tmp
+            .fields
+            .remove(&sf.name)
+            .expect("decode_field sets its field");
+        fm.fields
+            .insert(sf.name.clone(), FieldValue::Some(Box::new(inner)));
+        return Ok(());
+    }
     if tag == "none" {
         if !v.is_null() {
             return Err(format!("option none carries {v}, not null"));
@@ -1221,6 +1261,15 @@ fn encode_optional(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Valu
             };
         }
         FieldValue::Null => return Ok(none),
+        FieldValue::Some(inner) => {
+            let inner_sf = SchemaField {
+                name: sf.name.clone(),
+                typ: elem.to_string(),
+                fields: sf.fields.clone(),
+                ..Default::default()
+            };
+            return Ok(some(encode_field(&inner_sf, inner)?));
+        }
         _ => {}
     }
     // A present optional<T> encodes exactly as its T does.
@@ -1975,6 +2024,25 @@ mod tests {
             let back =
                 encode_value(&schema, &root).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
             assert_eq!(back, v["data"], "{name} did not round-trip");
+        }
+    }
+
+    /// A nested option keeps some(none) apart from none.
+    #[test]
+    fn derive_nested_option() {
+        #[derive(SerifyModel, Debug, PartialEq)]
+        struct Nested {
+            n: Option<Option<u32>>,
+        }
+        let schema = vec![sf("n", "optional<optional<uint32>>")];
+        for (wire, want) in [
+            (json!({"n": {"none": null}}), None),
+            (json!({"n": {"some": {"none": null}}}), Some(None)),
+            (json!({"n": {"some": {"some": 7}}}), Some(Some(7))),
+        ] {
+            let m = Nested::from_field_map(&decode_field_map(&wire, &schema).unwrap()).unwrap();
+            assert_eq!(m.n, want, "{wire}");
+            assert_eq!(encode_field_map(&m.to_field_map(), &schema).unwrap(), wire);
         }
     }
 

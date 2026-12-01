@@ -356,7 +356,7 @@ own byte encoding.
 | `string` | JSON string | `"hello"` |
 | `bytes` | Hex string | `"deadbeef"` |
 | `bits` | String of `0` and `1`, one character a bit | `"101100000001"` |
-| `optional<T>` | Single-key object, as the sum `none \| some(T)`: `{"none": null}`, or `{"some": encoded T}` | `{"some": "42"}`, `{"none": null}` |
+| `optional<T>` | Single-key object, as the sum `none \| some(T)`: `{"none": null}`, or `{"some": encoded T}`; so an `optional<optional<T>>` nests, and some(none) is `{"some": {"none": null}}` | `{"some": "42"}`, `{"none": null}` |
 | `list<T>` | JSON array of encoded `T`; `T` may be any scalar or `struct` | `["42", "43"]` |
 | `array<T,N>` | JSON array of encoded `T`, length N | `[1, 2, 3, 4]` |
 | `map<K,V>` | JSON object with encoded values | `{"a": "42"}` |

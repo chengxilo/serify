@@ -118,10 +118,15 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 		return decodeBytes(v)
 
 	case kind.Optional:
+		inner := v
 		if v.Kind == idl.VCall && v.Text == "some" {
-			return decodeValue(*ft.Elem, v.Arg)
+			inner = v.Arg
 		}
-		return decodeValue(*ft.Elem, v)
+		d, err := decodeValue(*ft.Elem, inner)
+		if err != nil || ft.Elem.Base != kind.Optional {
+			return d, err
+		}
+		return Some{Value: d}, nil
 
 	case kind.List, kind.Array:
 		if v.Kind != idl.VList {

@@ -204,6 +204,24 @@ func TestEncodeData_UnknownField(t *testing.T) {
 	require.Error(t, err, "expected error for unknown field")
 }
 
+// A nested option travels as nested tags, so some(none) differs from none.
+func TestEncodeData_NestedOption(t *testing.T) {
+	inner := conf.FieldType{Base: kind.Optional, Elem: &conf.FieldType{Base: kind.Uint64}}
+	schema := []conf.Field{{Name: "o", Type: conf.FieldType{Base: kind.Optional, Elem: &inner}}}
+	for _, tc := range []struct {
+		v    any
+		want any
+	}{
+		{nil, map[string]any{"none": nil}},
+		{conf.Some{Value: nil}, map[string]any{"some": map[string]any{"none": nil}}},
+		{conf.Some{Value: uint64(5)}, map[string]any{"some": map[string]any{"some": "5"}}},
+	} {
+		out, err := encodeRecord(map[string]any{"o": tc.v}, schema)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, out["o"])
+	}
+}
+
 // An enum is a sum whose arms carry nothing, and travels as one.
 func TestEncodeData_Enum(t *testing.T) {
 	schema := []conf.Field{{Name: "status", Type: conf.FieldType{Base: kind.Enum, Values: []string{"idle", "busy"}}}}

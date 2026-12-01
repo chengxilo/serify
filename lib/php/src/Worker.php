@@ -579,6 +579,12 @@ class Worker
             }
             return;
         }
+        if (str_starts_with($elem, 'optional<')) {
+            $tmp = new FieldMap();
+            self::decodeField($tmp, ['name' => $sf['name'], 'type' => $elem, 'fields' => $sf['fields'], 'tags' => $sf['tags']], $v);
+            $fm->setRaw($sf['name'], new Some($tmp->raw()[$sf['name']]));
+            return;
+        }
         switch ($elem) {
             case 'string':
                 $fm->setOptionalString($sf['name'], (string) $v);
@@ -698,6 +704,12 @@ class Worker
     {
         if ($v === null) {
             return ['none' => null];
+        }
+        if (str_starts_with($elem, 'optional<')) {
+            if (!$v instanceof Some) {
+                throw new \InvalidArgumentException("expected a Some for nested option field \"{$sf['name']}\"");
+            }
+            return ['some' => self::encodeField(['name' => $sf['name'], 'type' => $elem, 'fields' => $sf['fields'], 'tags' => $sf['tags']], $v->value)];
         }
         switch ($elem) {
             case 'string':

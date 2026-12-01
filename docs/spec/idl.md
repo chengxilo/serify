@@ -363,7 +363,7 @@ the earlier case sets, and is replaced whole. Below a case, `expect <format> {
 [expected-bytes.md](expected-bytes.md)).
 
 Stage 1 implements the rows whose type stage 1 has, and stage 2c `bits` and
-integers of any size. `some(…)` for nested options, non-text map keys and
+integers of any size, and `some(…)` for nested options. Non-text map keys and
 `ieee(…)` arrive with the types that need them; the loader names each when it
 meets one.
 
@@ -569,7 +569,7 @@ formats:
 | 1 — **implemented** | records, sums, aliases, `option`, `list`, `list<T>[n]`, `map` with text-like keys, fixed-width integers, `float32`/`float64`, `bool`, `string`, `bytes`, every refinement but `nfc` | the runner only; refinements constrain case data |
 | 1, deferred | `{}` (once each library is confirmed to accept an empty schema), `never`, tuples, `nfc` (it needs a Unicode normalization dependency) | the runner only; built when a suite needs one |
 | 2a (protocol v3) — **implemented** | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
-| 2b (protocol v4) — **implemented** | the breaking wire changes: `option` (`{"none": null}`, `{"some": x}`) and payload-free sums (`{"arm": null}`) as tagged values, and the type under test as the bind schema itself, with no `value:` field around a sum | all nine libraries at once, each change small; nested options stay rejected until a suite needs one, since the wire now carries some(none) but no library yet holds it |
+| 2b (protocol v4) — **implemented** | the breaking wire changes: `option` (`{"none": null}`, `{"some": x}`) and payload-free sums (`{"arm": null}`) as tagged values, and the type under test as the bind schema itself, with no `value:` field around a sum | all nine libraries at once, each change small; nested options followed in all nine, each library holding an option of an option's present value in a `Some` wrapper so that some(none) stays apart from none |
 | 2c — `int` and `bits` **implemented** in Go, Rust, Java and Node | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first |
 | 3 | the [Prelude](#prelude): `Instant`, `Duration`, `Date`, `TimeOfDay`, `LocalDateTime`, `OffsetDateTime`, `Decimal`, `ScaledDecimal`, `Dyn`; their invariants and text forms in the loader; a converter hook in the seven libraries without one | stage 2; then each type's converters, built per library when a suite needs that type |
 | 4 | `open` records and sums, field defaults, generics | designed together with schema evolution |

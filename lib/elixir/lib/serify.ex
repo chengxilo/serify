@@ -31,6 +31,17 @@ defmodule WorkerLib do
     defstruct [:tag, value: nil]
   end
 
+  defmodule Some do
+    @moduledoc """
+    The present value of an option whose element is itself an option, so that
+    some(none) stays apart from none: an option<option<T>> holds nil,
+    `%Some{value: nil}` or `%Some{value: x}`. Every other option holds its value
+    bare.
+    """
+    @enforce_keys [:value]
+    defstruct [:value]
+  end
+
   defmodule Type do
     @moduledoc """
     One data type: a model, and the formats whose functions speak it.
@@ -447,7 +458,11 @@ defmodule WorkerLib do
     case single_tag(v) do
       {"none", nil} -> nil
       {"none", p} -> raise ArgumentError, "option none carries #{inspect(p)}, not null"
-      {"some", p} -> decode_field(%{sf | type: String.replace_suffix(rest, ">", "")}, p)
+      {"some", p} ->
+        case String.replace_suffix(rest, ">", "") do
+          "optional<" <> _ = inner -> %Some{value: decode_field(%{sf | type: inner}, p)}
+          inner -> decode_field(%{sf | type: inner}, p)
+        end
       {tag, _} -> raise ArgumentError, ~s(an option is none or some, not "#{tag}")
     end
   end
@@ -568,7 +583,11 @@ defmodule WorkerLib do
   defp encode_field(%{type: "list<string>"}, v), do: v
   defp encode_field(%{type: "optional<" <> _rest}, nil), do: %{"none" => nil}
   defp encode_field(%{type: "optional<" <> rest} = sf, v) do
-    %{"some" => encode_field(%{sf | type: String.replace_suffix(rest, ">", "")}, v)}
+    case {String.replace_suffix(rest, ">", ""), v} do
+      {"optional<" <> _ = inner, %Some{value: x}} -> %{"some" => encode_field(%{sf | type: inner}, x)}
+      {"optional<" <> _, other} -> raise ArgumentError, "expected a %Some{} for a nested option, got #{inspect(other)}"
+      {inner, _} -> %{"some" => encode_field(%{sf | type: inner}, v)}
+    end
   end
   defp encode_field(%{type: "array<" <> rest} = sf, v) do
     {elem, _n} = split_array(rest)

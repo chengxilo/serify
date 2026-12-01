@@ -96,6 +96,14 @@ class Variant:
     value: Any = None
 
 
+@dataclasses.dataclass(frozen=True)
+class Some:
+    """The present value of an option whose element is itself an option, so
+    that some(none) stays apart from none: an option<option<T>> holds None,
+    Some(None) or Some(x). Every other option holds its value bare."""
+    value: Any
+
+
 _SCALARS: tuple[str, ...] = (
     "uint8", "uint16", "uint32", "uint64", "uint128",
     "int8", "int16", "int32", "int64", "int128",
@@ -196,6 +204,10 @@ def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any)
             if v is not None:
                 raise ValueError(f"option none carries {v!r}, not null")
             fm._fields[name] = None
+        elif elem_type.startswith("optional<"):
+            tmp = FieldMap()
+            _decode_field(tmp, name, elem_type, sf, v)
+            fm._fields[name] = Some(tmp._fields[name])
         elif elem_type == "struct":
             fm.set_optional_struct(name, decode_field_map(v, sf.get("fields", [])))
         else:
@@ -393,6 +405,10 @@ def _encode_field(typ: str, sf: dict[str, Any], v: Any) -> Any:
         elem_type = typ[9:-1]
         if v is None:
             return {"none": None}
+        if elem_type.startswith("optional<"):
+            if not isinstance(v, Some):
+                raise ValueError(f"expected a Some for a nested option, got {type(v).__name__}")
+            return {"some": _encode_field(elem_type, sf, v.value)}
         if elem_type == "struct":
             return {"some": encode_field_map(v, sf.get("fields", []))}
         return {"some": _encode_field(elem_type, {"name": "", "type": elem_type}, v)}
@@ -947,6 +963,8 @@ def _snapshot(v: Any) -> Any:
         return {k: _snapshot(x) for k, x in v.items()}
     if isinstance(v, Variant):
         return Variant(v.tag, _snapshot(v.value))
+    if isinstance(v, Some):
+        return Some(_snapshot(v.value))
     return v
 
 

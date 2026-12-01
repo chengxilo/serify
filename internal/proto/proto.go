@@ -315,6 +315,13 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		if v == nil {
 			return map[string]any{tagNone: nil}, nil
 		}
+		if ft.Elem.Base == kind.Optional {
+			some, ok := v.(conf.Some)
+			if !ok {
+				return nil, fmt.Errorf("expected conf.Some for a nested option, got %T", v)
+			}
+			v = some.Value
+		}
 		enc, err := encodeValue(v, *ft.Elem)
 		if err != nil {
 			return nil, err
@@ -440,8 +447,12 @@ func schemaFieldOfType(name string, ft conf.FieldType) SchemaField {
 	case kind.Struct:
 		sf.Fields = SchemaFields(ft.Fields)
 	case kind.List, kind.Array, kind.Optional:
-		if ft.Elem.Base == kind.Struct {
-			sf.Fields = SchemaFields(ft.Elem.Fields)
+		elem := ft.Elem
+		for elem.Base == kind.Optional {
+			elem = elem.Elem
+		}
+		if elem.Base == kind.Struct {
+			sf.Fields = SchemaFields(elem.Fields)
 		}
 	case kind.Map:
 		sf.KeyType = ft.Key.String()

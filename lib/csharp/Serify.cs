@@ -116,6 +116,14 @@ public sealed class FieldMap
 /// </summary>
 public sealed record Variant(string Tag, object? Value = null);
 
+/// <summary>
+/// The present value of an option whose element is itself an option, so that
+/// some(none) stays apart from none: an option&lt;option&lt;T&gt;&gt; holds null,
+/// <c>new Some(null)</c> or <c>new Some(x)</c>. Every other option holds its
+/// value bare.
+/// </summary>
+public sealed record Some(object? Value);
+
 // Schema
 
 public sealed class SchemaField
@@ -524,6 +532,7 @@ public static class Worker
     {
         FieldMap f => Snapshot(f),
         Variant var => var with { Value = SnapshotValue(var.Value) },
+        Some some => some with { Value = SnapshotValue(some.Value) },
         Dictionary<string, object?> d => d.ToDictionary(e => e.Key, e => SnapshotValue(e.Value)),
         Array a => CloneArray(a),
         _ => v,
@@ -1014,6 +1023,13 @@ public static class Worker
             }
             return;
         }
+        if (elem.StartsWith("optional<"))
+        {
+            var tmp = new FieldMap();
+            DecodeField(tmp, new SchemaField(sf.Name, elem, sf.Fields, sf.Tags), el);
+            fm.Fields[sf.Name] = new Some(tmp.Fields[sf.Name]);
+            return;
+        }
         switch (elem)
         {
             case "string": fm.SetOptionalString(sf.Name, el.GetString()); break;
@@ -1102,6 +1118,15 @@ public static class Worker
     private static object? EncodeOptional(SchemaField sf, string elem, object? v)
     {
         if (v is null) return new Dictionary<string, object?> { ["none"] = null };
+        if (elem.StartsWith("optional<"))
+        {
+            if (v is not Some some)
+                throw new InvalidOperationException($"expected a Some for nested option field \"{sf.Name}\"");
+            return new Dictionary<string, object?>
+            {
+                ["some"] = EncodeField(new SchemaField(sf.Name, elem, sf.Fields, sf.Tags), some.Value),
+            };
+        }
         return new Dictionary<string, object?>
         {
             ["some"] = elem switch

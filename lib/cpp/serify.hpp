@@ -119,6 +119,14 @@ inline std::string serify_i128_to_str(i128 n) {
 }
 
 
+// The present value of an option whose element is itself an option, so that
+// some(none) stays apart from none: an option<option<T>> holds std::monostate
+// (none) or a SomePtr whose value is the inner option. Every other option holds
+// its value bare. Behind a shared_ptr, as a Variant's payload is, so FieldValue
+// is not recursive.
+struct Some;
+using SomePtr = std::shared_ptr<Some>;
+
 using FieldValue = std::variant<
     uint8_t, uint16_t, uint32_t, uint64_t,
     int8_t,  int16_t,  int32_t,  int64_t,
@@ -147,8 +155,13 @@ using FieldValue = std::variant<
     std::optional<StructPtr>,           // optional<struct>
     // A null optional<T> for every T with no std::optional alternative of its
     // own; otherwise an optional<uint32> has nowhere to put "no value".
-    std::monostate                      // null
+    std::monostate,                     // null
+    SomePtr                             // optional<optional<T>>, present
 >;
+
+struct Some {
+    FieldValue value;
+};
 
 // Map fields are stored separately to avoid recursive variant definition.
 //
@@ -879,6 +892,12 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
                 if (elem=="string") fm.set_optional_string(n,std::nullopt);
                 else if (elem=="struct") fm.set_optional_struct(n,std::nullopt);
                 else fm.set_raw(n, std::monostate{});
+            } else if (elem.rfind("optional<",0)==0) {
+                SchemaField isf; isf.name = n; isf.type = elem; isf.fields = sf.fields;
+                Json holder = Json::obj_();
+                holder.set(n, *el);
+                FieldMap tmp = decode_field_map(holder, std::vector<SchemaField>{isf});
+                fm.set_raw(n, std::make_shared<Some>(Some{tmp.raw().at(n)}));
             } else if (elem=="string") {
                 fm.set_optional_string(n,el->as_str());
             } else if (elem=="struct") {
@@ -1133,6 +1152,11 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                 else out.set(n, some(encode_field_map(**opt, sf.fields)));
             } else if (std::holds_alternative<std::monostate>(v)) {
                 out.set(n, none);
+            } else if (elem.rfind("optional<",0)==0) {
+                SchemaField isf; isf.name = n; isf.type = elem; isf.fields = sf.fields;
+                FieldMap tmp; tmp.set_raw(n, std::get<SomePtr>(v)->value);
+                Json one = encode_field_map(tmp, std::vector<SchemaField>{isf});
+                out.set(n, some(*one.get(n)));
             } else {
                 SchemaField isf; isf.name = n; isf.type = elem; isf.fields = sf.fields;
                 FieldMap tmp; tmp.set_raw(n, v);
