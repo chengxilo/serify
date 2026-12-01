@@ -609,17 +609,28 @@ can go one per line.
 |-------------------|--------------------------------------------------------|
 | Unsigned          | `uint8` `uint16` `uint32` `uint64` `uint128`           |
 | Signed            | `int8` `int16` `int32` `int64` `int128`                |
-| Float             | `float32` `float64`                                    |
+| Float             | `float32` `float64` `float16` `bfloat16`               |
 | Other             | `bool` `string` `bytes`                                |
-| Unbounded         | `int`, `bits` — so far in Go, Rust, Java and Node      |
+| Unbounded         | `int`, `bits`                                          |
 | List              | `list<T>` — variable length                            |
 | Fixed-length list | `list<T>[N]`                                           |
 | Option            | `option<T>` — a value or `null`                        |
-| Map               | `map<K, V>` — `K` is a scalar or an enum               |
+| Map               | `map<K, V>` — `K` of any type                          |
+| Set, bag          | `set<T>`, `bag<T>` — order free; a set's elements distinct |
+| Ordered map       | `omap<K, V>` — the entry order is part of the value    |
 | Declared type     | its name (e.g. `Address`)                              |
 
 Containers nest freely: `map<string, list<uint32>>`, `option<Address>`,
-`list<uint8>[16]`, and so on.
+`list<uint8>[16]`, and so on. A type may refer to itself
+(`type Tree = { value: int32, children: list<Tree> }`) so long as it has a
+finite value: `type Node = { next: Node }` is rejected, `{ next: option<Node> }`
+is not.
+
+The kinds beyond stage 1 (`int`, `bits`, `float16`, `bfloat16`, `set`, `bag`,
+`omap`, recursion, maps keyed by anything but a scalar or an enum) are in the Go
+and Rust libraries, and `int` and `bits` in Java and Node too. A worker whose
+library lacks one answers that it does not, which a suite declares as a `kind`
+gap (see [Testing formats](#testing-formats)).
 
 ### Refinements
 
@@ -630,7 +641,7 @@ never reach the workers.
 | Refinement | Example |
 |---|---|
 | an integer's value: a range, or a union of ranges | `uint8[0..100]`, `uint32[0..0xD7FF, 0xE000..0x10FFFF]`, `int64[..-1]` |
-| a length: of a string (in Unicode characters), bytes, bits, a list or a map | `string[1..64]`, `bytes[32]`, `bits[..2048]`, `map<string, uint8>[1..]` |
+| a length: of a string (in Unicode characters), bytes, bits, a list, set, bag, map or omap | `string[1..64]`, `bytes[32]`, `bits[..2048]`, `map<string, uint8>[1..]` |
 | a pattern the whole string must match ([RE2](https://github.com/google/re2/wiki/Syntax)) | `string[3] ~ /[A-Z]+/` |
 | no NaN and no infinity | `float64[finite]` |
 
@@ -639,11 +650,8 @@ refinement to every use (`type Pct = uint8[0..100]`), and a use can narrow it
 further (`Pct[0..50]`).
 
 The language is specified in full in [`docs/spec/idl.md`](docs/spec/idl.md).
-The constructs no library carries yet — recursive types, `set`, tuples, map
-keys that are not a scalar or an enum, empty records — are
-rejected by name rather than reported as unknown. `int` and `bits` load, and a
-worker whose library lacks them answers that it does not implement them, which
-the suite declares as a `kind` gap (see [Testing formats](#testing-formats)).
+The constructs no library carries yet — tuples, empty records, `never` — are
+rejected by name rather than reported as unknown.
 
 ### Writing a test
 
