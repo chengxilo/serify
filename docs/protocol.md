@@ -177,6 +177,11 @@ gaps elixir {
 }
 ```
 
+The shared vectors hold libraries to this: `lib/vectors/kinds.json` lists
+schemas and the kinds no library implements in each, and
+`lib/vectors/partial/vectors.json` holds round-trip vectors of kinds only some
+implement, which a library runs once it lists their kinds.
+
 `SKIPPED` stays the answer for a type or format the worker has not registered.
 
 **Strictness:** The runner requires a non-empty `type` AND `format` in the bind
@@ -345,11 +350,12 @@ own byte encoding.
 | Type kind | Wire encoding | Example |
 |-----------|---------------|---------|
 | `uint8`–`uint32`, `int8`–`int32` | JSON number (native) | `42` |
-| `uint64`, `int64`, `uint128`, `int128` | Decimal string | `"18446744073709551615"` |
+| `uint64`, `int64`, `uint128`, `int128`, `int` | Decimal string; `int` of any size | `"18446744073709551615"` |
 | `float32`, `float64` | IEEE 754 little-endian hex | `"0000803f"` (1.0f) |
 | `bool` | JSON boolean | `true` |
 | `string` | JSON string | `"hello"` |
 | `bytes` | Hex string | `"deadbeef"` |
+| `bits` | String of `0` and `1`, one character a bit | `"101100000001"` |
 | `optional<T>` | Single-key object, as the sum `none \| some(T)`: `{"none": null}`, or `{"some": encoded T}` | `{"some": "42"}`, `{"none": null}` |
 | `list<T>` | JSON array of encoded `T`; `T` may be any scalar or `struct` | `["42", "43"]` |
 | `array<T,N>` | JSON array of encoded `T`, length N | `[1, 2, 3, 4]` |
@@ -468,6 +474,7 @@ The canonical type names used in the `type` field of schema entries:
 | Signed ints | `int8`, `int16`, `int32`, `int64`, `int128` |
 | Floats | `float32`, `float64` |
 | Other scalars | `bool`, `string`, `bytes` |
+| Unbounded | `int` (an integer of any size), `bits` (a sequence of bits of any length); Go and Rust implement them so far |
 | Compound | `optional<T>`, `list<T>`, `array<T,N>`, `map<K,V>`, `struct` |
 | Enum | `enum<a,b,c>` — self-describing variant list; the variant name travels as a string, and a worker can derive an ordinal for its byte layout from the declared order |
 | Sum | `sum<a, b: T, c: U>` — a tagged union: a value is *exactly one* variant, its tag plus a typed payload |

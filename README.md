@@ -611,6 +611,7 @@ can go one per line.
 | Signed            | `int8` `int16` `int32` `int64` `int128`                |
 | Float             | `float32` `float64`                                    |
 | Other             | `bool` `string` `bytes`                                |
+| Unbounded         | `int`, `bits` — so far in the Go and Rust libraries    |
 | List              | `list<T>` — variable length                            |
 | Fixed-length list | `list<T>[N]`                                           |
 | Option            | `option<T>` — a value or `null`                        |
@@ -629,7 +630,7 @@ never reach the workers.
 | Refinement | Example |
 |---|---|
 | an integer's value: a range, or a union of ranges | `uint8[0..100]`, `uint32[0..0xD7FF, 0xE000..0x10FFFF]`, `int64[..-1]` |
-| a length: of a string (in Unicode characters), bytes, a list or a map | `string[1..64]`, `bytes[32]`, `map<string, uint8>[1..]` |
+| a length: of a string (in Unicode characters), bytes, bits, a list or a map | `string[1..64]`, `bytes[32]`, `bits[..2048]`, `map<string, uint8>[1..]` |
 | a pattern the whole string must match ([RE2](https://github.com/google/re2/wiki/Syntax)) | `string[3] ~ /[A-Z]+/` |
 | no NaN and no infinity | `float64[finite]` |
 
@@ -638,9 +639,11 @@ refinement to every use (`type Pct = uint8[0..100]`), and a use can narrow it
 further (`Pct[0..50]`).
 
 The language is specified in full in [`docs/spec/idl.md`](docs/spec/idl.md).
-The constructs that need a newer protocol — recursive types, `set`, unbounded
-`int`, tuples, map keys that are not a scalar or an enum, nested options, empty
-records — are rejected by name rather than reported as unknown.
+The constructs no library carries yet — recursive types, `set`, tuples, map
+keys that are not a scalar or an enum, nested options, empty records — are
+rejected by name rather than reported as unknown. `int` and `bits` load, and a
+worker whose library lacks them answers that it does not implement them, which
+the suite declares as a `kind` gap (see [Testing formats](#testing-formats)).
 
 ### Writing a test
 
@@ -680,6 +683,7 @@ A value is read against its type, so the type decides what a bare word means:
 | `bool`                     | `true` / `false`          | `active: true`                                      |
 | `string`                   | `"…"` (escapes `\"` `\\` `\n` `\t` `\u{263A}`) | `username: "Alice"`             |
 | `bytes`                    | `0x` and two hex digits a byte, or a list of 0..255 | `digest: 0x00ff`, `pin: [0xde, 173]`, empty `[]` |
+| `bits`                     | a string of `0` and `1`   | `flags: "101100000001"`                             |
 | `list<T>` / `list<T>[N]`   | `[…]`                     | `counts: [1, 2, 3, 4]`                              |
 | `option<T>`                | the value, or `null`      | `nickname: null`                                    |
 | record                     | `{ field: value, … }`     | `address: { street: "x", zip: 1 }`                  |
@@ -764,7 +768,7 @@ gaps elixir {
   format Customer.json: "no JSON library in this worker yet"
   type Ledger: "…"                // every format, both directions
   deserialize Order: "…"          // one direction of a type
-  kind uint128: "…"               // every type holding a kind the worker's library lacks
+  kind int: "…"                   // every type holding a kind the worker's library lacks
 }
 ```
 

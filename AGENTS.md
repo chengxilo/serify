@@ -7,7 +7,7 @@ serify is a cross-language serialization conformance harness: a suite declares t
 ## Conventions
 
 - **License headers:** every source file starts with `Copyright 2026 Chengxi Luo` and `SPDX-License-Identifier: Apache-2.0` in its comment syntax — not the full boilerplate.
-- **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path).
+- **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path), except for stage-2c kinds, which arrive one library at a time: `int` and `bits` are in Go and Rust only (`lib/vectors/partial/` holds their vectors).
 - **Published 0.x API.** Breaking changes are allowed but must ride a release. No compatibility shims.
 - **No fallback code. Fail fast** to prevent hiding broken functionality.
 - Go code follows the [Google Go Style Guide](https://google.github.io/styleguide/go/).
@@ -39,7 +39,7 @@ function instead. Limit such refactors to code you're already changing.
 ## Rules that are easy to break
 
 - **Wire changes touch all nine libraries.** Test data travels encoded (64/128-bit ints → decimal strings, floats → IEEE-754 LE hex, `bytes` → hex); keep runner encode and library decode in lockstep. Bump `protocol.ProtocolVersion` on any breaking change — it must match exactly. After changing what the runner sends, regenerate `lib/vectors/vectors.json` with `SERIFY_UPDATE_VECTORS=1`.
-- **The IDL rejects, by name, what the protocol cannot carry** (recursion, `int`, `set`/`bag`/`omap`, tuples, non-scalar map keys, nested options, empty records, `nfc`). Lifting one is a protocol change. A suite is `.serify` files only — never bring back YAML.
+- **The IDL rejects, by name, what the protocol cannot carry** (recursion, `set`/`bag`/`omap`, `float16`, tuples, non-scalar map keys, nested options, empty records, `nfc`). Lifting a kind needs no protocol bump since v3 — a library that lacks it answers `UNSUPPORTED` — but each library's support is its own change. A suite is `.serify` files only — never bring back YAML.
 - **Never let a skip pass silently.** A skip not declared in a `gaps` block fails the run (only a `fault` format may be plain-SKIPped). Workers report no capability list; support is answered per (type, format) by a `SKIPPED` bind, and per kind by an `UNSUPPORTED` bind naming the kinds the library lacks (each library lists its kinds; `lib/vectors/kinds.json` holds them to the same answers). `bind` requires non-empty `type` and `format` on both sides — never re-add auto-selection.
 - **The bind schema is the type under test, one nameless node** (a record, a sum or an enum), and `data` is its bare value: never a field wrapped around a sum. Options and enums travel tagged like sums (`{"none": null}`, `{"some": x}`, `{"arm": null}`); in each library they keep their old in-memory forms. A single sum payload that is itself a model travels as a struct **in both directions** — Node, C# and PHP each once shipped only one half.
 - **Model-less registration is not legacy** (the audit fixtures need it). Python, Node, Elixir and PHP tell the two registration shapes apart at run time, so each unit-tests its resolver: one that misreads both yields an all-SKIP "green" run. In Elixir a struct is a map, so clause order in `resolve_registered/3` is load-bearing.
