@@ -4,6 +4,7 @@
 package conf
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -146,9 +147,33 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 		}
 		return out, nil
 
-	case kind.Map:
+	case kind.Set, kind.Bag:
+		if v.Kind != idl.VList {
+			return nil, valueErr(v, "expected a list [...] for %s, got %s", ft.label(), describe(v))
+		}
+		out := make([]any, len(v.Items))
+		seen := map[string]bool{}
+		for i, item := range v.Items {
+			d, err := decodeValue(*ft.Elem, item)
+			if err != nil {
+				return nil, err
+			}
+			if id := identity(d); ft.Base == kind.Set {
+				if seen[id] {
+					return nil, valueErr(item, "a set holds each element once; this one appears twice")
+				}
+				seen[id] = true
+			}
+			out[i] = d
+		}
+		return out, nil
+
+	case kind.Map, kind.OMap:
 		if v.Kind != idl.VMap {
 			return nil, valueErr(v, "expected { key: value, ... } for %s, got %s", ft.label(), describe(v))
+		}
+		if PairKeyed(ft) {
+			return decodeEntries(ft, v)
 		}
 		out := make(map[string]any, len(v.Entries))
 		for _, e := range v.Entries {
@@ -301,6 +326,40 @@ func decodeBytes(v *idl.Value) (any, error) {
 	return nil, valueErr(v, "bytes are written 0x<hex> or as a list of 0..255, got %s", describe(v))
 }
 
+// decodeEntries decodes a map or an omap held as a list of entries, keeping the
+// order they are written in.
+func decodeEntries(ft FieldType, v *idl.Value) ([]Entry, error) {
+	out := make([]Entry, len(v.Entries))
+	seen := map[string]bool{}
+	for i, e := range v.Entries {
+		k, err := decodeValue(*ft.Key, e.Key)
+		if err != nil {
+			return nil, err
+		}
+		id := identity(k)
+		if seen[id] {
+			return nil, valueErr(e.Key, "this key appears twice")
+		}
+		seen[id] = true
+		d, err := decodeValue(*ft.Elem, e.Val)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Entry{Key: k, Value: d}
+	}
+	return out, nil
+}
+
+// identity is a decoded value's text, equal for equal values: what a set's
+// elements and a map's keys are told apart by.
+func identity(d any) string {
+	b, err := json.Marshal(d)
+	if err != nil {
+		panic(fmt.Sprintf("identity: %v", err))
+	}
+	return string(b)
+}
+
 // mapKey decodes a map key against the key type and returns the text it
 // travels as: the wire carries a map as a JSON object.
 func mapKey(key FieldType, v *idl.Value) (string, error) {
@@ -368,12 +427,19 @@ func checkRefinement(ft FieldType, r *idl.Refinement, v any) error {
 		if !r.ContainsLen(n) {
 			return fmt.Errorf("%d bytes, outside %s", n, declared)
 		}
-	case kind.List, kind.Array:
+	case kind.List, kind.Array, kind.Set, kind.Bag:
 		if n := len(v.([]any)); !r.ContainsLen(n) {
 			return fmt.Errorf("%d elements, outside %s", n, declared)
 		}
-	case kind.Map:
-		if n := len(v.(map[string]any)); !r.ContainsLen(n) {
+	case kind.Map, kind.OMap:
+		n := 0
+		switch m := v.(type) {
+		case map[string]any:
+			n = len(m)
+		case []Entry:
+			n = len(m)
+		}
+		if !r.ContainsLen(n) {
 			return fmt.Errorf("%d entries, outside %s", n, declared)
 		}
 	}

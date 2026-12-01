@@ -166,6 +166,10 @@ func (f *FieldMap) GetVariant(key string) (*Variant, error) {
 	return vr, nil
 }
 
+// Entry is one key and its value, of an omap or of a map whose key no JSON
+// object can carry (a record, say): those hold an []Entry, in order.
+type Entry struct{ Key, Value any }
+
 // Some is the present value of an option whose element is itself an option,
 // so that some(none) stays apart from none: an option<option<T>> holds nil
 // (none), Some{nil} (some(none)) or Some{x}. Every other option holds its

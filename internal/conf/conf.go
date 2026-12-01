@@ -82,6 +82,18 @@ func KindsIn(root FieldType) []string {
 	return kinds
 }
 
+// Entry is one key and its value, of an omap or of a map whose key is not
+// text-like (see PairKeyed). Both travel as a list of entries; an omap's order
+// is part of its value, and a map's is not.
+type Entry struct{ Key, Value any }
+
+// PairKeyed reports whether ft, a map or an omap, holds a list of entries
+// rather than a Go map: an omap keeps its order, and a map whose key is not a
+// scalar or an enum has keys no JSON object can carry.
+func PairKeyed(ft FieldType) bool {
+	return ft.Base == kind.OMap || ft.Base == kind.Map && !slices.Contains(kind.Scalars, ft.Key.Base) && ft.Key.Base != kind.Enum
+}
+
 // Some is the present value of an option whose element is itself an option,
 // so that some(none) stays apart from none: an option<option<T>> holds nil,
 // Some{nil} or Some{x}. Every other option holds its value bare.
@@ -101,12 +113,12 @@ func (ft FieldType) String() string {
 	switch ft.Base {
 	case kind.Optional:
 		return fmt.Sprintf("%s<%s>", kind.Optional, ft.Elem)
-	case kind.List:
-		return fmt.Sprintf("%s<%s>", kind.List, ft.Elem)
+	case kind.List, kind.Set, kind.Bag:
+		return fmt.Sprintf("%s<%s>", ft.Base, ft.Elem)
 	case kind.Array:
 		return fmt.Sprintf("%s<%s,%d>", kind.Array, ft.Elem, ft.ArrayN)
-	case kind.Map:
-		return fmt.Sprintf("%s<%s,%s>", kind.Map, ft.Key, ft.Elem)
+	case kind.Map, kind.OMap:
+		return fmt.Sprintf("%s<%s,%s>", ft.Base, ft.Key, ft.Elem)
 	case kind.Enum:
 		// Self-describing, like list<T>: the worker gets the variants so it can
 		// derive an ordinal. The value itself still travels as the variant name.

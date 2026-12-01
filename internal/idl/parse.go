@@ -12,15 +12,15 @@ import (
 	"github.com/chengxilo/serify/internal/kind"
 )
 
-var constructors = []string{"list", "option", "map"}
+var constructors = []string{"list", "option", "map", "set", "bag", "omap"}
+
+// oneParam are the constructors of one type parameter.
+var oneParam = map[string]TypeKind{"list": List, "option": Option, "set": Set, "bag": Bag}
 
 // reserved are the words docs/spec/idl.md defines for later stages. They are
 // rejected by name rather than reported as unknown, so the message can say the
 // construct exists and is not available yet.
 var reserved = map[string]string{
-	"set":   "it arrives in stage 2",
-	"bag":   "it arrives in stage 2",
-	"omap":  "it arrives in stage 2",
 	"never": "it is reserved for a later stage",
 }
 
@@ -777,22 +777,22 @@ func (p *parser) typ() (*Type, error) {
 		return nil, errorf(t.pos, "expected a type, got %s", t)
 	case slices.Contains(kind.Scalars, t.text):
 		ty = &Type{Pos: t.pos, Kind: Scalar, Scalar: t.text}
-	case t.text == "list" || t.text == "option":
+	case oneParam[t.text] != 0:
 		elem, err := p.params(1)
 		if err != nil {
 			return nil, err
 		}
-		k := List
-		if t.text == "option" {
-			k = Option
-		}
-		ty = &Type{Pos: t.pos, Kind: k, Elem: elem[0]}
-	case t.text == "map":
+		ty = &Type{Pos: t.pos, Kind: oneParam[t.text], Elem: elem[0]}
+	case t.text == "map" || t.text == "omap":
 		kv, err := p.params(2)
 		if err != nil {
 			return nil, err
 		}
-		ty = &Type{Pos: t.pos, Kind: Map, Key: kv[0], Elem: kv[1]}
+		k := Map
+		if t.text == "omap" {
+			k = OMap
+		}
+		ty = &Type{Pos: t.pos, Kind: k, Key: kv[0], Elem: kv[1]}
 	case reserved[t.text] != "":
 		return nil, errorf(t.pos, "`%s` is not supported yet: %s", t.text, reserved[t.text])
 	case respelled[t.text] != "":

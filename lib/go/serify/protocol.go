@@ -41,10 +41,13 @@ const float64ByteLen = 8
 // SchemaField describes one field from the bind message, or, without a Name,
 // the type under test. Fields carries the nested schema for struct types.
 type SchemaField struct {
-	Name     string            `json:"name,omitempty"`
-	Type     string            `json:"type"`
-	Fields   []SchemaField     `json:"fields,omitempty"`   // nested schema for struct / list<struct> / optional<struct> / map<K,struct>
-	KeyType  string            `json:"key_type,omitempty"` // map key type, e.g. "string"
+	Name    string        `json:"name,omitempty"`
+	Type    string        `json:"type"`
+	Fields  []SchemaField `json:"fields,omitempty"`   // nested schema for struct / list<struct> / optional<struct> / map<K,struct>
+	KeyType string        `json:"key_type,omitempty"` // map key type, e.g. "string"
+	// Key is the key's own schema, for a map or an omap that travels as a list
+	// of [key, value] entries.
+	Key      *SchemaField      `json:"key,omitempty"`
 	Variants []SchemaVariant   `json:"variants,omitempty"` // for sum<...>
 	Tags     map[string]string `json:"tags,omitempty"`
 }
@@ -89,6 +92,9 @@ func unsupportedKinds(schema SchemaField) []string {
 			if v.Payload != nil {
 				field(*v.Payload)
 			}
+		}
+		if sf.Key != nil {
+			field(*sf.Key)
 		}
 	}
 	field(schema)
@@ -201,6 +207,11 @@ func decodeField(fm *FieldMap, sf SchemaField, r json.RawMessage) error {
 	switch {
 	case strings.HasPrefix(typ, "list<"):
 		return decodeList(fm, sf, typ[5:len(typ)-1], r)
+	case strings.HasPrefix(typ, "set<"), strings.HasPrefix(typ, "bag<"):
+		// Held as the list it travels as; the order is the runner's to ignore.
+		return decodeList(fm, sf, typ[4:len(typ)-1], r)
+	case sf.Key != nil:
+		return decodeEntries(fm, sf, r)
 	case strings.HasPrefix(typ, "optional<"):
 		return decodeOptional(fm, sf, typ[9:len(typ)-1], r)
 	case strings.HasPrefix(typ, "array<"):
@@ -469,10 +480,61 @@ func arrayLen(typ string) (int, bool) {
 	return n, true
 }
 
+// decodeEntries decodes a map or an omap that travels as [key, value] entries
+// into an []Entry, in their order: an omap's order is part of its value, and a
+// map with keys no JSON object can carry has no Go map to hold them.
+func decodeEntries(fm *FieldMap, sf SchemaField, r json.RawMessage) error {
+	var pairs [][2]json.RawMessage
+	if err := json.Unmarshal(r, &pairs); err != nil {
+		return fmt.Errorf("%s: expected a list of [key, value] entries: %w", sf.Type, err)
+	}
+	keySf := *sf.Key
+	keySf.Name = "k"
+	valType := mapValueType(sf.Type)
+	out := make([]Entry, len(pairs))
+	for i, p := range pairs {
+		tmp := NewFieldMap()
+		if err := decodeField(tmp, keySf, p[0]); err != nil {
+			return fmt.Errorf("[%d] key: %w", i, err)
+		}
+		v, err := decodeScalar(valType, sf.Fields, p[1])
+		if err != nil {
+			return fmt.Errorf("[%d] value: %w", i, err)
+		}
+		out[i] = Entry{Key: tmp.fields["k"], Value: v}
+	}
+	fm.fields[sf.Name] = out
+	return nil
+}
+
+// encodeEntries is the inverse of decodeEntries.
+func encodeEntries(sf SchemaField, v any) (any, error) {
+	entries, ok := v.([]Entry)
+	if !ok {
+		return nil, fmt.Errorf("expected []serify.Entry for %s, got %T", sf.Type, v)
+	}
+	keySf := *sf.Key
+	valType := mapValueType(sf.Type)
+	out := make([]any, len(entries))
+	for i, e := range entries {
+		k, err := encodeField(keySf, e.Key)
+		if err != nil {
+			return nil, fmt.Errorf("[%d] key: %w", i, err)
+		}
+		val, err := encodeScalar(valType, sf.Fields, e.Value)
+		if err != nil {
+			return nil, fmt.Errorf("[%d] value: %w", i, err)
+		}
+		out[i] = []any{k, val}
+	}
+	return out, nil
+}
+
 // mapValueType extracts the value type from a map type string.
 // e.g. "map<string,uint32>" -> "uint32", "map<string,struct>" -> "struct".
 func mapValueType(typ string) string {
-	inner := typ[4 : len(typ)-1] // strip "map<" and ">"
+	_, rest, _ := strings.Cut(typ, "<") // "map<" or "omap<"
+	inner := rest[:len(rest)-1]
 	kv := kind.SplitTopLevel(inner)
 	if len(kv) != 2 {
 		return ""
@@ -520,6 +582,10 @@ func encodeField(sf SchemaField, v any) (any, error) {
 	switch {
 	case strings.HasPrefix(typ, "list<"):
 		return encodeList(sf, typ[5:len(typ)-1], v)
+	case strings.HasPrefix(typ, "set<"), strings.HasPrefix(typ, "bag<"):
+		return encodeList(sf, typ[4:len(typ)-1], v)
+	case sf.Key != nil:
+		return encodeEntries(sf, v)
 	case strings.HasPrefix(typ, "optional<"):
 		return encodeOptional(sf, typ[9:len(typ)-1], v)
 	case strings.HasPrefix(typ, "enum<"):
