@@ -280,7 +280,7 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		binary.LittleEndian.PutUint64(b[:], bits)
 		return hex.EncodeToString(b[:]), nil
 
-	case kind.Uint64, kind.Int64, kind.Uint128, kind.Int128:
+	case kind.Uint64, kind.Int64, kind.Uint128, kind.Int128, kind.Int:
 		// A JSON number is a float64 to most parsers, which cannot hold these.
 		return fmt.Sprintf("%v", v), nil
 
@@ -388,7 +388,8 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		panic("unreachable: a single-key map yields one entry")
 
 	default:
-		// 8- to 32-bit integers, bool and string travel as they are.
+		// 8- to 32-bit integers, bool, string and bits (a string of 0 and 1)
+		// travel as they are.
 		return v, nil
 	}
 }

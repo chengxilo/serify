@@ -1,0 +1,156 @@
+[
+  {
+    "name": "big/wide",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "u256",
+          "type": "int"
+        },
+        {
+          "name": "neg",
+          "type": "int"
+        },
+        {
+          "name": "small",
+          "type": "int"
+        },
+        {
+          "name": "flags",
+          "type": "bits"
+        },
+        {
+          "name": "none",
+          "type": "bits"
+        },
+        {
+          "name": "ints",
+          "type": "list\u003cint\u003e"
+        },
+        {
+          "name": "bitlists",
+          "type": "list\u003cbits\u003e"
+        },
+        {
+          "name": "opt_int",
+          "type": "optional\u003cint\u003e"
+        },
+        {
+          "name": "opt_bits",
+          "type": "optional\u003cbits\u003e"
+        },
+        {
+          "name": "m_int",
+          "type": "map\u003cstring,int\u003e",
+          "key_type": "string"
+        },
+        {
+          "name": "m_bits",
+          "type": "map\u003cstring,bits\u003e",
+          "key_type": "string"
+        }
+      ]
+    },
+    "data": {
+      "bitlists": [
+        "1",
+        "",
+        "0110"
+      ],
+      "flags": "101100000001",
+      "ints": [
+        "18446744073709551616",
+        "-1",
+        "0"
+      ],
+      "m_bits": {
+        "a": "01"
+      },
+      "m_int": {
+        "a": "340282366920938463463374607431768211456"
+      },
+      "neg": "-2037035976334486086268445688409378161051468393665936250636140449354381299763336706183397376",
+      "none": "",
+      "opt_bits": {
+        "some": "10"
+      },
+      "opt_int": {
+        "some": "-170141183460469231731687303715884105729"
+      },
+      "small": "0",
+      "u256": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    }
+  },
+  {
+    "name": "big/empty",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "u256",
+          "type": "int"
+        },
+        {
+          "name": "neg",
+          "type": "int"
+        },
+        {
+          "name": "small",
+          "type": "int"
+        },
+        {
+          "name": "flags",
+          "type": "bits"
+        },
+        {
+          "name": "none",
+          "type": "bits"
+        },
+        {
+          "name": "ints",
+          "type": "list\u003cint\u003e"
+        },
+        {
+          "name": "bitlists",
+          "type": "list\u003cbits\u003e"
+        },
+        {
+          "name": "opt_int",
+          "type": "optional\u003cint\u003e"
+        },
+        {
+          "name": "opt_bits",
+          "type": "optional\u003cbits\u003e"
+        },
+        {
+          "name": "m_int",
+          "type": "map\u003cstring,int\u003e",
+          "key_type": "string"
+        },
+        {
+          "name": "m_bits",
+          "type": "map\u003cstring,bits\u003e",
+          "key_type": "string"
+        }
+      ]
+    },
+    "data": {
+      "bitlists": [],
+      "flags": "000000000000",
+      "ints": [],
+      "m_bits": {},
+      "m_int": {},
+      "neg": "-1",
+      "none": "",
+      "opt_bits": {
+        "none": null
+      },
+      "opt_int": {
+        "none": null
+      },
+      "small": "1",
+      "u256": "0"
+    }
+  }
+]

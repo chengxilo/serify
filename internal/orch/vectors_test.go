@@ -24,10 +24,18 @@ type vector struct {
 }
 
 // TestVectorsMatchTheRunner keeps lib/vectors/vectors.json, which every
-// library's unit tests round-trip, in step with what the runner actually sends
-// for lib/vectors/.serify. SERIFY_UPDATE_VECTORS=1 rewrites the file.
+// library's unit tests round-trip, and lib/vectors/partial/vectors.json, which
+// those that implement its kinds do, in step with what the runner actually
+// sends for the .serify beside each. SERIFY_UPDATE_VECTORS=1 rewrites them.
 func TestVectorsMatchTheRunner(t *testing.T) {
-	dir := filepath.Join(testutil.RepoRoot(), "lib", "vectors")
+	for _, sub := range []string{"", "partial"} {
+		t.Run("lib/vectors/"+sub, func(t *testing.T) {
+			checkVectors(t, filepath.Join(testutil.RepoRoot(), "lib", "vectors", sub))
+		})
+	}
+}
+
+func checkVectors(t *testing.T, dir string) {
 	set, err := conf.LoadSuite(dir)
 	require.NoError(t, err)
 
@@ -49,5 +57,5 @@ func TestVectorsMatchTheRunner(t *testing.T) {
 	}
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, string(b), string(got), "vectors.json is stale: SERIFY_UPDATE_VECTORS=1 go test ./internal/orch")
+	assert.Equal(t, string(b), string(got), "%s is stale: SERIFY_UPDATE_VECTORS=1 go test ./internal/orch", path)
 }

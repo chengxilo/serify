@@ -75,6 +75,18 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 		}
 		return int(v.Int.Int64()), nil
 
+	case kind.Int:
+		if v.Kind != idl.VInt {
+			return nil, valueErr(v, "expected an integer for %s, got %s", ft.label(), describe(v))
+		}
+		return new(big.Int).Set(v.Int), nil
+
+	case kind.Bits:
+		if v.Kind != idl.VString || strings.Trim(v.Str, "01") != "" {
+			return nil, valueErr(v, "bits are written as a string of 0 and 1, got %s", describe(v))
+		}
+		return v.Str, nil
+
 	case kind.Float32, kind.Float64:
 		return decodeFloat(ft.Base, v)
 
@@ -311,7 +323,7 @@ func checkRefinement(ft FieldType, r *idl.Refinement, v any) error {
 	}
 	switch ft.Base {
 	case kind.Uint8, kind.Uint16, kind.Uint32, kind.Uint64, kind.Uint128,
-		kind.Int8, kind.Int16, kind.Int32, kind.Int64, kind.Int128:
+		kind.Int8, kind.Int16, kind.Int32, kind.Int64, kind.Int128, kind.Int:
 		if b := asBigInt(v); !r.ContainsInt(b) {
 			return fmt.Errorf("value %s is outside %s", b, declared)
 		}
@@ -326,6 +338,10 @@ func checkRefinement(ft FieldType, r *idl.Refinement, v any) error {
 		}
 		if !r.Matches(s) {
 			return fmt.Errorf("%q does not match %s", s, declared)
+		}
+	case kind.Bits:
+		if n := len(v.(string)); !r.ContainsLen(n) {
+			return fmt.Errorf("%d bits, outside %s", n, declared)
 		}
 	case kind.Bytes:
 		var n int

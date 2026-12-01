@@ -97,6 +97,9 @@ func TestCaseData_Rejected(t *testing.T) {
 		{"a: P", "a: { x: 1, y: 2 }", "field y is not in P (fields: x)"},
 		{"a: P", "a: { x: 1, x: 2 }", "field x appears twice"},
 		{"a: uint8", "a: 1, a: 2", "field a appears twice"},
+		{"a: int", `a: "7"`, "expected an integer for int, got a string"},
+		{"a: bits", "a: 101", "bits are written as a string of 0 and 1"},
+		{"a: bits", `a: "102"`, "bits are written as a string of 0 and 1"},
 	}
 	for _, tc := range tests {
 		_, err := loadOneCase(t, tc.fields, tc.value,
@@ -121,6 +124,31 @@ func TestCaseData_RefinementsHold(t *testing.T) {
 		`pct: 100, code: "USD", id: [1, 2], tags: ["a"], m: { "ab": 1 }, ratio: -0.5, big: 2^100, char: 0xE000`)
 	require.NoError(t, err)
 	assert.Equal(t, 100, data["pct"])
+}
+
+// int has no range of its own, and bits are a string of 0 and 1, refined by
+// their count.
+func TestCaseData_IntAndBits(t *testing.T) {
+	data, err := loadOneCase(t,
+		"u256: int[0..2^256-1], neg: int, flags: bits[12], list: bits[..2048], none: bits",
+		`u256: 2^256-1, neg: -2^300, flags: "101100000001", list: "1", none: ""`)
+	require.NoError(t, err)
+	want, _ := new(big.Int).SetString("115792089237316195423570985008687907853269984665640564039457584007913129639935", 10)
+	assert.Equal(t, want, data["u256"])
+	assert.Equal(t, new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 300)), data["neg"])
+	assert.Equal(t, "101100000001", data["flags"])
+	assert.Equal(t, "", data["none"])
+
+	for _, tc := range []struct{ fields, value, want string }{
+		{"u256: int[0..2^256-1]", "u256: 2^256", "outside int[0..2^256-1]"},
+		{"u256: int[0..2^256-1]", "u256: -1", "value -1 is outside int[0..2^256-1]"},
+		{"flags: bits[12]", `flags: "1"`, "1 bits, outside bits[12]"},
+	} {
+		_, err := loadOneCase(t, tc.fields, tc.value)
+		if assert.Error(t, err, "%s = %s", tc.fields, tc.value) {
+			assert.Contains(t, err.Error(), tc.want, "%s = %s", tc.fields, tc.value)
+		}
+	}
 }
 
 func TestCaseData_RefinementsRejected(t *testing.T) {

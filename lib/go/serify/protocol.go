@@ -266,6 +266,10 @@ func decodeScalar(typ string, fields []SchemaField, r json.RawMessage) (any, err
 		return bigFromString(r, false)
 	case kind.Int128:
 		return bigFromString(r, true)
+	case kind.Int:
+		return anyIntFromString(r)
+	case kind.Bits:
+		return bitsFromString(r)
 	case kind.Float32:
 		b, err := hexBytes(r, float32ByteLen)
 		if err != nil {
@@ -328,8 +332,10 @@ func decodeList(fm *FieldMap, sf SchemaField, elemType string, r json.RawMessage
 		out, err = collectList[int32](sf, elemType, arr)
 	case kind.Int64:
 		out, err = collectList[int64](sf, elemType, arr)
-	case kind.Uint128, kind.Int128:
+	case kind.Uint128, kind.Int128, kind.Int:
 		out, err = collectList[*big.Int](sf, elemType, arr)
+	case kind.Bits:
+		out, err = collectList[[]bool](sf, elemType, arr)
 	case kind.Float32:
 		out, err = collectList[float32](sf, elemType, arr)
 	case kind.Float64:
@@ -555,8 +561,14 @@ func encodeScalar(typ string, fields []SchemaField, v any) (any, error) {
 		kind.Bool,
 		kind.String:
 		return v, nil
-	case kind.Uint128, kind.Int128:
+	case kind.Uint128, kind.Int128, kind.Int:
 		return bigToString(v)
+	case kind.Bits:
+		b, ok := v.([]bool)
+		if !ok {
+			return nil, fmt.Errorf("expected []bool for bits, got %T", v)
+		}
+		return bitsToString(b), nil
 	case kind.Uint64:
 		n, ok := v.(uint64)
 		if !ok {
@@ -619,8 +631,10 @@ func encodeList(sf SchemaField, elemType string, v any) (any, error) {
 		return encodeEachList[int32](sf, elemType, v)
 	case kind.Int64:
 		return encodeEachList[int64](sf, elemType, v)
-	case kind.Uint128, kind.Int128:
+	case kind.Uint128, kind.Int128, kind.Int:
 		return encodeEachList[*big.Int](sf, elemType, v)
+	case kind.Bits:
+		return encodeEachList[[]bool](sf, elemType, v)
 	case kind.Float32:
 		return encodeEachList[float32](sf, elemType, v)
 	case kind.Float64:
@@ -732,14 +746,58 @@ func bigFromString(r json.RawMessage, signed bool) (*big.Int, error) {
 	return n, nil
 }
 
+// anyIntFromString decodes an int, a decimal string of any size, into a *big.Int.
+func anyIntFromString(r json.RawMessage) (*big.Int, error) {
+	var s string
+	if err := json.Unmarshal(r, &s); err != nil {
+		return nil, err
+	}
+	n, ok := new(big.Int).SetString(s, decimalBase)
+	if !ok {
+		return nil, fmt.Errorf("invalid integer %q", s)
+	}
+	return n, nil
+}
+
+// bitsFromString decodes bits, a string of 0 and 1, into a []bool: the form a
+// list<bool> takes too, so a model holds either as a []bool field.
+func bitsFromString(r json.RawMessage) ([]bool, error) {
+	var s string
+	if err := json.Unmarshal(r, &s); err != nil {
+		return nil, err
+	}
+	out := make([]bool, len(s))
+	for i, c := range s {
+		switch c {
+		case '0':
+		case '1':
+			out[i] = true
+		default:
+			return nil, fmt.Errorf("bits are a string of 0 and 1, got %q", s)
+		}
+	}
+	return out, nil
+}
+
+func bitsToString(b []bool) string {
+	out := make([]byte, len(b))
+	for i, bit := range b {
+		out[i] = '0'
+		if bit {
+			out[i] = '1'
+		}
+	}
+	return string(out)
+}
+
 // bigToString renders a *big.Int back onto the wire as a decimal string.
 func bigToString(v any) (string, error) {
 	n, ok := v.(*big.Int)
 	if !ok {
-		return "", fmt.Errorf("expected *big.Int for a 128-bit field, got %T", v)
+		return "", fmt.Errorf("expected *big.Int for a 128-bit or int field, got %T", v)
 	}
 	if n == nil {
-		return "", errors.New("128-bit field holds a nil *big.Int")
+		return "", errors.New("a 128-bit or int field holds a nil *big.Int")
 	}
 	return n.String(), nil
 }

@@ -2,8 +2,8 @@
   {
     "name": "kinds no library implements, at every depth",
     "schema": {"type": "struct", "fields": [
-      {"name": "a", "type": "int"},
-      {"name": "b", "type": "list<bits>"},
+      {"name": "a", "type": "float16"},
+      {"name": "b", "type": "list<bfloat16>"},
       {"name": "c", "type": "map<string,set<uint8>>", "key_type": "string"},
       {"name": "d", "type": "struct", "fields": [{"name": "e", "type": "float16"}]},
       {"name": "f", "type": "sum<x, y: omap<string,uint8>>", "variants": [
@@ -11,10 +11,10 @@
         {"name": "y", "payload": {"name": "y", "type": "omap<string,uint8>"}}
       ]},
       {"name": "g", "type": "array<bag<uint8>,2>"},
-      {"name": "h", "type": "optional<int>"},
+      {"name": "h", "type": "optional<float16>"},
       {"name": "i", "type": "uint64"}
     ]},
-    "unsupported": ["bag", "bits", "float16", "int", "omap", "set"]
+    "unsupported": ["bag", "bfloat16", "float16", "omap", "set"]
   },
   {
     "name": "a kind in a list of structs",
@@ -25,10 +25,10 @@
   },
   {
     "name": "a kind in a sum under test",
-    "schema": {"type": "sum<x, y: int>", "variants": [
+    "schema": {"type": "sum<x, y: float16>", "variants": [
       {"name": "x"},
-      {"name": "y", "payload": {"name": "y", "type": "int"}}
+      {"name": "y", "payload": {"name": "y", "type": "float16"}}
     ]},
-    "unsupported": ["int"]
+    "unsupported": ["float16"]
   }
 ]

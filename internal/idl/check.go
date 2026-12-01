@@ -347,8 +347,8 @@ func (s *Schema) checkShapes() error {
 			switch t.Kind {
 			case Option:
 				if u, _ := s.Underlying(t.Elem); u != nil && u.Kind == Option {
-					return errorf(t.Pos, "option<option<T>> is not supported yet: the wire writes none as null, "+
-						"so none and some(none) would arrive as the same value")
+					return errorf(t.Pos, "option<option<T>> is not supported yet: no worker library holds "+
+						"some(none) apart from none")
 				}
 			case Map:
 				u, kd := s.Underlying(t.Key)
@@ -398,19 +398,23 @@ func (s *Schema) checkRefinement(t *Type) error {
 		if len(r.Ranges) > 0 {
 			return errorf(r.Pos, "a float can only be refined with `finite`")
 		}
+	case what == kind.Int:
+		return checkRanges(r, what, nil, nil)
 	case intBounds[what][1] != nil:
 		return checkRanges(r, what, intBounds[what][0], intBounds[what][1])
 	default:
-		// The length of a string, bytes, list or map.
+		// The length of a string, bytes, bits, list or map.
 		return checkRanges(r, what+" length", big.NewInt(0), big.NewInt(math.MaxInt32))
 	}
 	return nil
 }
 
+// checkRanges checks r's ranges against what's own range lo..hi; both are nil
+// for `int`, which has none.
 func checkRanges(r *Refinement, what string, lo, hi *big.Int) error {
 	for _, rg := range r.Ranges {
 		for _, b := range []*big.Int{rg.Lo, rg.Hi} {
-			if b != nil && (b.Cmp(lo) < 0 || b.Cmp(hi) > 0) {
+			if b != nil && lo != nil && (b.Cmp(lo) < 0 || b.Cmp(hi) > 0) {
 				return errorf(r.Pos, "bound %s is outside %s (%s..%s)", b, what, lo, hi)
 			}
 		}
