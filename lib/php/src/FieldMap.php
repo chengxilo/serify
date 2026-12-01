@@ -318,3 +318,15 @@ final class Variant
     {
     }
 }
+
+/**
+ * The present value of an option whose element is itself an option, so that
+ * some(none) stays apart from none: an option<option<T>> holds null,
+ * new Some(null) or new Some($x). Every other option holds its value bare.
+ */
+final class Some
+{
+    public function __construct(public readonly mixed $value)
+    {
+    }
+}

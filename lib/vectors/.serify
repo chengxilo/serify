@@ -93,3 +93,14 @@ test Color {
   formats: wire(bytes)
   case one = green
 }
+
+type Nested = {
+  n: option<option<uint32>>, s: option<option<string>>, r: option<option<Inner>>,
+  t: option<option<option<uint64>>>,
+}
+test Nested {
+  formats: wire(bytes)
+  case none = { n: null, s: null, r: null, t: null }
+  case some_none = { n: some(null), s: some(null), r: some(null), t: some(some(null)) }
+  case both = { n: 7, s: "x", r: { n: 1, s: "y" }, t: 18446744073709551615 }
+}

@@ -126,6 +126,20 @@ func TestCaseData_RefinementsHold(t *testing.T) {
 	assert.Equal(t, 100, data["pct"])
 }
 
+// A nested option keeps some(none) apart from none: null is the outer none,
+// some(null) the outer some of an inner none, and a bare value both somes.
+func TestCaseData_NestedOption(t *testing.T) {
+	data, err := loadOneCase(t,
+		"none: option<option<uint8>>, some_none: option<option<uint8>>, both: option<option<uint8>>, alias: option<O>",
+		"none: null, some_none: some(null), both: 5, alias: some(some(6))",
+		"type O = option<uint8>")
+	require.NoError(t, err)
+	assert.Nil(t, data["none"])
+	assert.Equal(t, Some{Value: nil}, data["some_none"])
+	assert.Equal(t, Some{Value: 5}, data["both"])
+	assert.Equal(t, Some{Value: 6}, data["alias"])
+}
+
 // int has no range of its own, and bits are a string of 0 and 1, refined by
 // their count.
 func TestCaseData_IntAndBits(t *testing.T) {

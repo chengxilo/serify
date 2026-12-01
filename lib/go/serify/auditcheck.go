@@ -155,6 +155,8 @@ func cloneValue(v any) any {
 			out[mk] = cloneValue(mv)
 		}
 		return out
+	case Some:
+		return Some{Value: cloneValue(x.Value)}
 	case *Variant:
 		// A sum payload is aliasing-capable (bytes, string, nested struct), so
 		// the snapshot needs its own copy or a mutation would show up in both.

@@ -107,6 +107,15 @@ export class Variant {
   constructor(readonly tag: string, readonly value: unknown = null) {}
 }
 
+/**
+ * The present value of an option whose element is itself an option, so that
+ * some(none) stays apart from none: an option<option<T>> holds null,
+ * new Some(null) or new Some(x). Every other option holds its value bare.
+ */
+export class Some {
+  constructor(readonly value: unknown) {}
+}
+
 // Schema
 
 /** A schema node: a named field, or, named "", the type under test. */
@@ -409,6 +418,12 @@ function decodeOptional(fm: FieldMap, sf: SchemaField, elem: string, tagged: unk
     if (v !== null) throw new Error(`option none carries ${JSON.stringify(v)}, not null`);
     fm._fields.set(sf.name, null); return;
   }
+  if (elem.startsWith('optional<')) {
+    const inner = new FieldMap();
+    decodeField(inner, { name: sf.name, type: elem, fields: sf.fields }, v);
+    fm._fields.set(sf.name, new Some(inner._fields.get(sf.name)));
+    return;
+  }
   switch (elem) {
     case 'string': fm.setOptionalString(sf.name, String(v)); return;
     case 'struct':
@@ -509,6 +524,10 @@ function encodeList(sf: SchemaField, elem: string, arr: unknown[]): unknown {
 
 function encodeOptional(sf: SchemaField, elem: string, v: unknown): unknown {
   if (v === null || v === undefined) return { none: null };
+  if (elem.startsWith('optional<')) {
+    if (!(v instanceof Some)) throw new Error(`expected a Some for nested option field "${sf.name}"`);
+    return { some: encodeField({ name: sf.name, type: elem, fields: sf.fields }, v.value) };
+  }
   switch (elem) {
     case 'string': return { some: v };
     case 'struct': return { some: encodeFieldMap(v as FieldMap, sf.fields || []) };
@@ -948,6 +967,7 @@ function snapshotFieldMap(fm: FieldMap): FieldMap {
     if (Array.isArray(v)) return v.map(copy);
     if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copy(x)]));
     if (v instanceof Variant) return new Variant(v.tag, copy(v.value));
+    if (v instanceof Some) return new Some(copy(v.value));
     return v;
   };
   const out = new FieldMap();

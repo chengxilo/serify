@@ -119,6 +119,14 @@ public final class WorkerLib {
         }
     }
 
+    /**
+     * The present value of an option whose element is itself an option, so that
+     * some(none) stays apart from none: an option&lt;option&lt;T&gt;&gt; holds null,
+     * {@code new Some(null)} or {@code new Some(x)}. Every other option holds its
+     * value bare.
+     */
+    public record Some(Object value) {}
+
     // ─────────────────────────────────────────────────────────────────────────
     // Schema
     // ─────────────────────────────────────────────────────────────────────────
@@ -295,6 +303,7 @@ public final class WorkerLib {
     private static Object snapshotValue(Object v) {
         if (v instanceof FieldMap f) return snapshot(f);
         if (v instanceof Variant var) return new Variant(var.tag, snapshotValue(var.value));
+        if (v instanceof Some some) return new Some(snapshotValue(some.value()));
         if (v instanceof List<?> l) {
             var out = new ArrayList<Object>(l.size());
             for (var x : l) out.add(snapshotValue(x));
@@ -932,6 +941,12 @@ public final class WorkerLib {
             }
             return;
         }
+        if (elem.startsWith("optional<")) {
+            var tmp = new FieldMap();
+            decodeField(tmp, new SchemaField(sf.name, elem, sf.fields, sf.tags), el);
+            fm.raw().put(sf.name, new Some(tmp.raw().get(sf.name)));
+            return;
+        }
         switch (elem) {
             case "string" -> fm.setOptionalString(sf.name, el.asText());
             case "struct" -> fm.setOptionalStruct(sf.name, decodeFieldMap(el, sf.fields));
@@ -1135,6 +1150,11 @@ public final class WorkerLib {
     private static JsonNode encodeOptional(SchemaField sf, String elem, Object v, ObjectMapper mapper) {
         var tagged = mapper.createObjectNode();
         if (v == null) return tagged.putNull("none");
+        if (elem.startsWith("optional<")) {
+            if (!(v instanceof Some some))
+                throw new IllegalArgumentException("expected a Some for nested option field \"" + sf.name + "\"");
+            return tagged.set("some", encodeField(new SchemaField(sf.name, elem, sf.fields, sf.tags), some.value(), mapper));
+        }
         return tagged.set("some", switch (elem) {
             case "string" -> new TextNode((String) v);
             case "struct" -> encodeFieldMap((FieldMap) v, sf.fields, mapper);

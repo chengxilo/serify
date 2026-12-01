@@ -165,6 +165,13 @@ func (f *FieldMap) GetVariant(key string) (*Variant, error) {
 	}
 	return vr, nil
 }
+
+// Some is the present value of an option whose element is itself an option,
+// so that some(none) stays apart from none: an option<option<T>> holds nil
+// (none), Some{nil} (some(none)) or Some{x}. Every other option holds its
+// value bare.
+type Some struct{ Value any }
+
 func (f *FieldMap) SetOptionalString(key string, v *string) {
 	if v == nil {
 		f.fields[key] = nil

@@ -381,6 +381,14 @@ func decodeOptional(fm *FieldMap, sf SchemaField, elemType string, tagged json.R
 	default:
 		return fmt.Errorf("an option is none or some, not %q", tag)
 	}
+	if strings.HasPrefix(elemType, "optional<") {
+		inner := NewFieldMap()
+		if err := decodeField(inner, SchemaField{Name: sf.Name, Type: elemType, Fields: sf.Fields}, r); err != nil {
+			return err
+		}
+		fm.fields[sf.Name] = Some{Value: inner.fields[sf.Name]}
+		return nil
+	}
 	switch elemType {
 	case kind.String:
 		s, err := jsonValue[string](r)
@@ -656,6 +664,17 @@ func encodeOptional(sf SchemaField, elemType string, v any) (any, error) {
 	none := map[string]any{tagNone: nil}
 	if v == nil {
 		return none, nil
+	}
+	if strings.HasPrefix(elemType, "optional<") {
+		some, ok := v.(Some)
+		if !ok {
+			return nil, fmt.Errorf("expected serify.Some for a nested option, got %T", v)
+		}
+		enc, err := encodeField(SchemaField{Name: sf.Name, Type: elemType, Fields: sf.Fields}, some.Value)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{tagSome: enc}, nil
 	}
 	switch elemType {
 	case kind.String:

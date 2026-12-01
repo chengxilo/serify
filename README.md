@@ -640,7 +640,7 @@ further (`Pct[0..50]`).
 
 The language is specified in full in [`docs/spec/idl.md`](docs/spec/idl.md).
 The constructs no library carries yet — recursive types, `set`, tuples, map
-keys that are not a scalar or an enum, nested options, empty records — are
+keys that are not a scalar or an enum, empty records — are
 rejected by name rather than reported as unknown. `int` and `bits` load, and a
 worker whose library lacks them answers that it does not implement them, which
 the suite declares as a `kind` gap (see [Testing formats](#testing-formats)).
@@ -685,7 +685,7 @@ A value is read against its type, so the type decides what a bare word means:
 | `bytes`                    | `0x` and two hex digits a byte, or a list of 0..255 | `digest: 0x00ff`, `pin: [0xde, 173]`, empty `[]` |
 | `bits`                     | a string of `0` and `1`   | `flags: "101100000001"`                             |
 | `list<T>` / `list<T>[N]`   | `[…]`                     | `counts: [1, 2, 3, 4]`                              |
-| `option<T>`                | the value, or `null`      | `nickname: null`                                    |
+| `option<T>`                | the value, or `null`; `some(…)` where a nested option needs it | `nickname: null`; `some(null)` is some(none) |
 | record                     | `{ field: value, … }`     | `address: { street: "x", zip: 1 }`                  |
 | `map<K, V>`                | `{ key: value, … }`, keys written as values of `K` | `scores: { "math": 95 }`, `seen: { 7: true }` |
 | an arm that carries nothing | the arm's name           | `status: active`                                    |

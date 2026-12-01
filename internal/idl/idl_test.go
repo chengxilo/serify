@@ -162,8 +162,6 @@ func TestParse_Errors(t *testing.T) {
 		{"type T = { x: string[] }", "an empty refinement [] constrains nothing"},
 		{"type T = { x: string ~ /[a-/ }", "bad pattern"},
 		{"type T = { x: string ~ /abc }", "unterminated pattern"},
-		{"type T = { x: option<option<uint8>> }", "option<option<T>> is not supported yet"},
-		{"type O = option<uint8>\ntype T = { x: option<O> }", "option<option<T>> is not supported yet"},
 		{"type P = { x: bool }\ntype T = { m: map<P, bool> }", "a map key must be a scalar or a sum whose arms carry nothing"},
 		{"type S = a(bool) | b\ntype T = { m: map<S, bool> }", "a map key must be a scalar"},
 		{"type T = { x: float16 }", "`float16` is not supported yet: it arrives in stage 2"},

@@ -345,11 +345,6 @@ func (s *Schema) checkShapes() error {
 				}
 			}
 			switch t.Kind {
-			case Option:
-				if u, _ := s.Underlying(t.Elem); u != nil && u.Kind == Option {
-					return errorf(t.Pos, "option<option<T>> is not supported yet: no worker library holds "+
-						"some(none) apart from none")
-				}
 			case Map:
 				u, kd := s.Underlying(t.Key)
 				if (u == nil || u.Kind != Scalar) && (kd == nil || !kd.Unit()) {

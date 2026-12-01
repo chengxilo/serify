@@ -824,6 +824,173 @@
     }
   },
   {
+    "name": "nested/none",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "n",
+          "type": "optional\u003coptional\u003cuint32\u003e\u003e"
+        },
+        {
+          "name": "s",
+          "type": "optional\u003coptional\u003cstring\u003e\u003e"
+        },
+        {
+          "name": "r",
+          "type": "optional\u003coptional\u003cstruct\u003e\u003e",
+          "fields": [
+            {
+              "name": "n",
+              "type": "uint32"
+            },
+            {
+              "name": "s",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "name": "t",
+          "type": "optional\u003coptional\u003coptional\u003cuint64\u003e\u003e\u003e"
+        }
+      ]
+    },
+    "data": {
+      "n": {
+        "none": null
+      },
+      "r": {
+        "none": null
+      },
+      "s": {
+        "none": null
+      },
+      "t": {
+        "none": null
+      }
+    }
+  },
+  {
+    "name": "nested/some_none",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "n",
+          "type": "optional\u003coptional\u003cuint32\u003e\u003e"
+        },
+        {
+          "name": "s",
+          "type": "optional\u003coptional\u003cstring\u003e\u003e"
+        },
+        {
+          "name": "r",
+          "type": "optional\u003coptional\u003cstruct\u003e\u003e",
+          "fields": [
+            {
+              "name": "n",
+              "type": "uint32"
+            },
+            {
+              "name": "s",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "name": "t",
+          "type": "optional\u003coptional\u003coptional\u003cuint64\u003e\u003e\u003e"
+        }
+      ]
+    },
+    "data": {
+      "n": {
+        "some": {
+          "none": null
+        }
+      },
+      "r": {
+        "some": {
+          "none": null
+        }
+      },
+      "s": {
+        "some": {
+          "none": null
+        }
+      },
+      "t": {
+        "some": {
+          "some": {
+            "none": null
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "nested/both",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "n",
+          "type": "optional\u003coptional\u003cuint32\u003e\u003e"
+        },
+        {
+          "name": "s",
+          "type": "optional\u003coptional\u003cstring\u003e\u003e"
+        },
+        {
+          "name": "r",
+          "type": "optional\u003coptional\u003cstruct\u003e\u003e",
+          "fields": [
+            {
+              "name": "n",
+              "type": "uint32"
+            },
+            {
+              "name": "s",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "name": "t",
+          "type": "optional\u003coptional\u003coptional\u003cuint64\u003e\u003e\u003e"
+        }
+      ]
+    },
+    "data": {
+      "n": {
+        "some": {
+          "some": 7
+        }
+      },
+      "r": {
+        "some": {
+          "some": {
+            "n": 1,
+            "s": "y"
+          }
+        }
+      },
+      "s": {
+        "some": {
+          "some": "x"
+        }
+      },
+      "t": {
+        "some": {
+          "some": {
+            "some": "18446744073709551615"
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "scalars/max",
     "schema": {
       "type": "struct",

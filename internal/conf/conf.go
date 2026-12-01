@@ -82,6 +82,11 @@ func KindsIn(root FieldType) []string {
 	return kinds
 }
 
+// Some is the present value of an option whose element is itself an option,
+// so that some(none) stays apart from none: an option<option<T>> holds nil,
+// Some{nil} or Some{x}. Every other option holds its value bare.
+type Some struct{ Value any }
+
 // Variant is one arm of a sum<...>: a tag name and its payload type.
 // A sum is a sum-of-products — each variant is a product of 0..N fields:
 //   - Type == nil            → a unit variant (no payload), e.g. `balanced`
