@@ -28,6 +28,8 @@ public final class Worker {
                         "binary", new ModelFormatPair<>(OrderRecord::marshal, OrderRecord::unmarshal))),
                 "ledger", TypeEntry.model(LedgerEntry.class, Map.of(
                         "binary", new ModelFormatPair<>(LedgerEntry::marshal, LedgerEntry::unmarshal))),
+                "stake", TypeEntry.model(Stake.class, Map.of(
+                        "binary", new ModelFormatPair<>(Stake::marshal, Stake::unmarshal))),
                 "signals", TypeEntry.model(SignalCapture.class, Map.of(
                         "binary", new ModelFormatPair<>(SignalCapture::marshal, SignalCapture::unmarshal))),
                 "notification", TypeEntry.model(Notification.class, Map.of(
