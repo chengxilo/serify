@@ -155,7 +155,7 @@ function parseSchemaVariants(arr: unknown[]): SchemaVariant[] {
 const KINDS = new Set([
   'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
   'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-  'enum', 'sum',
+  'enum', 'sum', 'int', 'bits',
 ]);
 
 /** Splits on every comma not nested inside <> or []. */
@@ -258,6 +258,18 @@ function decodeField(fm: FieldMap, sf: SchemaField, v: unknown): void {
   if (typ === 'bool')   { fm.setBool(name, Boolean(v)); return; }
   if (typ === 'string') { fm.setString(name, String(v)); return; }
   if (typ === 'bytes')  { fm.setBytes(name, Buffer.from(v as string, 'hex')); return; }
+  // int: a decimal string of any size, held as a bigint.
+  if (typ === 'int') {
+    if (typeof v !== 'string' || !/^-?\d+$/.test(v)) throw new Error(`int must be a decimal string, got ${JSON.stringify(v)}`);
+    fm._fields.set(name, BigInt(v));
+    return;
+  }
+  // bits: a string of 0 and 1, held as the boolean[] a list<bool> is.
+  if (typ === 'bits') {
+    if (typeof v !== 'string' || !/^[01]*$/.test(v)) throw new Error(`bits must be a string of 0 and 1, got ${JSON.stringify(v)}`);
+    fm._fields.set(name, Array.from(v, c => c === '1'));
+    return;
+  }
   if (typ === 'struct') {
     fm.setStruct(name, decodeFieldMap(v as Record<string, unknown>, sf.fields || [])); return;
   }
@@ -330,24 +342,21 @@ function splitMapTypes(typ: string): [string, string] {
   return ['', inner.trim()];
 }
 
+/**
+ * Every value goes through decodeField, so a map supports exactly the value
+ * types a bare field does.
+ */
 function decodeMap(valType: string, nestedSchema: SchemaField[], obj: Record<string, unknown>): Map<string, unknown> {
+  const valSf: SchemaField = { name: 'v', type: valType, fields: nestedSchema };
   const m = new Map<string, unknown>();
   for (const [k, item] of Object.entries(obj)) {
-    if (valType === 'struct') {
-      m.set(k, decodeFieldMap(item as Record<string, unknown>, nestedSchema));
-    } else if (valType === 'uint64' || valType === 'uint128') {
-      m.set(k, BigInt(item as string));
-    } else if (valType === 'int64' || valType === 'int128') {
-      m.set(k, BigInt(item as string));
-    } else if (valType === 'float32') {
-      m.set(k, Buffer.from(item as string, 'hex').readFloatLE(0));
-    } else if (valType === 'float64') {
-      m.set(k, Buffer.from(item as string, 'hex').readDoubleLE(0));
-    } else if (valType === 'bytes') {
-      m.set(k, Buffer.from(item as string, 'hex'));
-    } else {
-      m.set(k, item);
+    const tmp = new FieldMap();
+    try {
+      decodeField(tmp, valSf, item);
+    } catch (e) {
+      throw new Error(`[${JSON.stringify(k)}]: ${(e as Error).message}`);
     }
+    m.set(k, tmp._fields.get('v'));
   }
   return m;
 }
@@ -358,7 +367,7 @@ function decodeMap(valType: string, nestedSchema: SchemaField[], obj: Record<str
 const LIST_ELEMS = new Set([
   'uint8', 'uint16', 'uint32', 'uint64', 'uint128',
   'int8', 'int16', 'int32', 'int64', 'int128',
-  'float32', 'float64', 'bool', 'string', 'bytes',
+  'float32', 'float64', 'bool', 'string', 'bytes', 'int', 'bits',
   'struct',
 ]);
 
@@ -430,7 +439,7 @@ function encodeField(sf: SchemaField, v: unknown): unknown {
   if (typ === 'uint8' || typ === 'uint16' || typ === 'uint32' || typ === 'int8' || typ === 'int16' || typ === 'int32') {
     return typeof v === 'bigint' ? Number(v) : v;
   }
-  if (typ === 'uint64' || typ === 'uint128' || typ === 'int64' || typ === 'int128') {
+  if (typ === 'uint64' || typ === 'uint128' || typ === 'int64' || typ === 'int128' || typ === 'int') {
     // A number is accepted, but only where it still holds the value exactly.
     if (typeof v === 'number' && !Number.isSafeInteger(v)) {
       throw new Error(
@@ -446,6 +455,7 @@ function encodeField(sf: SchemaField, v: unknown): unknown {
   if (typ === 'bool')   return v;
   if (typ === 'string') return v;
   if (typ === 'bytes')  return (v as Buffer).toString('hex');
+  if (typ === 'bits')   return (v as boolean[]).map(b => (b ? '1' : '0')).join('');
   if (typ === 'struct') return encodeFieldMap(v as FieldMap, sf.fields || []);
   if (typ.startsWith('list<')) {
     const elem = typ.slice(5, -1);
@@ -478,27 +488,11 @@ function encodeSum(sf: SchemaField, v: unknown): unknown {
   return { [v.tag]: encodeField(sv.payload, v.value) };
 }
 
+/** Inverse of decodeMap: every value goes back out through encodeField. */
 function encodeMap(valType: string, nestedSchema: SchemaField[], m: Map<string, unknown>): Record<string, unknown> {
+  const valSf: SchemaField = { name: 'v', type: valType, fields: nestedSchema };
   const out: Record<string, unknown> = {};
-  const keys = Array.from(m.keys()).sort();
-  for (const k of keys) {
-    const item = m.get(k);
-    if (valType === 'struct') {
-      out[k] = encodeFieldMap(item as FieldMap, nestedSchema);
-    } else if (valType === 'uint64' || valType === 'uint128') {
-      out[k] = (item as bigint).toString();
-    } else if (valType === 'int64' || valType === 'int128') {
-      out[k] = (item as bigint).toString();
-    } else if (valType === 'float32') {
-      const b = Buffer.alloc(4); b.writeFloatLE(item as number, 0); out[k] = b.toString('hex');
-    } else if (valType === 'float64') {
-      const b = Buffer.alloc(8); b.writeDoubleLE(item as number, 0); out[k] = b.toString('hex');
-    } else if (valType === 'bytes') {
-      out[k] = (item as Buffer).toString('hex');
-    } else {
-      out[k] = item;
-    }
-  }
+  for (const k of Array.from(m.keys()).sort()) out[k] = encodeField(valSf, m.get(k));
   return out;
 }
 
