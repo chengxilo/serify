@@ -19,6 +19,7 @@ import { LedgerEntry } from './ledger';
 import { NotificationRecord } from './notification';
 import { OrderRecord } from './order';
 import { SignalCapture } from './signals';
+import { Stake } from './stake';
 import { TelemetryFrame } from './telemetry';
 
 /**
@@ -50,6 +51,7 @@ runSuite({
   ledger: binary(LedgerEntry),
   order: binary(OrderRecord),
   signals: binary(SignalCapture),
+  stake: binary(Stake),
   notification: binary(NotificationRecord),
   telemetry: binary(TelemetryFrame),
 });

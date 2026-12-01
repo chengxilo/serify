@@ -34,8 +34,11 @@ func runArgs(extra ...string) []string {
 //
 // The exceptions read GAP, declared in cases/.serify's gaps blocks: a BEAM
 // float is always finite, so Elixir cannot hold telemetry's float_nan or
-// float_inf; and only the Go and Rust libraries implement int and bits, so the
-// other workers do not register stake.
+// float_inf; and only four libraries implement int and bits, so the other
+// workers do not register stake.
+// intAndBitsLangs are the languages whose libraries implement int and bits.
+var intAndBitsLangs = []string{lang.Go, lang.Rust, lang.Java, lang.Node}
+
 func TestExamples(t *testing.T) {
 	requireLang(t, lang.Go)
 	set, err := conf.LoadSuite(filepath.Join(appdata, "cases"))
@@ -61,7 +64,7 @@ func TestExamples(t *testing.T) {
 			if l == lang.Elixir && slices.Contains(elixirGaps, id) {
 				want = report.StatusGap
 			}
-			if typeName, _, _ := conf.ParseTestID(id); typeName == "stake" && l != lang.Go && l != lang.Rust {
+			if typeName, _, _ := conf.ParseTestID(id); typeName == "stake" && !slices.Contains(intAndBitsLangs, l) {
 				want = report.StatusGap
 			}
 			if !decodeOnly[id] {
