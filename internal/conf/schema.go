@@ -55,23 +55,23 @@ var oneParamBase = map[idl.TypeKind]string{
 	idl.List: kind.List, idl.Option: kind.Optional, idl.Set: kind.Set, idl.Bag: kind.Bag,
 }
 
-func lower(s *idl.Schema, t *idl.Type) FieldType {
+func (l *lowering) lower(t *idl.Type) FieldType {
 	var ft FieldType
 	switch t.Kind {
 	case idl.Scalar:
 		ft = FieldType{Base: t.Scalar}
 	case idl.List, idl.Option, idl.Set, idl.Bag:
-		elem := lower(s, t.Elem)
+		elem := l.lower(t.Elem)
 		ft = FieldType{Base: oneParamBase[t.Kind], Elem: &elem}
 	case idl.Map, idl.OMap:
-		key, val := lower(s, t.Key), lower(s, t.Elem)
+		key, val := l.lower(t.Key), l.lower(t.Elem)
 		base := kind.Map
 		if t.Kind == idl.OMap {
 			base = kind.OMap
 		}
 		ft = FieldType{Base: base, Key: &key, Elem: &val}
 	case idl.Named:
-		ft = lowerDecl(s, s.Lookup(t.Name))
+		ft = l.decl(l.s.Lookup(t.Name))
 	}
 	if t.Refine == nil {
 		return ft
@@ -84,12 +84,36 @@ func lower(s *idl.Schema, t *idl.Type) FieldType {
 	return ft
 }
 
+// lowering lowers the types of one schema. active holds, for each declaration
+// being lowered, where its result will be: a use of one inside itself lowers
+// to a ref to it, or a recursive type would inline forever.
+type lowering struct {
+	s      *idl.Schema
+	active map[string]*FieldType
+}
+
+// lowerDecl lowers the declaration d in schema s.
 func lowerDecl(s *idl.Schema, d *idl.Decl) FieldType {
+	return (&lowering{s: s, active: map[string]*FieldType{}}).decl(d)
+}
+
+func (l *lowering) decl(d *idl.Decl) FieldType {
+	if def, ok := l.active[d.Name]; ok {
+		return FieldType{Base: kind.Ref, Name: d.Name, Def: def}
+	}
+	def := new(FieldType)
+	l.active[d.Name] = def
+	*def = l.declBody(d)
+	delete(l.active, d.Name)
+	return *def
+}
+
+func (l *lowering) declBody(d *idl.Decl) FieldType {
 	switch {
 	case d.Fields != nil:
 		fields := make([]Field, len(d.Fields))
 		for i, f := range d.Fields {
-			fields[i] = Field{Name: f.Name, Type: lower(s, f.Type)}
+			fields[i] = Field{Name: f.Name, Type: l.lower(f.Type)}
 		}
 		return FieldType{Base: kind.Struct, Name: d.Name, Fields: fields}
 	case d.Unit():
@@ -103,11 +127,11 @@ func lowerDecl(s *idl.Schema, d *idl.Decl) FieldType {
 		for i, a := range d.Arms {
 			variants[i] = Variant{Name: a.Name}
 			if a.Payload != nil {
-				pt := lower(s, a.Payload)
+				pt := l.lower(a.Payload)
 				variants[i].Type = &pt
 			}
 		}
 		return FieldType{Base: kind.Sum, Name: d.Name, Variants: variants}
 	}
-	return lower(s, d.Alias)
+	return l.lower(d.Alias)
 }

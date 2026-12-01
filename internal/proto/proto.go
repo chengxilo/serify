@@ -65,9 +65,12 @@ type PingRequest struct {
 type BindRequest struct {
 	Op     Op          `json:"op"`
 	Schema SchemaField `json:"schema"`
-	Type   string      `json:"type,omitempty"`
-	Format string      `json:"format,omitempty"`
-	Audit  bool        `json:"audit,omitempty"`
+	// Definitions holds each recursive type the schema refers to, ref<Name>,
+	// by Name.
+	Definitions map[string]SchemaField `json:"definitions,omitempty"`
+	Type        string                 `json:"type,omitempty"`
+	Format      string                 `json:"format,omitempty"`
+	Audit       bool                   `json:"audit,omitempty"`
 }
 
 // SchemaField is the wire representation of one schema field, or, without a
@@ -136,8 +139,11 @@ func NewPingRequest() PingRequest {
 }
 
 // NewBindRequest returns a bind request for one (type, format) and its schema.
-func NewBindRequest(schema SchemaField, typ, format string, audit bool) BindRequest {
-	return BindRequest{Op: OpBind, Schema: schema, Type: typ, Format: format, Audit: audit}
+func NewBindRequest(root conf.FieldType, typ, format string, audit bool) BindRequest {
+	return BindRequest{
+		Op: OpBind, Schema: Schema(root), Definitions: Definitions(root),
+		Type: typ, Format: format, Audit: audit,
+	}
 }
 
 // NewSerializeRequest returns a serialize request for one case.
@@ -296,6 +302,9 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		var b [8]byte
 		binary.LittleEndian.PutUint64(b[:], bits)
 		return hex.EncodeToString(b[:]), nil
+
+	case kind.Ref:
+		return encodeValue(v, *ft.Def)
 
 	case kind.Uint64, kind.Int64, kind.Uint128, kind.Int128, kind.Int:
 		// A JSON number is a float64 to most parsers, which cannot hold these.
@@ -467,6 +476,39 @@ func encodeBytes(v any) (any, error) {
 // Schema converts the type under test to the bind message's schema node.
 func Schema(root conf.FieldType) SchemaField {
 	return schemaFieldOfType("", root)
+}
+
+// Definitions returns, by name, the schema node of every recursive type root
+// refers to, at any depth, or nil when it refers to none.
+func Definitions(root conf.FieldType) map[string]SchemaField {
+	var defs map[string]SchemaField
+	var walk func(ft *conf.FieldType)
+	walk = func(ft *conf.FieldType) {
+		if ft == nil {
+			return
+		}
+		if ft.Base == kind.Ref {
+			if _, done := defs[ft.Name]; done {
+				return
+			}
+			if defs == nil {
+				defs = map[string]SchemaField{}
+			}
+			defs[ft.Name] = schemaFieldOfType("", *ft.Def)
+			walk(ft.Def)
+			return
+		}
+		walk(ft.Elem)
+		walk(ft.Key)
+		for i := range ft.Fields {
+			walk(&ft.Fields[i].Type)
+		}
+		for _, v := range ft.Variants {
+			walk(v.Type)
+		}
+	}
+	walk(&root)
+	return defs
 }
 
 // SchemaFields converts a conf.Field slice to wire SchemaFields, recursing

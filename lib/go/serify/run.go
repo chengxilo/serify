@@ -224,16 +224,16 @@ func Run(suite Suite) {
 
 		case string(proto.OpBind):
 			var msg struct {
-				Schema SchemaField `json:"schema"`
-				Type   string      `json:"type"`
-				Format string      `json:"format"`
-				Audit  bool        `json:"audit"`
+				Schema      SchemaField            `json:"schema"`
+				Definitions map[string]SchemaField `json:"definitions"`
+				Type        string                 `json:"type"`
+				Format      string                 `json:"format"`
+				Audit       bool                   `json:"audit"`
 			}
 			if err := json.Unmarshal(line, &msg); err != nil {
 				emitErr(nil, proto.OpBind, proto.StatusError, err.Error())
 				continue
 			}
-			schema = msg.Schema
 
 			if msg.Type == "" {
 				emitErr(nil, proto.OpBind, proto.StatusError, `bind requires a "type" field`)
@@ -253,7 +253,7 @@ func Run(suite Suite) {
 				emitSkip()
 				continue
 			}
-			if kinds := unsupportedKinds(msg.Schema); len(kinds) > 0 {
+			if kinds := unsupportedKinds(msg.Schema, msg.Definitions); len(kinds) > 0 {
 				unbind()
 				emit(map[string]any{
 					"op":       proto.OpBind,
@@ -262,6 +262,13 @@ func Run(suite Suite) {
 				})
 				continue
 			}
+			resolved, err := resolveRefs(msg.Schema, msg.Definitions)
+			if err != nil {
+				unbind()
+				emitErr(nil, proto.OpBind, proto.StatusError, err.Error())
+				continue
+			}
+			schema = resolved
 			currentSerialize = bf.serializer
 			currentDeserialize = bf.deserializer
 

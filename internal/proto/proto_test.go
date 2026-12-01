@@ -247,8 +247,11 @@ func TestEncodeData_SumRoot(t *testing.T) {
 func TestWriter_NoHTMLEscaping(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf)
+	str := conf.FieldType{Base: kind.String}
 	require.NoError(t, w.Write(NewBindRequest(
-		SchemaField{Type: kind.Struct, Fields: []SchemaField{{Name: "profile", Type: "optional<string>"}}},
+		conf.FieldType{Base: kind.Struct, Fields: []conf.Field{
+			{Name: "profile", Type: conf.FieldType{Base: kind.Optional, Elem: &str}},
+		}},
 		"customer", "binary", false)))
 	line := buf.String()
 	assert.Contains(t, line, `"optional<string>"`)
@@ -259,10 +262,30 @@ func TestWriter_NoHTMLEscaping(t *testing.T) {
 
 func TestNewRequests_StampOp(t *testing.T) {
 	assert.Equal(t, OpPing, NewPingRequest().Op)
-	assert.Equal(t, OpBind, NewBindRequest(SchemaField{}, "", "", false).Op)
+	assert.Equal(t, OpBind, NewBindRequest(conf.FieldType{Base: kind.Struct}, "", "", false).Op)
 	assert.Equal(t, OpSerialize, NewSerializeRequest("", nil).Op)
 	assert.Equal(t, OpDeserialize, NewDeserializeRequest("", "").Op)
 	assert.Equal(t, OpExit, NewExitRequest().Op)
+}
+
+// A recursive type is a ref inside its own definition, and the bind message
+// carries the definition once.
+func TestNewBindRequest_Definitions(t *testing.T) {
+	tree := &conf.FieldType{Base: kind.Struct, Name: "Tree"}
+	ref := conf.FieldType{Base: kind.Ref, Name: "Tree", Def: tree}
+	tree.Fields = []conf.Field{
+		{Name: "v", Type: conf.FieldType{Base: kind.Uint8}},
+		{Name: "kids", Type: conf.FieldType{Base: kind.List, Elem: &ref}},
+	}
+	req := NewBindRequest(*tree, "tree", "binary", false)
+	assert.Equal(t, "list<ref<Tree>>", req.Schema.Fields[1].Type)
+	assert.Equal(t, map[string]SchemaField{"Tree": {Type: kind.Struct, Fields: []SchemaField{
+		{Name: "v", Type: kind.Uint8}, {Name: "kids", Type: "list<ref<Tree>>"},
+	}}}, req.Definitions)
+
+	out, err := EncodeData(map[string]any{"v": 1, "kids": []any{map[string]any{"v": 2, "kids": []any{}}}}, *tree)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"v": 1, "kids": []any{map[string]any{"v": 2, "kids": []any{}}}}, out)
 }
 
 func TestSchemaFields_ArrayOfStructCarriesFields(t *testing.T) {

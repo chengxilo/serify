@@ -74,7 +74,7 @@ func build(files []srcFile) (*Schema, error) {
 	// Names first, then cycles, then everything that follows aliases: the
 	// later checks walk alias chains, which only end once both hold.
 	for _, check := range []func() error{
-		s.checkNames, s.checkCycles, s.checkShapes,
+		s.checkNames, s.checkFinite, s.checkShapes,
 		s.checkFormats, s.checkTests, s.checkGaps, s.checkKnownFailures,
 	} {
 		if err := check(); err != nil {
@@ -294,43 +294,47 @@ func (s *Schema) checkNames() error {
 	return nil
 }
 
-// checkCycles rejects recursive types. The language has them; the wire cannot
-// carry them until the bind schema names its definitions (stage 2).
-func (s *Schema) checkCycles() error {
-	const (
-		unvisited = iota
-		active
-		done
-	)
-	state := map[string]int{}
-	var path []string
-	var visit func(d *Decl) error
-	visit = func(d *Decl) error {
-		state[d.Name] = active
-		path = append(path, d.Name)
-		err := d.types(func(t *Type) error {
-			if t.Kind != Named {
-				return nil
+// checkFinite rejects a type with no finite value, every value of which holds
+// another of itself, as `type Node = { next: Node }` does. A type may refer to
+// itself so long as some path through it ends: an option may be none, a
+// collection empty, a sum another arm.
+func (s *Schema) checkFinite() error {
+	finite := map[string]bool{}
+	var typeFinite func(t *Type) bool
+	typeFinite = func(t *Type) bool {
+		switch t.Kind {
+		case Named:
+			return finite[t.Name]
+		case Scalar, Option:
+			return true
+		}
+		// A collection is finite when it may be empty, or when what it holds is.
+		if t.Refine == nil || t.Refine.ContainsLen(0) {
+			return true
+		}
+		return typeFinite(t.Elem) && (t.Key == nil || typeFinite(t.Key))
+	}
+	declFinite := func(d *Decl) bool {
+		switch {
+		case d.Alias != nil:
+			return typeFinite(d.Alias)
+		case d.Arms != nil:
+			return slices.ContainsFunc(d.Arms, func(a *Arm) bool { return a.Payload == nil || typeFinite(a.Payload) })
+		}
+		return !slices.ContainsFunc(d.Fields, func(f *Field) bool { return !typeFinite(f.Type) })
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, d := range s.order {
+			if !finite[d.Name] && declFinite(d) {
+				finite[d.Name], changed = true, true
 			}
-			switch state[t.Name] {
-			case active:
-				cycle := append(slices.Clone(path[slices.Index(path, t.Name):]), t.Name)
-				return errorf(t.Pos, "type %s refers to itself (%s); recursive types arrive in stage 2 and are not supported yet",
-					t.Name, strings.Join(cycle, " → "))
-			case unvisited:
-				return visit(s.decls[t.Name])
-			}
-			return nil
-		})
-		path = path[:len(path)-1]
-		state[d.Name] = done
-		return err
+		}
 	}
 	for _, d := range s.order {
-		if state[d.Name] == unvisited {
-			if err := visit(d); err != nil {
-				return err
-			}
+		if !finite[d.Name] {
+			return errorf(d.Pos, "type %s has no finite value: each one holds another %s; "+
+				"put an option, a collection or another arm in the way", d.Name, d.Name)
 		}
 	}
 	return nil

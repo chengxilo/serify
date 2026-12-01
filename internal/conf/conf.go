@@ -40,7 +40,8 @@ type FieldType struct {
 	Fields   []Field    // for struct (and list<struct> / optional<struct> / map<K,struct> via Elem)
 	Values   []string   // for enum
 	Variants []Variant  // for sum
-	Name     string     // the declared name of a struct, enum or sum, for messages
+	Name     string     // the declared name of a struct, enum, sum or ref, for messages
+	Def      *FieldType // for ref: the definition it refers to
 	// Refine holds every refinement the type picked up on its way here (an
 	// alias's and the use site's both apply). Case data must satisfy all.
 	Refine []*idl.Refinement
@@ -64,6 +65,10 @@ func KindsIn(root FieldType) []string {
 			return
 		}
 		seen[ft.Base] = true
+		if ft.Base == kind.Ref {
+			// The definition is lowered in full where it is first used.
+			return
+		}
 		walk(ft.Elem)
 		walk(ft.Key)
 		for _, f := range ft.Fields {
@@ -119,6 +124,8 @@ func (ft FieldType) String() string {
 		return fmt.Sprintf("%s<%s,%d>", kind.Array, ft.Elem, ft.ArrayN)
 	case kind.Map, kind.OMap:
 		return fmt.Sprintf("%s<%s,%s>", ft.Base, ft.Key, ft.Elem)
+	case kind.Ref:
+		return fmt.Sprintf("%s<%s>", kind.Ref, ft.Name)
 	case kind.Enum:
 		// Self-describing, like list<T>: the worker gets the variants so it can
 		// derive an ordinal. The value itself still travels as the variant name.

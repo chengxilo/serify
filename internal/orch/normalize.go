@@ -65,6 +65,8 @@ func canonical(v any, ft conf.FieldType) any {
 			return v
 		}
 		return []any{canonical(pair[0], *ft.Key), canonical(pair[1], *ft.Elem)}
+	case kind.Ref:
+		return canonical(v, *ft.Def)
 	case kind.Sum:
 		obj, ok := v.(map[string]any)
 		if !ok || len(obj) != 1 {

@@ -370,6 +370,18 @@ fn expand_enum(name: &syn::Ident, data: &syn::DataEnum) -> syn::Result<TokenStre
         impl serify::SerifyModel for #name {
             #value_impl
         }
+
+        // As a sum payload, a sum is its value, as under test.
+        impl serify::SerifyPayload for #name {
+            fn from_payload(v: &serify::FieldValue)
+                -> ::std::result::Result<Self, ::std::string::String>
+            {
+                <Self as serify::SerifyModel>::from_value(v)
+            }
+            fn to_payload(&self) -> serify::FieldValue {
+                <Self as serify::SerifyModel>::to_value(self)
+            }
+        }
     })
 }
 
@@ -643,8 +655,9 @@ enum TypeKind {
     MapString,
     // HashMap<String, T> where T: SerifyModel
     MapNested(syn::Ident),
-    // Any other named type - treated as nested SerifyModel
-    Nested(syn::Ident),
+    // Any other type: it says how it sits in a field (SerifyField) or a sum
+    // payload (SerifyPayload) — a model, a Box of one, a transparent newtype.
+    Nested(Type),
 }
 
 fn classify(ty: &Type) -> TypeKind {
@@ -653,12 +666,7 @@ fn classify(ty: &Type) -> TypeKind {
             // Ignore leading `::` and crate qualifiers; look at the last segment only.
             let seg = match tp.path.segments.last() {
                 Some(s) => s,
-                None => {
-                    return TypeKind::Nested(syn::Ident::new(
-                        "Unknown",
-                        proc_macro2::Span::call_site(),
-                    ))
-                }
+                None => return TypeKind::Nested(syn::parse_quote!(Unknown)),
             };
             let ident = seg.ident.to_string();
             match ident.as_str() {
@@ -723,7 +731,7 @@ fn classify(ty: &Type) -> TypeKind {
                             }
                         }
                     }
-                    TypeKind::Nested(seg.ident.clone())
+                    TypeKind::Nested(ty.clone())
                 }
                 "HashMap" => {
                     if let PathArguments::AngleBracketed(ab) = &seg.arguments {
@@ -748,7 +756,7 @@ fn classify(ty: &Type) -> TypeKind {
                             }
                         }
                     }
-                    TypeKind::Nested(seg.ident.clone())
+                    TypeKind::Nested(ty.clone())
                 }
                 "Option" => {
                     if let PathArguments::AngleBracketed(ab) = &seg.arguments {
@@ -771,9 +779,9 @@ fn classify(ty: &Type) -> TypeKind {
                             }
                         }
                     }
-                    TypeKind::Nested(seg.ident.clone())
+                    TypeKind::Nested(ty.clone())
                 }
-                _ => TypeKind::Nested(seg.ident.clone()),
+                _ => TypeKind::Nested(ty.clone()),
             }
         }
         Type::Array(arr) => {
@@ -795,12 +803,9 @@ fn classify(ty: &Type) -> TypeKind {
                 }
             }
             // Fall through to unknown
-            TypeKind::Nested(syn::Ident::new(
-                "_UnknownArray",
-                proc_macro2::Span::call_site(),
-            ))
+            TypeKind::Nested(syn::parse_quote!(_UnknownArray))
         }
-        _ => TypeKind::Nested(syn::Ident::new("_Unknown", proc_macro2::Span::call_site())),
+        _ => TypeKind::Nested(syn::parse_quote!(_Unknown)),
     }
 }
 

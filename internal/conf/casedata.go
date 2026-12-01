@@ -92,6 +92,9 @@ func decodeShape(ft FieldType, v *idl.Value) (any, error) {
 	case kind.Float32, kind.Float64, kind.Float16, kind.BFloat16:
 		return decodeFloat(ft.Base, v)
 
+	case kind.Ref:
+		return decodeValue(*ft.Def, v)
+
 	case kind.Bool:
 		if isWord(v, "true") {
 			return true, nil

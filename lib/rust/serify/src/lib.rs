@@ -93,6 +93,26 @@ macro_rules! serify_scalar {
     )*};
 }
 
+/// A `Box` sits in a field and in a sum payload as what it holds: how a
+/// recursive model refers to itself.
+impl<T: SerifyField> SerifyField for Box<T> {
+    fn serify_read(fm: &FieldMap, key: &str) -> Result<Self, String> {
+        T::serify_read(fm, key).map(Box::new)
+    }
+    fn serify_write(&self, fm: &mut FieldMap, key: &str) {
+        (**self).serify_write(fm, key);
+    }
+}
+
+impl<T: SerifyPayload> SerifyPayload for Box<T> {
+    fn from_payload(v: &FieldValue) -> Result<Self, String> {
+        T::from_payload(v).map(Box::new)
+    }
+    fn to_payload(&self) -> FieldValue {
+        (**self).to_payload()
+    }
+}
+
 /// A `Vec<bool>` is how a `bits` sits in a field (and a `list<bool>`); this
 /// impl is what lets an `Option<Vec<bool>>` hold an `option<bits>`.
 impl SerifyField for Vec<bool> {
@@ -549,7 +569,7 @@ fn parse_schema_variants(arr: &[Value]) -> Vec<SchemaVariant> {
 const KINDS: &[&str] = &[
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
+    "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap", "ref",
 ];
 
 /// Splits on every comma not nested inside `<>` or `[]`.
@@ -575,7 +595,7 @@ fn split_top_level(s: &str) -> Vec<&str> {
 /// Every kind in the schema this library does not implement, sorted. An unknown
 /// kind's parameters are not looked into, since nothing here knows their shape.
 #[cfg(feature = "worker")]
-fn unsupported_kinds(schema: &SchemaField) -> Vec<String> {
+fn unsupported_kinds(schema: &SchemaField, defs: &HashMap<String, SchemaField>) -> Vec<String> {
     fn typ(t: &str, missing: &mut std::collections::BTreeSet<String>) {
         let (base, inner) = match t.split_once('<') {
             Some((base, rest)) => (base, rest.strip_suffix('>')),
@@ -585,7 +605,7 @@ fn unsupported_kinds(schema: &SchemaField) -> Vec<String> {
             missing.insert(base.to_string());
             return;
         }
-        let Some(inner) = inner.filter(|_| base != "enum" && base != "sum") else {
+        let Some(inner) = inner.filter(|_| base != "enum" && base != "sum" && base != "ref") else {
             return;
         };
         let params = split_top_level(inner);
@@ -614,6 +634,9 @@ fn unsupported_kinds(schema: &SchemaField) -> Vec<String> {
     }
     let mut missing = std::collections::BTreeSet::new();
     field(schema, &mut missing);
+    for def in defs.values() {
+        field(def, &mut missing);
+    }
     missing.into_iter().collect()
 }
 
@@ -707,6 +730,56 @@ fn half_format(typ: &str) -> half::Format {
     }
 }
 
+#[cfg(feature = "worker")]
+thread_local! {
+    /// What each ref<Name> in the bound schema stands for, from the bind
+    /// message's definitions. The worker loop binds one schema at a time, on
+    /// one thread, so only the bound schema's definitions are ever in use.
+    static DEFINITIONS: RefCell<HashMap<String, SchemaField>> = RefCell::new(HashMap::new());
+}
+
+/// Makes `defs` the definitions refs resolve against.
+#[cfg(feature = "worker")]
+pub(crate) fn set_definitions(defs: HashMap<String, SchemaField>) {
+    DEFINITIONS.with(|d| *d.borrow_mut() = defs);
+}
+
+#[cfg(feature = "worker")]
+fn parse_definitions(v: &Value) -> HashMap<String, SchemaField> {
+    v.as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(name, node)| (name.clone(), parse_schema_node(node, "")))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A node whose type is ref<Name> stands for the definition Name, under the
+/// node's own name; any other node stands for itself.
+#[cfg(feature = "worker")]
+fn resolve_ref(sf: SchemaField) -> Result<SchemaField, String> {
+    let Some(name) = sf
+        .typ
+        .strip_prefix("ref<")
+        .and_then(|r| r.strip_suffix('>'))
+    else {
+        return Ok(sf);
+    };
+    let def = DEFINITIONS
+        .with(|d| d.borrow().get(name).cloned())
+        .ok_or_else(|| {
+            format!(
+                "{} refers to {name}, which the definitions do not hold",
+                sf.name
+            )
+        })?;
+    Ok(SchemaField {
+        name: sf.name,
+        ..def
+    })
+}
+
 /// Reads the one-key object a sum, an option or an enum travels as.
 #[cfg(feature = "worker")]
 fn single_tag(v: &Value) -> Result<(&str, &Value), String> {
@@ -762,6 +835,9 @@ pub fn decode_field_map(data: &Value, schema: &[SchemaField]) -> Result<FieldMap
 
 #[cfg(feature = "worker")]
 fn decode_field(fm: &mut FieldMap, sf: &SchemaField, v: &Value) -> Result<(), String> {
+    if sf.typ.starts_with("ref<") {
+        return decode_field(fm, &resolve_ref(sf.clone())?, v);
+    }
     let name = sf.name.as_str();
     match sf.typ.as_str() {
         "uint8" => fm.set_u8(name, v.as_u64().ok_or("uint8")? as u8),
@@ -949,12 +1025,13 @@ fn decode_list(fm: &mut FieldMap, sf: &SchemaField, elem: &str, v: &Value) -> Re
     let arr = v.as_array().ok_or("list must be array")?;
 
     // Each element is decoded as if it were a one-field record, then unwrapped.
-    let elem_sf = SchemaField {
+    let elem_sf = resolve_ref(SchemaField {
         name: "e".to_string(),
         typ: elem.to_string(),
         fields: sf.fields.clone(),
         ..Default::default()
-    };
+    })?;
+    let elem = elem_sf.typ.as_str();
     let mut vals = Vec::with_capacity(arr.len());
     for (i, item) in arr.iter().enumerate() {
         let mut tmp = FieldMap::new();
@@ -1096,6 +1173,9 @@ pub fn encode_field_map(fm: &FieldMap, schema: &[SchemaField]) -> Result<Value, 
 
 #[cfg(feature = "worker")]
 fn encode_field(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
+    if sf.typ.starts_with("ref<") {
+        return encode_field(&resolve_ref(sf.clone())?, fv);
+    }
     match sf.typ.as_str() {
         "uint8" => {
             if let FieldValue::U8(v) = fv {
@@ -1303,6 +1383,13 @@ fn encode_field(sf: &SchemaField, fv: &FieldValue) -> Result<Value, String> {
 /// Inverse of `decode_list` and the same shape: the match unpacks the typed list
 /// variant, then every element goes back out through `encode_field`.
 fn encode_list(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, String> {
+    let elem_sf = resolve_ref(SchemaField {
+        name: "e".to_string(),
+        typ: elem.to_string(),
+        fields: sf.fields.clone(),
+        ..Default::default()
+    })?;
+    let elem = elem_sf.typ.as_str();
     // Unpack the typed list into per-element FieldValues.
     macro_rules! unpack {
         ($list:ident, $scalar:ident) => {
@@ -1339,7 +1426,7 @@ fn encode_list(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, S
             if let FieldValue::ListStruct(v) = fv {
                 let arr: Result<Vec<_>, _> = v
                     .iter()
-                    .map(|nested| encode_field_map(nested, &sf.fields))
+                    .map(|nested| encode_field_map(nested, &elem_sf.fields))
                     .collect();
                 return Ok(Value::Array(arr?));
             }
@@ -1348,12 +1435,6 @@ fn encode_list(sf: &SchemaField, elem: &str, fv: &FieldValue) -> Result<Value, S
         _ => return Err(format!("unsupported list element type {}", elem)),
     };
 
-    let elem_sf = SchemaField {
-        name: "e".to_string(),
-        typ: elem.to_string(),
-        fields: sf.fields.clone(),
-        ..Default::default()
-    };
     let out: Result<Vec<_>, _> = vals
         .iter()
         .enumerate()
@@ -1808,6 +1889,7 @@ pub fn run_suite(suite: Suite) {
 
             "bind" => {
                 schema = parse_schema_node(&msg["schema"], "");
+                let definitions = parse_definitions(&msg["definitions"]);
 
                 let type_name = msg["type"].as_str().unwrap_or("");
                 let format_name = msg["format"].as_str().unwrap_or("");
@@ -1830,12 +1912,13 @@ pub fn run_suite(suite: Suite) {
                     emit!(json!({"op": "bind", "status": "SKIPPED"}));
                     continue;
                 }
-                let kinds = unsupported_kinds(&schema);
+                let kinds = unsupported_kinds(&schema, &definitions);
                 if !kinds.is_empty() {
                     active = None;
                     emit!(json!({"op": "bind", "status": "UNSUPPORTED", "kinds": kinds}));
                     continue;
                 }
+                set_definitions(definitions);
                 audit_enabled = msg["audit"].as_bool().unwrap_or(false);
 
                 emit!(json!({"op": "bind", "status": "OK"}));
@@ -2136,13 +2219,75 @@ mod tests {
         for v in vectors {
             let name = v["name"].as_str().expect("vector name");
             let schema = parse_schema_node(&v["schema"], "");
-            assert!(unsupported_kinds(&schema).is_empty(), "{name}");
+            let definitions = parse_definitions(&v["definitions"]);
+            assert!(
+                unsupported_kinds(&schema, &definitions).is_empty(),
+                "{name}"
+            );
+            set_definitions(definitions);
             let root =
                 decode_value(&schema, &v["data"]).unwrap_or_else(|e| panic!("{name}: decode: {e}"));
             let back =
                 encode_value(&schema, &root).unwrap_or_else(|e| panic!("{name}: encode: {e}"));
             assert_eq!(back, v["data"], "{name} did not round-trip");
         }
+    }
+
+    /// A recursive model refers to itself through a Vec, an Option<Box> or a
+    /// Box in a sum payload or a field.
+    #[test]
+    fn derive_recursive_models() {
+        #[derive(SerifyModel, Debug, PartialEq)]
+        struct Tree {
+            value: i32,
+            children: Vec<Tree>,
+        }
+        #[derive(SerifyModel, Debug, PartialEq)]
+        struct Pair {
+            l: Box<Expr>,
+            r: Box<Expr>,
+        }
+        #[derive(SerifyModel, Debug, PartialEq)]
+        enum Expr {
+            Num(i64),
+            Neg(Box<Expr>),
+            Add(Pair),
+        }
+        #[derive(SerifyModel, Debug, PartialEq)]
+        struct Chain {
+            v: u8,
+            next: Option<Box<Chain>>,
+        }
+        #[derive(SerifyModel, Debug, PartialEq)]
+        struct Recursive {
+            tree: Tree,
+            expr: Expr,
+            chain: Chain,
+            forest: HashMap<String, Tree>,
+        }
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../vectors/partial/vectors.json"
+        );
+        let vectors: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let v = vectors
+            .iter()
+            .find(|v| v["name"] == "recursive/deep")
+            .unwrap();
+        let schema = parse_schema_node(&v["schema"], "");
+        set_definitions(parse_definitions(&v["definitions"]));
+        let m = Recursive::from_value(&decode_value(&schema, &v["data"]).unwrap()).unwrap();
+        assert_eq!(
+            m.expr,
+            Expr::Add(Pair {
+                l: Box::new(Expr::Num(1)),
+                r: Box::new(Expr::Neg(Box::new(Expr::Num(-2)))),
+            })
+        );
+        assert_eq!(m.chain.next.as_ref().unwrap().v, 2);
+        assert_eq!(m.tree.children[1].children[0].value, 4);
+        assert_eq!(encode_value(&schema, &m.to_value()).unwrap(), v["data"]);
     }
 
     /// A nested option keeps some(none) apart from none.
@@ -2209,13 +2354,22 @@ mod tests {
         };
         for v in read("vectors.json") {
             let schema = parse_schema_node(&v["schema"], "");
-            assert!(unsupported_kinds(&schema).is_empty(), "{}", v["name"]);
+            assert!(
+                unsupported_kinds(&schema, &HashMap::new()).is_empty(),
+                "{}",
+                v["name"]
+            );
         }
         for k in read("kinds.json") {
             let schema = parse_schema_node(&k["schema"], "");
             let want: Vec<String> =
                 serde_json::from_value(k["unsupported"].clone()).expect("unsupported");
-            assert_eq!(unsupported_kinds(&schema), want, "{}", k["name"]);
+            assert_eq!(
+                unsupported_kinds(&schema, &HashMap::new()),
+                want,
+                "{}",
+                k["name"]
+            );
         }
     }
 

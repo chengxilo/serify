@@ -53,3 +53,26 @@ test Collections {
     pm: { { x: 1, y: 2 }: "a", { x: 0, y: 0 }: "o" } }
   case empty = { s: [], b: [], o: {}, sp: [], op: {}, pm: {} }
 }
+
+type Tree = { value: int32, children: list<Tree> }
+type Expr =
+  | num(int64)
+  | neg(Expr)
+  | add(Pair)
+type Pair = { l: Expr, r: Expr }
+type Chain = { v: uint8, next: option<Chain> }
+type Recursive = { tree: Tree, expr: Expr, chain: Chain, forest: map<string, Tree> }
+test Recursive {
+  formats: wire(bytes)
+  case deep = {
+    tree: { value: 1, children: [{ value: 2, children: [] }, { value: 3, children: [{ value: 4, children: [] }] }] },
+    expr: add({ l: num(1), r: neg(num(-2)) }),
+    chain: { v: 1, next: { v: 2, next: null } },
+    forest: { "a": { value: 5, children: [{ value: 6, children: [] }] } },
+  }
+}
+test Tree {
+  formats: wire(bytes)
+  case leaf = { value: 0, children: [] }
+  case branch = { value: -1, children: [{ value: 1, children: [] }] }
+}

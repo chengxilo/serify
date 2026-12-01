@@ -467,5 +467,286 @@
         "none": null
       }
     }
+  },
+  {
+    "name": "recursive/deep",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "tree",
+          "type": "struct",
+          "fields": [
+            {
+              "name": "value",
+              "type": "int32"
+            },
+            {
+              "name": "children",
+              "type": "list\u003cref\u003cTree\u003e\u003e"
+            }
+          ]
+        },
+        {
+          "name": "expr",
+          "type": "sum\u003cnum: int64, neg: ref\u003cExpr\u003e, add: struct\u003e",
+          "variants": [
+            {
+              "name": "num",
+              "payload": {
+                "name": "num",
+                "type": "int64"
+              }
+            },
+            {
+              "name": "neg",
+              "payload": {
+                "name": "neg",
+                "type": "ref\u003cExpr\u003e"
+              }
+            },
+            {
+              "name": "add",
+              "payload": {
+                "name": "add",
+                "type": "struct",
+                "fields": [
+                  {
+                    "name": "l",
+                    "type": "ref\u003cExpr\u003e"
+                  },
+                  {
+                    "name": "r",
+                    "type": "ref\u003cExpr\u003e"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "chain",
+          "type": "struct",
+          "fields": [
+            {
+              "name": "v",
+              "type": "uint8"
+            },
+            {
+              "name": "next",
+              "type": "optional\u003cref\u003cChain\u003e\u003e"
+            }
+          ]
+        },
+        {
+          "name": "forest",
+          "type": "map\u003cstring,struct\u003e",
+          "fields": [
+            {
+              "name": "value",
+              "type": "int32"
+            },
+            {
+              "name": "children",
+              "type": "list\u003cref\u003cTree\u003e\u003e"
+            }
+          ],
+          "key_type": "string"
+        }
+      ]
+    },
+    "definitions": {
+      "Chain": {
+        "type": "struct",
+        "fields": [
+          {
+            "name": "v",
+            "type": "uint8"
+          },
+          {
+            "name": "next",
+            "type": "optional\u003cref\u003cChain\u003e\u003e"
+          }
+        ]
+      },
+      "Expr": {
+        "type": "sum\u003cnum: int64, neg: ref\u003cExpr\u003e, add: struct\u003e",
+        "variants": [
+          {
+            "name": "num",
+            "payload": {
+              "name": "num",
+              "type": "int64"
+            }
+          },
+          {
+            "name": "neg",
+            "payload": {
+              "name": "neg",
+              "type": "ref\u003cExpr\u003e"
+            }
+          },
+          {
+            "name": "add",
+            "payload": {
+              "name": "add",
+              "type": "struct",
+              "fields": [
+                {
+                  "name": "l",
+                  "type": "ref\u003cExpr\u003e"
+                },
+                {
+                  "name": "r",
+                  "type": "ref\u003cExpr\u003e"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Tree": {
+        "type": "struct",
+        "fields": [
+          {
+            "name": "value",
+            "type": "int32"
+          },
+          {
+            "name": "children",
+            "type": "list\u003cref\u003cTree\u003e\u003e"
+          }
+        ]
+      }
+    },
+    "data": {
+      "chain": {
+        "next": {
+          "some": {
+            "next": {
+              "none": null
+            },
+            "v": 2
+          }
+        },
+        "v": 1
+      },
+      "expr": {
+        "add": {
+          "l": {
+            "num": "1"
+          },
+          "r": {
+            "neg": {
+              "num": "-2"
+            }
+          }
+        }
+      },
+      "forest": {
+        "a": {
+          "children": [
+            {
+              "children": [],
+              "value": 6
+            }
+          ],
+          "value": 5
+        }
+      },
+      "tree": {
+        "children": [
+          {
+            "children": [],
+            "value": 2
+          },
+          {
+            "children": [
+              {
+                "children": [],
+                "value": 4
+              }
+            ],
+            "value": 3
+          }
+        ],
+        "value": 1
+      }
+    }
+  },
+  {
+    "name": "tree/leaf",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "value",
+          "type": "int32"
+        },
+        {
+          "name": "children",
+          "type": "list\u003cref\u003cTree\u003e\u003e"
+        }
+      ]
+    },
+    "definitions": {
+      "Tree": {
+        "type": "struct",
+        "fields": [
+          {
+            "name": "value",
+            "type": "int32"
+          },
+          {
+            "name": "children",
+            "type": "list\u003cref\u003cTree\u003e\u003e"
+          }
+        ]
+      }
+    },
+    "data": {
+      "children": [],
+      "value": 0
+    }
+  },
+  {
+    "name": "tree/branch",
+    "schema": {
+      "type": "struct",
+      "fields": [
+        {
+          "name": "value",
+          "type": "int32"
+        },
+        {
+          "name": "children",
+          "type": "list\u003cref\u003cTree\u003e\u003e"
+        }
+      ]
+    },
+    "definitions": {
+      "Tree": {
+        "type": "struct",
+        "fields": [
+          {
+            "name": "value",
+            "type": "int32"
+          },
+          {
+            "name": "children",
+            "type": "list\u003cref\u003cTree\u003e\u003e"
+          }
+        ]
+      }
+    },
+    "data": {
+      "children": [
+        {
+          "children": [],
+          "value": 1
+        }
+      ],
+      "value": -1
+    }
   }
 ]
