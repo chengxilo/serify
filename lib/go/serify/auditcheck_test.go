@@ -5,6 +5,8 @@ package serify
 
 import (
 	"math"
+	"math/big"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -201,4 +203,26 @@ func TestCompareFieldMaps_NilValuesAreNotMutations(t *testing.T) {
 	before := snapshotFieldMap(fm)
 	fm.SetBytes("payload", []byte{1})
 	assert.Equal(t, []string{"payload"}, compareFieldMaps(before, fm))
+}
+
+// An int and bits are mutable in place, so the snapshot must copy them: one
+// that shared them would show no diff and the audit would go green.
+func TestSnapshot_DeepCopiesIntAndBits(t *testing.T) {
+	fm := NewFieldMap()
+	fm.SetBig("n", big.NewInt(7))
+	fm.SetListBool("flags", []bool{true, false})
+	fm.SetListBig("ns", []*big.Int{big.NewInt(1)})
+
+	before := snapshotFieldMap(fm)
+	n, _ := fm.GetBig("n")
+	n.SetInt64(8)
+	flags, _ := fm.GetListBool("flags")
+	flags[1] = true
+	ns, _ := fm.GetListBig("ns")
+	ns[0].SetInt64(2)
+
+	diffs := compareFieldMaps(before, fm)
+	slices.Sort(diffs)
+	assert.Equal(t, []string{"flags", "n", "ns"}, diffs)
+	assert.Empty(t, compareFieldMaps(snapshotFieldMap(fm), fm), "a copy equals its source")
 }
