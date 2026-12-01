@@ -77,8 +77,8 @@ func runValidate(casesDir string, workerDirs []string) error {
 	fmt.Printf("\n  Total: %d types, %d test ids\n\n", len(set.Types), len(set.TestIDs()))
 	for _, l := range slices.Sorted(maps.Keys(set.Gaps)) {
 		g := set.Gaps[l]
-		fmt.Printf("Gaps %-12s types: %d  formats: %d  operations: %d  cases: %d\n",
-			l, len(g.Types), len(g.Formats), len(g.Operations), len(g.Cases))
+		fmt.Printf("Gaps %-12s types: %d  formats: %d  operations: %d  cases: %d  kinds: %d\n",
+			l, len(g.Types), len(g.Formats), len(g.Operations), len(g.Cases), len(g.Kinds))
 	}
 	if len(set.Gaps) > 0 {
 		fmt.Println()
