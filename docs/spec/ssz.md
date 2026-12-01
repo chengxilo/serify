@@ -1,6 +1,6 @@
 # SSZ as the first stage-2 suite (assessment)
 
-**Status: assessment; `int` and `bits` are built (Go, Rust, Java and Node), nothing else.** Decision 9 in [idl.md](idl.md) names SSZ,
+**Status: `int` and `bits` are built (Go, Rust, Java and Node), and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer, Snappy and the root format below are not built.** Decision 9 in [idl.md](idl.md) names SSZ,
 Ethereum's consensus serialization, as the first suite to drive stage 2. This
 page lists what serify needs before it can run the consensus clients' shared
 `ssz_static` vectors, and what it would add once it can.
