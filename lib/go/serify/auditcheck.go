@@ -6,7 +6,9 @@ package serify
 import (
 	"bytes"
 	"math"
+	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +89,34 @@ func cloneValue(v any) any {
 		return bytes.Clone(x)
 	case string:
 		return strings.Clone(x)
+	case *big.Int:
+		if x == nil {
+			return x // typed nil: see the note on valuesEqual
+		}
+		return new(big.Int).Set(x)
+	case []*big.Int:
+		if x == nil {
+			return x // typed nil: see the note on valuesEqual
+		}
+		out := make([]*big.Int, len(x))
+		for i, n := range x {
+			out[i] = cloneValue(n).(*big.Int)
+		}
+		return out
+	case []bool:
+		if x == nil {
+			return x // typed nil: see the note on valuesEqual
+		}
+		return slices.Clone(x)
+	case [][]bool:
+		if x == nil {
+			return x // typed nil: see the note on valuesEqual
+		}
+		out := make([][]bool, len(x))
+		for i, b := range x {
+			out[i] = cloneValue(b).([]bool)
+		}
+		return out
 	case []string:
 		if x == nil {
 			return x // typed nil: see the note on valuesEqual
@@ -183,6 +213,13 @@ func valuesEqual(a, b any) bool {
 	if af, ok := a.(float32); ok {
 		if bf, ok := b.(float32); ok {
 			return math.Float32bits(af) == math.Float32bits(bf)
+		}
+	}
+	// Compare big integers by value: reflect.DeepEqual sees a zero held as a nil
+	// slice and one held as an empty slice as different.
+	if an, ok := a.(*big.Int); ok {
+		if bn, ok := b.(*big.Int); ok {
+			return (an == nil) == (bn == nil) && (an == nil || an.Cmp(bn) == 0)
 		}
 	}
 	afm, aIsFM := a.(*FieldMap)
