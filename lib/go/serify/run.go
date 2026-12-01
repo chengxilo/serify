@@ -27,8 +27,8 @@ const (
 const maxLineBytes = 4 * 1024 * 1024
 
 type parsedFormat struct {
-	serializer   func(*FieldMap) ([]byte, error) // nil if not provided
-	deserializer func([]byte) (*FieldMap, error) // nil if not provided
+	serializer   func(any) ([]byte, error) // nil if not provided
+	deserializer func([]byte) (any, error) // nil if not provided
 	serHolder    *serializeAuditHolder
 }
 
@@ -71,8 +71,8 @@ func parseTypes(suite Suite) map[string]parsedType {
 // stability check that serializes a second time and compares the bytes.
 func serializeAudit(
 	holder *serializeAuditHolder,
-	serialize func(*FieldMap) ([]byte, error),
-	fm *FieldMap,
+	serialize func(any) ([]byte, error),
+	root any,
 	out []byte,
 ) map[string]any {
 	audit := make(map[string]any)
@@ -87,7 +87,7 @@ func serializeAudit(
 		}
 	}
 
-	switch out2, err := serialize(fm); {
+	switch out2, err := serialize(root); {
 	case err != nil:
 		audit["stable"] = false
 		audit["stable_error"] = err.Error()
@@ -99,15 +99,16 @@ func serializeAudit(
 
 // deserializeAudit collects the audit findings for one deserialize call: whether
 // the worker mutated the input buffer, whether deserializing the same bytes again
-// yields the same FieldMap, and which fields alias the input buffer.
+// yields the same value, and which fields alias the input buffer. It returns the
+// value with what the zero-copy probe restored.
 //
 // buf is the buffer handed to the worker (which it may have mutated); snapshot is
 // a pristine clone taken beforehand.
 func deserializeAudit(
-	deserialize func([]byte) (*FieldMap, error),
-	fm *FieldMap,
+	deserialize func([]byte) (any, error),
+	root any,
 	buf, snapshot []byte,
-) map[string]any {
+) (any, map[string]any) {
 	audit := make(map[string]any)
 
 	if detectInputMutation(snapshot, buf) {
@@ -116,19 +117,20 @@ func deserializeAudit(
 
 	// Re-deserialize from a fresh clone of the pristine snapshot, not from buf:
 	// the zero-copy probe below corrupts buf, and the worker may already have.
-	switch fm2, err := deserialize(bytes.Clone(snapshot)); {
+	switch root2, err := deserialize(bytes.Clone(snapshot)); {
 	case err != nil:
 		audit["deser_stable"] = false
 		audit["deser_stable_error"] = err.Error()
-	case len(compareFieldMaps(fm, fm2)) > 0:
+	case len(compareRoots(root, root2)) > 0:
 		audit["deser_stable"] = false
 	}
 
 	// Must run LAST: it overwrites buf to see which fields change with it.
-	if zcFields := detectZeroCopy(fm, buf); len(zcFields) > 0 {
+	view := auditView(root)
+	if zcFields := detectZeroCopy(view, buf); len(zcFields) > 0 {
 		audit["zero_copy_fields"] = zcFields
 	}
-	return audit
+	return fromAuditView(view, root), audit
 }
 
 // Run executes the NDJSON worker protocol. Suite.In and Suite.Out default to
@@ -152,9 +154,9 @@ func Run(suite Suite) {
 	scanner.Buffer(make([]byte, maxLineBytes), maxLineBytes)
 	writer := bufio.NewWriter(out)
 
-	var schema []SchemaField
-	var currentSerialize func(*FieldMap) ([]byte, error)
-	var currentDeserialize func([]byte) (*FieldMap, error)
+	var schema SchemaField
+	var currentSerialize func(any) ([]byte, error)
+	var currentDeserialize func([]byte) (any, error)
 	var auditEnabled bool
 	var currentSerHolder *serializeAuditHolder
 
@@ -222,10 +224,10 @@ func Run(suite Suite) {
 
 		case string(proto.OpBind):
 			var msg struct {
-				Schema []SchemaField `json:"schema"`
-				Type   string        `json:"type"`
-				Format string        `json:"format"`
-				Audit  bool          `json:"audit"`
+				Schema SchemaField `json:"schema"`
+				Type   string      `json:"type"`
+				Format string      `json:"format"`
+				Audit  bool        `json:"audit"`
 			}
 			if err := json.Unmarshal(line, &msg); err != nil {
 				emitErr(nil, proto.OpBind, proto.StatusError, err.Error())
@@ -290,18 +292,18 @@ func Run(suite Suite) {
 				continue
 			}
 			var msg struct {
-				Data map[string]json.RawMessage `json:"data"`
+				Data json.RawMessage `json:"data"`
 			}
 			if err := json.Unmarshal(line, &msg); err != nil {
 				emitErr(&id, proto.OpSerialize, proto.StatusError, err.Error())
 				continue
 			}
-			fm, err := DecodeFieldMap(msg.Data, schema)
+			root, err := decodeValue(schema, msg.Data)
 			if err != nil {
 				emitErr(&id, proto.OpSerialize, proto.StatusError, err.Error())
 				continue
 			}
-			b, err := currentSerialize(fm)
+			b, err := currentSerialize(root)
 			if err != nil {
 				emitErr(&id, proto.OpSerialize, proto.StatusError, err.Error())
 				continue
@@ -309,7 +311,7 @@ func Run(suite Suite) {
 
 			var audit map[string]any
 			if auditEnabled {
-				audit = serializeAudit(currentSerHolder, currentSerialize, fm, b)
+				audit = serializeAudit(currentSerHolder, currentSerialize, root, b)
 			}
 
 			resp := map[string]any{
@@ -356,7 +358,7 @@ func Run(suite Suite) {
 				bufSnapshot = bytes.Clone(b)
 			}
 
-			fm, err := currentDeserialize(b)
+			root, err := currentDeserialize(b)
 			if err != nil {
 				emitErr(&id, proto.OpDeserialize, proto.StatusError, err.Error())
 				continue
@@ -364,10 +366,10 @@ func Run(suite Suite) {
 
 			var audit map[string]any
 			if auditEnabled {
-				audit = deserializeAudit(currentDeserialize, fm, b, bufSnapshot)
+				root, audit = deserializeAudit(currentDeserialize, root, b, bufSnapshot)
 			}
 
-			data, err := EncodeFieldMap(fm, schema)
+			data, err := encodeValue(schema, root)
 			if err != nil {
 				emitErr(&id, proto.OpDeserialize, proto.StatusError, err.Error())
 				continue

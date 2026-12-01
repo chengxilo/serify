@@ -216,11 +216,11 @@ func TestConverter_WholeType(t *testing.T) {
 
 	t.Run("top-level model", func(t *testing.T) {
 		var id ident
-		require.NoError(t, codec.fill(reflect.ValueOf(&id).Elem(), MapOf("kind", "num", "num_value", uint32(7))))
+		require.NoError(t, codec.fillRoot(reflect.ValueOf(&id).Elem(), MapOf("kind", "num", "num_value", uint32(7))))
 		assert.Equal(t, "num:7", id.tag)
 
-		out := NewFieldMap()
-		codec.extract(reflect.ValueOf(&id).Elem(), out)
+		out, ok := codec.extractRoot(reflect.ValueOf(&id).Elem()).(*FieldMap)
+		require.True(t, ok)
 		want(t, "num:7")(out.GetString("str_value"))
 	})
 

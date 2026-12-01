@@ -109,6 +109,7 @@ export class Variant {
 
 // Schema
 
+/** A schema node: a named field, or, named "", the type under test. */
 export interface SchemaField {
   name: string;
   type: string;
@@ -124,16 +125,19 @@ export interface SchemaVariant {
 }
 
 function parseSchemaFields(arr: unknown[]): SchemaField[] {
-  return (arr || []).map((f: unknown) => {
-    const o = f as Record<string, unknown>;
-    return {
-      name:     o['name'] as string,
-      type:     o['type'] as string,
-      fields:   parseSchemaFields((o['fields'] as unknown[]) || []),
-      variants: parseSchemaVariants((o['variants'] as unknown[]) || []),
-      tags:     (o['tags'] as Record<string, string>) || {},
-    };
-  });
+  return (arr || []).map((f: unknown) => parseSchemaNode(f, (f as Record<string, unknown>)['name'] as string));
+}
+
+/** Parses the bind message's schema node: the type under test, which has no name. */
+export function parseSchemaNode(f: unknown, name = ''): SchemaField {
+  const o = f as Record<string, unknown>;
+  return {
+    name,
+    type:     o['type'] as string,
+    fields:   parseSchemaFields((o['fields'] as unknown[]) || []),
+    variants: parseSchemaVariants((o['variants'] as unknown[]) || []),
+    tags:     (o['tags'] as Record<string, string>) || {},
+  };
 }
 
 function parseSchemaVariants(arr: unknown[]): SchemaVariant[] {
@@ -173,7 +177,7 @@ function splitTopLevel(s: string): string[] {
  * unknown kind's parameters are not looked into, since nothing here knows
  * their shape. Exported for the library's own tests.
  */
-export function unsupportedKinds(schema: SchemaField[]): string[] {
+export function unsupportedKinds(schema: SchemaField): string[] {
   const missing = new Set<string>();
   const typ = (t: string): void => {
     const open = t.indexOf('<');
@@ -188,7 +192,7 @@ export function unsupportedKinds(schema: SchemaField[]): string[] {
     for (const f of sf.fields ?? []) field(f);
     for (const v of sf.variants ?? []) if (v.payload) field(v.payload);
   };
-  for (const sf of schema) field(sf);
+  field(schema);
   return [...missing].sort();
 }
 
@@ -199,6 +203,30 @@ function findSchemaVariant(sf: SchemaField, tag: string): SchemaVariant {
 }
 
 // JSON decode/encode
+
+/** Reads the one-key object a sum, an option or an enum travels as. */
+function singleTag(v: unknown): [string, unknown] {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== 1) {
+    throw new Error(`expected a one-key object, got ${JSON.stringify(v)}`);
+  }
+  const [tag] = Object.keys(v);
+  return [tag, (v as Record<string, unknown>)[tag]];
+}
+
+/**
+ * Decodes the "data" of a request, a value of the type under test: a FieldMap
+ * for a record, a Variant for a sum, the arm's name for an enum.
+ */
+export function decodeValue(root: SchemaField, data: unknown): unknown {
+  const tmp = new FieldMap();
+  decodeField(tmp, root, data);
+  return tmp._fields.get(root.name);
+}
+
+/** The inverse of decodeValue. */
+export function encodeValue(root: SchemaField, v: unknown): unknown {
+  return encodeField(root, v);
+}
 
 export function decodeFieldMap(data: Record<string, unknown>, schema: SchemaField[]): FieldMap {
   const fm = new FieldMap();
@@ -252,8 +280,16 @@ function decodeField(fm: FieldMap, sf: SchemaField, v: unknown): void {
     if (got !== n) throw new Error(`array ${name}: expected ${n} elements, got ${got}`);
     return;
   }
-  // enum<a,b,c>: the variant name travels as a string.
-  if (typ.startsWith('enum<')) { fm.setString(name, String(v)); return; }
+  // enum<a,b,c>: {arm: null}, like a sum's unit arm, held as the arm's name.
+  if (typ.startsWith('enum<')) {
+    const [arm, payload] = singleTag(v);
+    if (payload !== null) throw new Error(`enum arm "${arm}" carries ${JSON.stringify(payload)}, not null`);
+    if (!typ.slice(5, -1).split(',').map(a => a.trim()).includes(arm)) {
+      throw new Error(`"${arm}" is not an arm of ${typ}`);
+    }
+    fm.setString(name, arm);
+    return;
+  }
   if (typ.startsWith('sum<')) { decodeSum(fm, sf, v); return; }
   if (typ.startsWith('map<')) {
     const [, valType] = splitMapTypes(typ);
@@ -269,16 +305,15 @@ function decodeField(fm: FieldMap, sf: SchemaField, v: unknown): void {
  * into a Variant, decoding the payload per the variant's own schema.
  */
 function decodeSum(fm: FieldMap, sf: SchemaField, v: unknown): void {
-  const obj = v as Record<string, unknown>;
-  const tags = Object.keys(obj);
-  if (tags.length !== 1) {
-    throw new Error(`sum must name exactly one variant, got ${tags.length}`);
-  }
-  const tag = tags[0];
+  const [tag, payload] = singleTag(v);
   const sv = findSchemaVariant(sf, tag);
-  if (!sv.payload) { fm.setVariant(sf.name, tag, null); return; }
+  if (!sv.payload) {
+    if (payload !== null) throw new Error(`variant "${tag}" carries nothing, got ${JSON.stringify(payload)}`);
+    fm.setVariant(sf.name, tag, null);
+    return;
+  }
   const inner = new FieldMap();
-  decodeField(inner, sv.payload, obj[tag]);
+  decodeField(inner, sv.payload, payload);
   fm.setVariant(sf.name, tag, inner._fields.get(sv.payload.name));
 }
 
@@ -358,8 +393,11 @@ function decodeList(fm: FieldMap, sf: SchemaField, elem: string, arr: unknown[])
   }));
 }
 
-function decodeOptional(fm: FieldMap, sf: SchemaField, elem: string, v: unknown): void {
-  if (v === null || v === undefined) {
+function decodeOptional(fm: FieldMap, sf: SchemaField, elem: string, tagged: unknown): void {
+  const [tag, v] = singleTag(tagged);
+  if (tag !== 'none' && tag !== 'some') throw new Error(`an option is none or some, not "${tag}"`);
+  if (tag === 'none') {
+    if (v !== null) throw new Error(`option none carries ${JSON.stringify(v)}, not null`);
     fm._fields.set(sf.name, null); return;
   }
   switch (elem) {
@@ -421,8 +459,7 @@ function encodeField(sf: SchemaField, v: unknown): unknown {
     const [elem] = splitArrayType(typ);
     return encodeList(sf, elem, v as unknown[]);
   }
-  // enum<a,b,c>: the variant name goes back out as a plain string.
-  if (typ.startsWith('enum<')) return v;
+  if (typ.startsWith('enum<')) return { [v as string]: null };
   if (typ.startsWith('sum<')) return encodeSum(sf, v);
   if (typ.startsWith('map<')) {
     const [, valType] = splitMapTypes(typ);
@@ -477,12 +514,30 @@ function encodeList(sf: SchemaField, elem: string, arr: unknown[]): unknown {
 }
 
 function encodeOptional(sf: SchemaField, elem: string, v: unknown): unknown {
-  if (v === null || v === undefined) return null;
+  if (v === null || v === undefined) return { none: null };
   switch (elem) {
-    case 'string': return v;
-    case 'struct': return encodeFieldMap(v as FieldMap, sf.fields || []);
-    default: return encodeField({ name: sf.name, type: elem, fields: sf.fields }, v);
+    case 'string': return { some: v };
+    case 'struct': return { some: encodeFieldMap(v as FieldMap, sf.fields || []) };
+    default: return { some: encodeField({ name: sf.name, type: elem, fields: sf.fields }, v) };
   }
+}
+
+/** Names, in a finding, a value under test that is not a record: with no fields to name, the finding is about the whole value. */
+const ROOT_FINDING = '(root)';
+
+/** The encoded value under test as the object the audit diffs: a record's fields, or any other value as a single entry. */
+function auditView(schema: SchemaField, root: unknown): Record<string, unknown> {
+  const enc = encodeValue(schema, root);
+  return schema.type === 'struct' ? enc as Record<string, unknown> : { [ROOT_FINDING]: enc };
+}
+
+/** detectZeroCopy for any value under test; returns the value as the probe restored it. */
+function detectRootZeroCopy(root: unknown, buf: Buffer): [unknown, string[]] {
+  if (root instanceof FieldMap) return [root, detectZeroCopy(root, buf)];
+  const view = new FieldMap();
+  view._fields.set(ROOT_FINDING, root);
+  const zc = detectZeroCopy(view, buf);
+  return [view._fields.get(ROOT_FINDING), zc];
 }
 
 /** A serialize wrapper that can re-derive the model instance it last used. */
@@ -500,7 +555,7 @@ type ModelProbedDeser = ((data: Buffer) => FieldMap) & {
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION = 3;
+const PROTOCOL_VERSION = 4;
 
 // --- Serify decorators (requires experimentalDecorators, no reflect-metadata) ---
 
@@ -775,8 +830,13 @@ export namespace Serify {
   }
 }
 
-export type SerializeFn   = (fm: FieldMap) => Buffer;
-export type DeserializeFn = (data: Buffer) => FieldMap;
+// With no model, a function takes and returns the value under test itself: a
+// FieldMap for a record, a Variant for a sum, the arm's name for an enum. Which
+// one only the bind knows, hence `any`.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type SerializeFn   = (value: any) => Buffer;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type DeserializeFn = (data: Buffer) => any;
 
 export type FormatPair = { serialize: SerializeFn; deserialize?: DeserializeFn };
 
@@ -853,6 +913,10 @@ export function resolveRegistered(
   };
 
   const ser: ModelProbed = (fm: FieldMap) => {
+    if (!(fm instanceof FieldMap)) {
+      throw new Error(`model ${model.name} is a record class, but the type under test is not a record: ` +
+        'register it with no model, its functions taking the value itself');
+    }
     const m = Serify.fromFieldMap(model as any, fm);
     state.serBefore = snapshotFieldMap(Serify.toFieldMap(m as any));
     const out = serialize(m);
@@ -911,7 +975,7 @@ export function runSuite(
   resolve: (type: string, format: string) => FormatPair | undefined =
     (t, f) => resolveRegistered(suite, t, f),
 ): void {
-  let schema: SchemaField[] = [];
+  let schema: SchemaField = { name: '', type: '' };
   let auditEnabled = false;
   let serialize: SerializeFn | undefined;
   let deserialize: DeserializeFn | undefined;
@@ -943,7 +1007,7 @@ export function runSuite(
         break;
 
       case 'bind': {
-        schema = parseSchemaFields((msg['schema'] as unknown[]) ?? []);
+        schema = parseSchemaNode(msg['schema']);
         auditEnabled = (msg['audit'] as boolean) ?? false;
         const pair = resolve((msg['type'] as string) ?? '', (msg['format'] as string) ?? '');
         if (!pair) {
@@ -975,9 +1039,9 @@ export function runSuite(
             }
             break;
           }
-          const fm = decodeFieldMap(msg['data'] as Record<string, unknown>, schema);
+          const fm = decodeValue(schema, msg['data']);
 
-          const before = auditEnabled ? encodeFieldMap(fm, schema) : null;
+          const before = auditEnabled ? auditView(schema, fm) : null;
 
           const buf = serialize!(fm);
           const hex = buf.toString('hex');
@@ -988,10 +1052,10 @@ export function runSuite(
             const probe = (serialize as ModelProbed).serifyModelProbe;
             const current = (): Record<string, unknown> => {
               const got = probe?.();
-              return encodeFieldMap(got ?? fm, schema);
+              return auditView(schema, got ?? fm);
             };
             const modelBefore = (serialize as ModelProbed).serifyModelBefore?.();
-            const baseline = modelBefore ? encodeFieldMap(modelBefore, schema) : before;
+            const baseline = modelBefore ? auditView(schema, modelBefore) : before;
 
             // Mutation: compare the state before/after serialization.
             const after = current();
@@ -1039,7 +1103,7 @@ export function runSuite(
           const buf = Buffer.from(msg['hex'] as string, 'hex');
           const bufSnapshot = auditEnabled ? Buffer.from(buf) : null;
 
-          const fm = deserialize!(buf);
+          let fm = deserialize!(buf);
 
           const audit: Record<string, unknown> = {};
           if (auditEnabled) {
@@ -1055,35 +1119,35 @@ export function runSuite(
             const dprobe = (deserialize as ModelProbedDeser | undefined)?.serifyModelProbe;
             let zc: string[];
             if (dprobe) {
-              const snap = encodeFieldMap(fm, schema);
+              const snap = auditView(schema, fm);
               for (let i = 0; i < buf.length; i++) buf[i] ^= 0xFF;
               // Encode before restoring: the probed FieldMap holds the model's
               // Buffers themselves, so a view of `buf` reads whatever `buf`
               // holds when it is encoded.
               const flipped = dprobe();
-              zc = flipped ? dictDiffs(snap, encodeFieldMap(flipped, schema)) : [];
+              zc = flipped ? dictDiffs(snap, auditView(schema, flipped)) : [];
               for (let i = 0; i < buf.length; i++) buf[i] ^= 0xFF; // restore
             } else {
-              zc = detectZeroCopy(fm, buf);
+              [fm, zc] = detectRootZeroCopy(fm, buf);
             }
             if (zc.length > 0) audit['zero_copy_fields'] = zc;
 
             // Deserialize stability: re-deserialize from a fresh clone.
             if (bufSnapshot) {
-              let fm2: FieldMap | undefined;
+              let fm2: unknown;
               try {
                 fm2 = deserialize!(Buffer.from(bufSnapshot));
               } catch (e) {
                 audit['deser_stable'] = false;
                 audit['deser_stable_error'] = String(e);
               }
-              if (fm2 && dictDiffs(encodeFieldMap(fm, schema), encodeFieldMap(fm2, schema)).length > 0) {
+              if (fm2 !== undefined && dictDiffs(auditView(schema, fm), auditView(schema, fm2)).length > 0) {
                 audit['deser_stable'] = false;
               }
             }
           }
 
-          const data = encodeFieldMap(fm, schema);
+          const data = encodeValue(schema, fm);
           const resp: Record<string, unknown> = { id, op: 'deserialize', status: 'OK', data };
           if (Object.keys(audit).length > 0) resp['audit'] = audit;
           emit(resp);

@@ -30,6 +30,33 @@ type fieldSnap struct {
 // place (via xorFlip) with no synchronization, which is safe only because the
 // NDJSON loop that calls it is strictly sequential.
 
+// rootFinding names, in a finding, a value under test that is not a record:
+// with no fields to name, the finding is about the whole value.
+const rootFinding = "(root)"
+
+// auditView presents the value under test as the FieldMap the probes below
+// walk: a record is one already, any other value its single entry.
+func auditView(root any) *FieldMap {
+	if fm, ok := root.(*FieldMap); ok {
+		return fm
+	}
+	return &FieldMap{fields: map[string]any{rootFinding: root}}
+}
+
+// fromAuditView returns the value under test an audit view holds, which the
+// zero-copy probe may have replaced with its restored copy.
+func fromAuditView(view *FieldMap, root any) any {
+	if _, ok := root.(*FieldMap); ok {
+		return root
+	}
+	return view.fields[rootFinding]
+}
+
+// compareRoots returns the fields that differ between two values under test.
+func compareRoots(before, after any) []string {
+	return compareFieldMaps(auditView(before), auditView(after))
+}
+
 // snapshotFieldMap deep-copies a FieldMap, cloning []byte values so in-place
 // mutations to the original are visible as diffs.
 func snapshotFieldMap(src *FieldMap) *FieldMap {

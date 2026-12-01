@@ -5,7 +5,6 @@ package serify
 
 import (
 	"fmt"
-	"maps"
 	"math/big"
 	"reflect"
 
@@ -50,6 +49,42 @@ func (c reflectCodec) promotable(f reflect.StructField) bool {
 	return !hasConv
 }
 
+// fillRoot populates a model from the value under test. A converter registered
+// for the whole type takes the value as it comes, a *Variant for a sum say: this
+// is how a sum under test maps to an SDK type built through a constructor, e.g.
+// iggy's identifier. Any other model is a struct, filled from a record.
+func (c reflectCodec) fillRoot(v reflect.Value, root any) error {
+	t := v.Type()
+	conv, ok := c.converters[t]
+	if !ok {
+		fm, isRecord := root.(*FieldMap)
+		if !isRecord {
+			return fmt.Errorf("model %s is filled from a record, but the type under test is not one (%T): register a Converter for %s", t, root, t)
+		}
+		return c.fill(v, fm)
+	}
+	out, err := conv.from(root)
+	if err != nil {
+		return fmt.Errorf("converter From for %s: %w", t, err)
+	}
+	ov := reflect.ValueOf(out)
+	if !ov.IsValid() || !ov.Type().AssignableTo(t) {
+		return fmt.Errorf("converter for %s returned %T, not assignable", t, out)
+	}
+	v.Set(ov)
+	return nil
+}
+
+// extractRoot is the inverse of fillRoot.
+func (c reflectCodec) extractRoot(v reflect.Value) any {
+	if conv, ok := c.converters[v.Type()]; ok {
+		return conv.to(v.Interface())
+	}
+	fm := NewFieldMap()
+	c.extract(v, fm)
+	return fm
+}
+
 // fill populates a struct from a FieldMap using `serify:` tags or snake_case
 // field names. Nested structs are handled recursively; anonymous embedded
 // structs are flattened into the same level (see promotable).
@@ -57,21 +92,6 @@ func (c reflectCodec) promotable(f reflect.StructField) bool {
 //nolint:gocognit,gocyclo,cyclop,funlen // one flat `case` per Go scalar/collection kind. The score counts cases, not tangle; splitting it would just relocate the switch.
 func (c reflectCodec) fill(v reflect.Value, fm *FieldMap) error {
 	t := v.Type()
-	// A converter registered for the whole type (not just a field) turns the
-	// entire FieldMap into the value — this is how a top-level sum type maps to
-	// an SDK type built through a constructor, e.g. iggy's identifier.
-	if conv, ok := c.converters[t]; ok {
-		out, err := conv.from(fm)
-		if err != nil {
-			return fmt.Errorf("converter From for %s: %w", t, err)
-		}
-		ov := reflect.ValueOf(out)
-		if !ov.IsValid() || !ov.Type().AssignableTo(t) {
-			return fmt.Errorf("converter for %s returned %T, not assignable", t, out)
-		}
-		v.Set(ov)
-		return nil
-	}
 	for i := range t.NumField() {
 		f := t.Field(i)
 		fv := v.Field(i)
@@ -380,16 +400,6 @@ func (c reflectCodec) setArrayElem(dst reflect.Value, v any) error {
 //nolint:gocognit,cyclop,funlen // flat type switch, one case per Go scalar/collection kind. The score counts cases, not tangle.
 func (c reflectCodec) extract(v reflect.Value, fm *FieldMap) {
 	t := v.Type()
-	// Whole-type converter (see fill): the value produces the entire FieldMap.
-	if conv, ok := c.converters[t]; ok {
-		enc := conv.to(v.Interface())
-		encFM, ok := enc.(*FieldMap)
-		if !ok {
-			panic(fmt.Sprintf("serify: whole-type converter for %s must map To a *FieldMap, got %T", t, enc))
-		}
-		maps.Copy(fm.fields, encFM.fields)
-		return
-	}
 	for i := range t.NumField() {
 		f := t.Field(i)
 		fv := v.Field(i)

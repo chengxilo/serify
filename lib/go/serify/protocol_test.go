@@ -14,24 +14,26 @@ import (
 )
 
 // TestVectors round-trips the vectors every library shares: decoding each
-// wire value into a FieldMap and encoding it back must give the value it came
-// from, so the two directions cannot drift apart.
+// wire value and encoding it back must give the value it came from, so the two
+// directions cannot drift apart.
 func TestVectors(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "vectors", "vectors.json"))
 	require.NoError(t, err)
 	var vectors []struct {
 		Name   string
-		Schema []SchemaField
-		Data   map[string]json.RawMessage
+		Schema SchemaField
+		Data   json.RawMessage
 	}
 	require.NoError(t, json.Unmarshal(raw, &vectors))
 	for _, v := range vectors {
 		t.Run(v.Name, func(t *testing.T) {
-			got, err := json.Marshal(mustEncode(t, mustDecode(t, v.Data, v.Schema), v.Schema))
+			root, err := decodeValue(v.Schema, v.Data)
 			require.NoError(t, err)
-			want, err := json.Marshal(v.Data)
+			enc, err := encodeValue(v.Schema, root)
 			require.NoError(t, err)
-			assert.JSONEq(t, string(want), string(got))
+			got, err := json.Marshal(enc)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(v.Data), string(got))
 		})
 	}
 }
@@ -42,7 +44,7 @@ func TestVectors(t *testing.T) {
 func TestUnsupportedKinds(t *testing.T) {
 	var vectors, kinds []struct {
 		Name        string
-		Schema      []SchemaField
+		Schema      SchemaField
 		Unsupported []string
 	}
 	for path, into := range map[string]any{"vectors.json": &vectors, "kinds.json": &kinds} {

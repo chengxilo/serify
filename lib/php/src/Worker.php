@@ -50,12 +50,12 @@ class Worker
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private const PROTOCOL_VERSION = 3;
+    private const PROTOCOL_VERSION = 4;
 
     /** Single-type worker: handles whatever type/format the runner asks for. */
-    public static function run(callable $serialize, callable $deserialize, array $schema = []): void
+    public static function run(callable $serialize, callable $deserialize): void
     {
-        self::runSuite(['*' => ['*' => [$serialize, $deserialize]]], $schema);
+        self::runSuite(['*' => ['*' => [$serialize, $deserialize]]]);
     }
 
     /**
@@ -67,8 +67,9 @@ class Worker
      *
      * @param array<string, Type|array<string, array{0: ?callable, 1: ?callable}>> $suite
      */
-    public static function runSuite(array $suite, array $schema = []): void
+    public static function runSuite(array $suite): void
     {
+        $schema = null;
         $serialize = null;
         $deserialize = null;
         $auditEnabled = false;
@@ -105,7 +106,7 @@ class Worker
                     break;
 
                 case 'bind':
-                    $schema = self::parseSchemaFields($msg['schema'] ?? []);
+                    $schema = self::parseSchemaNode($msg['schema'], '');
                     $auditEnabled = (bool) ($msg['audit'] ?? false);
                     $pair = self::resolveRegistered($suite, (string) ($msg['type'] ?? ''), (string) ($msg['format'] ?? ''));
                     if ($pair === null) {
@@ -127,9 +128,9 @@ class Worker
 
                 case 'serialize':
                     try {
-                        $fm = self::decodeFieldMap($msg['data'], $schema);
+                        $fm = self::decodeValue($schema, $msg['data']);
 
-                        $before = $auditEnabled ? self::encodeFieldMap($fm, $schema) : null;
+                        $before = $auditEnabled ? self::auditView($schema, $fm) : null;
 
                         $bytes = $serialize($fm);
                         $hex = bin2hex($bytes);
@@ -142,13 +143,11 @@ class Worker
                                 $mb = $serialize->auditBefore();
                                 $mp = $serialize->auditProbe();
                                 if ($mb !== null) {
-                                    $before = self::encodeFieldMap($mb, $schema);
+                                    $before = self::auditView($schema, $mb);
                                 }
-                                $after = $mp !== null
-                                    ? self::encodeFieldMap($mp, $schema)
-                                    : self::encodeFieldMap($fm, $schema);
+                                $after = self::auditView($schema, $mp ?? $fm);
                             } else {
-                                $after = self::encodeFieldMap($fm, $schema);
+                                $after = self::auditView($schema, $fm);
                             }
                             $diffs = self::dictDiffs($before, $after);
                             if (!empty($diffs)) {
@@ -188,7 +187,7 @@ class Worker
                         $bufSnapshot = $auditEnabled ? $bytes : null;
 
                         $fm = $deserialize($bytes);
-                        $data = self::encodeFieldMap($fm, $schema);
+                        $data = self::encodeValue($schema, $fm);
 
                         $audit = [];
                         if ($auditEnabled && $bufSnapshot !== null) {
@@ -206,12 +205,12 @@ class Worker
                                 $audit['deser_stable'] = false;
                                 $audit['deser_stable_error'] = $e->getMessage();
                             }
-                            if ($fm2 !== null && self::encodeFieldMap($fm2, $schema) !== $data) {
+                            if ($fm2 !== null && self::encodeValue($schema, $fm2) !== $data) {
                                 $audit['deser_stable'] = false;
                             }
 
                             // Zero-copy: XOR-flip, check, restore
-                            $zc = self::detectZeroCopy($fm, $bytes);
+                            $zc = self::detectRootZeroCopy($fm, $bytes);
                             if (!empty($zc)) {
                                 $audit['zero_copy_fields'] = $zc;
                             }
@@ -243,15 +242,24 @@ class Worker
     {
         $result = [];
         foreach ($arr as $f) {
-            $result[] = [
-                'name' => (string) ($f['name'] ?? ''),
-                'type' => (string) ($f['type'] ?? ''),
-                'fields' => self::parseSchemaFields($f['fields'] ?? []),
-                'variants' => self::parseSchemaVariants($f['variants'] ?? []),
-                'tags' => (array) ($f['tags'] ?? []),
-            ];
+            $result[] = self::parseSchemaNode($f, (string) $f['name']);
         }
         return $result;
+    }
+
+    /** Parses one schema node: a named field, or, named '', the type under test. */
+    private static function parseSchemaNode(array $f, string $name): array
+    {
+        if (!isset($f['type'])) {
+            throw new \InvalidArgumentException("schema node \"$name\" has no type");
+        }
+        return [
+            'name' => $name,
+            'type' => (string) $f['type'],
+            'fields' => self::parseSchemaFields($f['fields'] ?? []),
+            'variants' => self::parseSchemaVariants($f['variants'] ?? []),
+            'tags' => (array) ($f['tags'] ?? []),
+        ];
     }
 
     /** Every kind this library implements: the names a schema type string starts with. */
@@ -268,7 +276,7 @@ class Worker
      *
      * @return list<string>
      */
-    private static function unsupportedKinds(array $schema): array
+    private static function unsupportedKinds(array $root): array
     {
         $missing = [];
         $typ = function (string $t) use (&$typ, &$missing): void {
@@ -297,9 +305,7 @@ class Worker
                 }
             }
         };
-        foreach ($schema as $sf) {
-            $field($sf);
-        }
+        $field($root);
         $kinds = array_map('strval', array_keys($missing));
         sort($kinds, SORT_STRING);
         return $kinds;
@@ -334,8 +340,7 @@ class Worker
             $payload = $v['payload'] ?? null;
             $result[] = [
                 'name' => (string) ($v['name'] ?? ''),
-                // Reuse the field parser by wrapping the payload in a one-element array.
-                'payload' => $payload === null ? null : self::parseSchemaFields([$payload])[0],
+                'payload' => $payload === null ? null : self::parseSchemaNode($payload, (string) $payload['name']),
             ];
         }
         return $result;
@@ -352,6 +357,37 @@ class Worker
     }
 
     // ── Decode ────────────────────────────────────────────────────────────
+
+    /**
+     * The one-key object a sum, an option or an enum travels as.
+     *
+     * @return array{0: string, 1: mixed}
+     */
+    private static function singleTag($v): array
+    {
+        if (!is_array($v) || count($v) !== 1) {
+            throw new \InvalidArgumentException('expected a one-key object, got ' . json_encode($v));
+        }
+        $tag = array_key_first($v);
+        return [(string) $tag, $v[$tag]];
+    }
+
+    /**
+     * Decodes the "data" of a request, a value of the type under test: a
+     * FieldMap for a record, a Variant for a sum, the arm's name for an enum.
+     */
+    public static function decodeValue(array $root, $data)
+    {
+        $tmp = new FieldMap();
+        self::decodeField($tmp, $root, $data);
+        return $tmp->raw()[$root['name']];
+    }
+
+    /** The inverse of decodeValue. */
+    public static function encodeValue(array $root, $v)
+    {
+        return self::encodeField($root, $v);
+    }
 
     public static function decodeFieldMap(array $data, array $schema): FieldMap
     {
@@ -429,10 +465,18 @@ class Worker
                         throw new \InvalidArgumentException("array $name: expected $n elements, got $got");
                     }
                 } elseif (str_starts_with($type, 'enum<')) {
-                    // enum<a,b,c>: the variant name travels as a string.
-                    $fm->setString($name, (string) $v);
+                    // enum<a,b,c>: {arm: null}, like a sum's unit arm, held as
+                    // the arm's name.
+                    [$arm, $payload] = self::singleTag($v);
+                    if ($payload !== null) {
+                        throw new \InvalidArgumentException("enum arm \"$arm\" carries " . json_encode($payload) . ', not null');
+                    }
+                    if (!in_array($arm, array_map('trim', explode(',', substr($type, 5, -1))), true)) {
+                        throw new \InvalidArgumentException("\"$arm\" is not an arm of $type");
+                    }
+                    $fm->setString($name, $arm);
                 } elseif (str_starts_with($type, 'sum<')) {
-                    self::decodeSum($fm, $sf, (array) $v);
+                    self::decodeSum($fm, $sf, $v);
                 } elseif (str_starts_with($type, 'map<')) {
                     [, $valType] = self::splitMapTypes($type);
                     $fm->setMap($name, self::decodeMap($valType, $sf['fields'], (array) $v));
@@ -449,20 +493,20 @@ class Worker
      * Decode a sum wire value {tag: payload} (payload null for a unit variant)
      * into a Variant, decoding the payload per the variant's own schema.
      */
-    private static function decodeSum(FieldMap $fm, array $sf, array $v): void
+    private static function decodeSum(FieldMap $fm, array $sf, $v): void
     {
-        if (count($v) !== 1) {
-            throw new \RuntimeException('sum must name exactly one variant, got ' . count($v));
-        }
-        $tag = array_key_first($v);
-        $sv = self::findSchemaVariant($sf, (string) $tag);
+        [$tag, $payload] = self::singleTag($v);
+        $sv = self::findSchemaVariant($sf, $tag);
         if ($sv['payload'] === null) {
-            $fm->setVariant($sf['name'], (string) $tag);
+            if ($payload !== null) {
+                throw new \InvalidArgumentException("variant \"$tag\" carries nothing, got " . json_encode($payload));
+            }
+            $fm->setVariant($sf['name'], $tag);
             return;
         }
         $tmp = new FieldMap();
-        self::decodeField($tmp, $sv['payload'], $v[$tag]);
-        $fm->setVariant($sf['name'], (string) $tag, $tmp->raw()[$sv['payload']['name']]);
+        self::decodeField($tmp, $sv['payload'], $payload);
+        $fm->setVariant($sf['name'], $tag, $tmp->raw()[$sv['payload']['name']]);
     }
 
     /** Split "array<T,N>" into its element type and length. */
@@ -512,9 +556,16 @@ class Worker
         $fm->setRaw($sf['name'], $out);
     }
 
-    private static function decodeOptional(FieldMap $fm, array $sf, string $elem, $v): void
+    private static function decodeOptional(FieldMap $fm, array $sf, string $elem, $tagged): void
     {
-        if ($v === null) {
+        [$tag, $v] = self::singleTag($tagged);
+        if ($tag !== 'none' && $tag !== 'some') {
+            throw new \InvalidArgumentException("an option is none or some, not \"$tag\"");
+        }
+        if ($tag === 'none') {
+            if ($v !== null) {
+                throw new \InvalidArgumentException('option none carries ' . json_encode($v) . ', not null');
+            }
             switch ($elem) {
                 case 'string':
                     $fm->setOptionalString($sf['name'], null);
@@ -602,8 +653,7 @@ class Worker
                     [$elem, ] = self::splitArrayType($type);
                     return self::encodeList($sf, $elem, $v);
                 } elseif (str_starts_with($type, 'enum<')) {
-                    // enum<a,b,c>: the variant name travels as a string.
-                    return (string) $v;
+                    return [(string) $v => null];
                 } elseif (str_starts_with($type, 'sum<')) {
                     return self::encodeSum($sf, $v);
                 } elseif (str_starts_with($type, 'map<')) {
@@ -644,18 +694,18 @@ class Worker
         return array_map(fn($x) => self::encodeField($elemSf, $x), (array) $v);
     }
 
-    private static function encodeOptional(array $sf, string $elem, $v)
+    private static function encodeOptional(array $sf, string $elem, $v): array
     {
         if ($v === null) {
-            return null;
+            return ['none' => null];
         }
         switch ($elem) {
             case 'string':
-                return $v;
+                return ['some' => $v];
             case 'struct':
-                return self::encodeFieldMap($v, $sf['fields']);
+                return ['some' => self::encodeFieldMap($v, $sf['fields'])];
             default:
-                return self::encodeField(['name' => $sf['name'], 'type' => $elem, 'fields' => $sf['fields'], 'tags' => $sf['tags']], $v);
+                return ['some' => self::encodeField(['name' => $sf['name'], 'type' => $elem, 'fields' => $sf['fields'], 'tags' => $sf['tags']], $v)];
         }
     }
 
@@ -773,6 +823,33 @@ class Worker
             }
         }
         return $diffs;
+    }
+
+    /**
+     * Names, in a finding, a value under test that is not a record: with no
+     * fields to name, the finding is about the whole value.
+     */
+    private const ROOT_FINDING = '(root)';
+
+    /**
+     * The encoded value under test as the array the audit diffs: a record's
+     * fields, or any other value as a single entry.
+     */
+    private static function auditView(array $schema, $root): array
+    {
+        $enc = self::encodeValue($schema, $root);
+        return $schema['type'] === 'struct' ? $enc : [self::ROOT_FINDING => $enc];
+    }
+
+    /** detectZeroCopy for any value under test. */
+    private static function detectRootZeroCopy($root, string &$buf): array
+    {
+        if ($root instanceof FieldMap) {
+            return self::detectZeroCopy($root, $buf);
+        }
+        $view = new FieldMap();
+        $view->setRaw(self::ROOT_FINDING, $root);
+        return self::detectZeroCopy($view, $buf);
     }
 
     /**

@@ -107,9 +107,3 @@ func lowerDecl(s *idl.Schema, d *idl.Decl) FieldType {
 	}
 	return lower(s, d.Alias)
 }
-
-// sumValueKey is the field a sum under test is carried under on the wire: the
-// top level of a bind schema is a field list, and a bare sum is not one. Case
-// data writes the sum directly; the worker libraries' model bindings hardcode
-// the same name.
-const sumValueKey = "value"

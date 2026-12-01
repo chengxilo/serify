@@ -69,10 +69,10 @@ test Order {
 	assert.Equal(t, OracleSemantic, order.Oracles["json"])
 	require.Len(t, order.Cases, 1)
 	assert.Equal(t, "a buyer at home", order.Cases[0].Description)
-	who := order.Schema[0].Type
+	who := order.Root.Fields[0].Type
 	require.Equal(t, kind.Struct, who.Base)
 	assert.Equal(t, kind.Struct, who.Fields[1].Type.Base, "a record nested two deep is inlined")
-	assert.Nil(t, order.Cases[0].Data["note"])
+	assert.Nil(t, order.Cases[0].Data.(map[string]any)["note"])
 }
 
 func TestLower(t *testing.T) {
@@ -126,8 +126,8 @@ type T = {
 	require.Len(t, byName["k"].Refine, 1, "a length range keeps the list a list")
 }
 
-// The wire carries a sum under test as {value: <arm>}; its cases write the
-// arm directly.
+// A sum under test is the root itself, with no field around it, on the wire
+// as in its cases.
 func TestTypeUnderTest_Sum(t *testing.T) {
 	set, err := load(t, `
 type Channel = silent | sms(string)
@@ -139,10 +139,9 @@ test Channel {
 `)
 	require.NoError(t, err)
 	ch := set.Types[0]
-	require.Len(t, ch.Schema, 1)
-	assert.Equal(t, sumValueKey, ch.Schema[0].Name)
-	assert.Equal(t, map[string]any{sumValueKey: map[string]any{"silent": nil}}, ch.Cases[0].Data)
-	assert.Equal(t, map[string]any{sumValueKey: map[string]any{"sms": "hi"}}, ch.Cases[1].Data)
+	assert.Equal(t, kind.Sum, ch.Root.Base)
+	assert.Equal(t, map[string]any{"silent": nil}, ch.Cases[0].Data)
+	assert.Equal(t, map[string]any{"sms": "hi"}, ch.Cases[1].Data)
 }
 
 func TestTypeUnderTest_MustBeRecordOrSum(t *testing.T) {

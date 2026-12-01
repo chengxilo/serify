@@ -568,7 +568,7 @@ formats:
 | 1 — **implemented** | records, sums, aliases, `option`, `list`, `list<T>[n]`, `map` with text-like keys, fixed-width integers, `float32`/`float64`, `bool`, `string`, `bytes`, every refinement but `nfc` | the runner only; refinements constrain case data |
 | 1, deferred | `{}` (once each library is confirmed to accept an empty schema), `never`, tuples, `nfc` (it needs a Unicode normalization dependency) | the runner only; built when a suite needs one |
 | 2a (protocol v3) — **implemented** | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
-| 2b (protocol v4) | the breaking wire changes: `option` and payload-free sums as tagged values, no `value:` wrapper | all nine libraries at once, each change small |
+| 2b (protocol v4) — **implemented** | the breaking wire changes: `option` (`{"none": null}`, `{"some": x}`) and payload-free sums (`{"arm": null}`) as tagged values, and the type under test as the bind schema itself, with no `value:` field around a sum | all nine libraries at once, each change small; nested options stay rejected until a suite needs one, since the wire now carries some(none) but no library yet holds it |
 | 2c | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first |
 | 3 | the [Prelude](#prelude): `Instant`, `Duration`, `Date`, `TimeOfDay`, `LocalDateTime`, `OffsetDateTime`, `Decimal`, `ScaledDecimal`, `Dyn`; their invariants and text forms in the loader; a converter hook in the seven libraries without one | stage 2; then each type's converters, built per library when a suite needs that type |
 | 4 | `open` records and sums, field defaults, generics | designed together with schema evolution |
@@ -598,7 +598,8 @@ room for them, not because they are scheduled.
    where a nested option needs the outer some made explicit (`some(null)` is
    some(none)). Always writing `none` / `some(x)` was rejected: it wraps every
    present value of the common case to serve the rare one. The wire's tagged
-   form is a separate matter and does not change this.
+   form (protocol v4: `{"none": null}`, `{"some": x}`) is a separate matter and
+   does not change this.
 8. Every map is written `{ key: value }`, its keys read as values of the key
    type, so `{ { x: 0, y: 0 }: "origin" }` needs no other form. (This replaced
    `[key, value]` pairs, which YAML had needed.)

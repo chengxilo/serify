@@ -18,9 +18,9 @@ import (
 )
 
 type vector struct {
-	Name   string              `json:"name"`
-	Schema []proto.SchemaField `json:"schema"`
-	Data   map[string]any      `json:"data"`
+	Name   string            `json:"name"`
+	Schema proto.SchemaField `json:"schema"`
+	Data   any               `json:"data"`
 }
 
 // TestVectorsMatchTheRunner keeps lib/vectors/vectors.json, which every
@@ -34,9 +34,9 @@ func TestVectorsMatchTheRunner(t *testing.T) {
 	var want []vector
 	for _, ty := range set.Types {
 		for _, tc := range ty.Cases {
-			data, err := encodeCase(tc, ty.Schema)
+			data, err := encodeCase(tc, ty.Root)
 			require.NoError(t, err)
-			want = append(want, vector{ty.Name + "/" + tc.Name, proto.SchemaFields(ty.Schema), data})
+			want = append(want, vector{ty.Name + "/" + tc.Name, proto.Schema(ty.Root), data})
 		}
 	}
 	b, err := json.MarshalIndent(want, "", "  ")

@@ -40,7 +40,7 @@ bind at all. Workers must not treat ping as a reason to change bound state.
 {
   "op": "ping",
   "status": "OK",
-  "protocol_version": 3
+  "protocol_version": 4
 }
 ```
 
@@ -56,13 +56,13 @@ to skip.
 
 ### Protocol version
 
-`protocol_version` is a single integer, currently **3**, incremented on every
+`protocol_version` is a single integer, currently **4**, incremented on every
 breaking change to the messages in this document. The runner requires an **exact
 match** and refuses to start a worker that reports anything else:
 
 ```
 Error: start rust worker: ping rust worker: protocol version mismatch:
-  worker library speaks 2, this serify needs 3 — rebuild the worker
+  worker library speaks 3, this serify needs 4 — rebuild the worker
   against the current library
 ```
 
@@ -85,15 +85,16 @@ than once per process, which is why it is not called init.
 ```json
 {
   "op": "bind",
-  "schema": [
-    {
-      "name": "field_name",
-      "type": "uint64",
-      "fields": [],
-      "key_type": "",
-      "tags": {}
-    }
-  ],
+  "schema": {
+    "type": "struct",
+    "fields": [
+      {
+        "name": "field_name",
+        "type": "uint64",
+        "tags": {}
+      }
+    ]
+  },
   "type": "user",
   "format": "binary",
   "audit": false
@@ -103,16 +104,20 @@ than once per process, which is why it is not called init.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `op` | string | yes | Must be `"bind"` |
-| `schema` | array | yes | Ordered list of schema fields |
+| `schema` | object | yes | The type under test: a schema field with no `name`, of type `struct` for a record, or a `sum<…>` or an `enum<…>` |
 | `type` | string | yes | Type name (e.g. `"user"`) — must be non-empty |
 | `format` | string | yes | Format name (e.g. `"binary"`, `"json"`) — must be non-empty |
 | `audit` | boolean | no | If true, enable unsafe-behaviour detection checks |
+
+The type under test is the schema itself, not a field of it, so a sum under test
+needs no field around it: `{"type": "sum<silent, sms: string>", "variants": […]}`
+binds a sum, and its cases' `data` is the sum's value.
 
 Each schema field:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `name` | string | Field name |
+| `name` | string | Field name; absent on the type under test |
 | `type` | string | Type string (see [Type System](#type-system)) |
 | `fields` | array | Nested schema for struct/list\<struct\>/map\<K,struct\> |
 | `key_type` | string | Map key type (e.g. `"string"`) |
@@ -197,7 +202,7 @@ anything about itself.
 |-------|------|-------------|
 | `id` | string | Test identifier (globally unique: `type/format/case`) |
 | `op` | string | Must be `"serialize"` |
-| `data` | object | Encoded field values (see [Data Encoding](#data-encoding)) |
+| `data` | any | The encoded value of the type under test: a record's fields as an object, a sum's or an enum's value as its one-key object (see [Data Encoding](#data-encoding)) |
 
 ### Serialize response (worker → runner)
 
@@ -267,7 +272,7 @@ anything about itself.
 | `id` | string | yes | Must match the request `id` |
 | `op` | string | yes | Must be `"deserialize"` |
 | `status` | string | yes | `"OK"`, `"ERROR"`, or `"SKIPPED"` |
-| `data` | object | no | Decoded field values (when OK) |
+| `data` | any | no | The decoded value, encoded as in the request (when OK) |
 | `audit` | object | no | Audit findings (only when `--audit` is active) |
 
 ### Exit (runner → worker)
@@ -345,12 +350,12 @@ own byte encoding.
 | `bool` | JSON boolean | `true` |
 | `string` | JSON string | `"hello"` |
 | `bytes` | Hex string | `"deadbeef"` |
-| `optional<T>` | Encoded `T` or `null` | `"42"` or `null` |
+| `optional<T>` | Single-key object, as the sum `none \| some(T)`: `{"none": null}`, or `{"some": encoded T}` | `{"some": "42"}`, `{"none": null}` |
 | `list<T>` | JSON array of encoded `T`; `T` may be any scalar or `struct` | `["42", "43"]` |
 | `array<T,N>` | JSON array of encoded `T`, length N | `[1, 2, 3, 4]` |
 | `map<K,V>` | JSON object with encoded values | `{"a": "42"}` |
 | `struct` | JSON object with encoded fields | `{"street": "Main", "zip": 12345}` |
-| `enum<a,b,c>` | Variant name as a JSON string | `"b"` |
+| `enum<a,b,c>` | Single-key object `{arm: null}`, as a sum's unit variant; as a map key, the arm's name | `{"b": null}` |
 | `sum<a, b: T>` | Single-key object `{tag: encoded payload}`; `null` payload for a unit variant | `{"b": "42"}`, `{"a": null}` |
 
 ### Key gotchas
@@ -492,9 +497,10 @@ coproduct); each of its arms is a **variant**, and a variant's discriminant is
 its **tag**. The pick between the two constructs is by whether the variants
 carry data:
 
-- **`enum<a,b,c>`** — named constants, no payload. The value is *just a name*,
-  and it travels as a plain string. Model it as a string (or a native enum that
-  maps to its name); it is **not** a sum.
+- **`enum<a,b,c>`** — named constants, no payload: the sum a `.serify` sum
+  lowers to when no arm carries anything. On the wire it travels as a sum's
+  unit variant does, `{"b": null}`, but a library hands it to your code as *just
+  a name*. Model it as a string (or a native enum that maps to its name).
 - **`sum<a, b: T>`** — a tagged union whose variants carry typed payloads.
 
 This mirrors the *decision* Protocol Buffers makes with `enum` vs `oneof`, but

@@ -20,10 +20,10 @@ using var doc = JsonDocument.Parse(File.ReadAllText(args[0]));
 var failures = 0;
 foreach (var v in doc.RootElement.EnumerateArray())
 {
-    var schema = SchemaField.ParseArray(v.GetProperty("schema"));
+    var schema = SchemaField.ParseNode(v.GetProperty("schema"));
     var data = v.GetProperty("data");
     // Serialized the way the worker emits a response.
-    var got = JsonSerializer.Serialize(Worker.EncodeFieldMap(Worker.DecodeFieldMap(data, schema), schema));
+    var got = JsonSerializer.Serialize(Worker.EncodeValue(schema, Worker.DecodeValue(schema, data)));
     var ok = JsonNode.DeepEquals(JsonNode.Parse(got), JsonNode.Parse(data.GetRawText()));
     Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {v.GetProperty("name").GetString()} round-trips");
     if (!ok)
@@ -36,16 +36,47 @@ foreach (var v in doc.RootElement.EnumerateArray())
 // vectors.json, names what it must report missing.
 foreach (var v in doc.RootElement.EnumerateArray())
 {
-    var got = Worker.UnsupportedKinds(SchemaField.ParseArray(v.GetProperty("schema")));
+    var got = Worker.UnsupportedKinds(SchemaField.ParseNode(v.GetProperty("schema")));
     failures += Report(got.Count == 0, $"{v.GetProperty("name").GetString()} needs no unsupported kind", got);
 }
 using var kinds = JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(args[0])!, "kinds.json")));
 foreach (var k in kinds.RootElement.EnumerateArray())
 {
-    var got = Worker.UnsupportedKinds(SchemaField.ParseArray(k.GetProperty("schema")));
+    var got = Worker.UnsupportedKinds(SchemaField.ParseNode(k.GetProperty("schema")));
     var want = k.GetProperty("unsupported").EnumerateArray().Select(e => e.GetString()!).ToList();
     failures += Report(got.SequenceEqual(want), k.GetProperty("name").GetString()!, got);
 }
+// An option travels as the sum none | some(T) and an enum as {arm: null}; the
+// bare v3 forms fail.
+using var taggedDoc = JsonDocument.Parse(
+    """{"type":"struct","fields":[{"name":"o","type":"optional<uint64>"},{"name":"e","type":"enum<red,green>"}]}""");
+var tagged = SchemaField.ParseNode(taggedDoc.RootElement);
+foreach (var bad in new[]
+{
+    """{"o":"5","e":{"red":null}}""",
+    """{"o":null,"e":{"red":null}}""",
+    """{"o":{"maybe":"5"},"e":{"red":null}}""",
+    """{"o":{"none":null},"e":"red"}""",
+    """{"o":{"none":null},"e":{"blue":null}}""",
+})
+{
+    using var badDoc = JsonDocument.Parse(bad);
+    var rejected = false;
+    try { Worker.DecodeValue(tagged, badDoc.RootElement); }
+    catch (InvalidOperationException) { rejected = true; }
+    failures += Report(rejected, $"rejects {bad}", new[] { "accepted" });
+}
+
+// A sum under test has a closed record hierarchy for its model.
+using var shapeDoc = JsonDocument.Parse(
+    """{"type":"sum<empty, circle: uint32>","variants":[{"name":"empty"},{"name":"circle","payload":{"name":"circle","type":"uint32"}}]}""");
+var shape = SchemaField.ParseNode(shapeDoc.RootElement);
+using var circleDoc = JsonDocument.Parse("""{"circle":9}""");
+var model = SerifyModel.FromValue<Shape>(Worker.DecodeValue(shape, circleDoc.RootElement));
+failures += Report(model == new Shape.Circle(9), "a sum under test reaches its record hierarchy", new[] { $"{model}" });
+var back = JsonSerializer.Serialize(Worker.EncodeValue(shape, SerifyModel.ToValue(model)));
+failures += Report(back == """{"circle":9}""", "a record hierarchy goes back out as its variant", new[] { back });
+
 if (failures > 0)
 {
     Console.WriteLine($"{failures} vector(s) failed");
@@ -57,4 +88,11 @@ static int Report(bool ok, string what, IReadOnlyList<string> got)
     Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}");
     if (!ok) Console.WriteLine($"     got [{string.Join(", ", got)}]");
     return ok ? 0 : 1;
+}
+
+abstract record Shape
+{
+    private Shape() { }
+    public sealed record Empty() : Shape;
+    public sealed record Circle(uint Radius) : Shape;
 }

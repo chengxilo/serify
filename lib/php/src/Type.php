@@ -92,8 +92,13 @@ final class ModelSerializer
         $this->model = $model;
     }
 
-    public function __invoke(FieldMap $fm): string
+    public function __invoke(mixed $fm): string
     {
+        if (!$fm instanceof FieldMap) {
+            throw new \InvalidArgumentException(
+                "model {$this->model} is a record class, but the type under test is not a record: "
+                . 'register it with no model, its functions taking the ' . get_debug_type($fm));
+        }
         $m = SerifyModelHelper::fromFieldMap($fm, $this->model);
         $this->before = SerifyModelHelper::toFieldMap($m);
         $out = ($this->ser)($m);

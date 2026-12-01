@@ -39,9 +39,12 @@ type Format struct {
 // mapping (FieldMap <-> struct); Formats holds named encode/decode pairs.
 //
 // Model is a pointer to the worker's struct, and the format functions then take
-// and return that struct — the FieldMap never reaches the worker. Leaving Model
-// nil is the other path, for a type with no natural struct (the audit fixtures
-// mutate a FieldMap on purpose): the functions must then be exactly
+// and return that struct — the FieldMap never reaches the worker. A sum under
+// test reaches its model through a Converter registered for the whole type.
+// Leaving Model nil is the other path, for a type with no natural struct (the
+// audit fixtures mutate a FieldMap on purpose): the functions then take and
+// return the value under test as it is — a *FieldMap for a record, a *Variant
+// for a sum, the arm's name for an enum:
 //
 //	func(*FieldMap) ([]byte, error)   // serializer
 //	func([]byte) (*FieldMap, error)   // deserializer
@@ -75,6 +78,7 @@ type Converter struct {
 //	string            -> string
 //	uint32, bool, …   -> that Go scalar
 //	a struct / a whole flattened type -> *FieldMap
+//	a sum, field or type under test   -> *Variant
 //
 // Both T and Carrier are inferred from the function signatures, so the caller
 // writes fully typed functions and never asserts an internal type:
@@ -121,7 +125,7 @@ const (
 	deserFactoryOuts = 2
 )
 
-// buildSerializer wraps a SerializeFunc into a typed func(*FieldMap)([]byte,error).
+// buildSerializer wraps a SerializeFunc into one taking the value under test.
 // model must be *T. Returns an error on signature mismatch.
 // Returns a *serializeAuditHolder that the NDJSON loop can use to detect struct
 // mutation during serialization when audit mode is enabled.
@@ -129,7 +133,7 @@ const (
 //nolint:gocognit,funlen // reflective signature validation: every accepted param/return shape needs its own check
 func buildSerializer(
 	model any, fn any, converters map[reflect.Type]Converter,
-) (func(*FieldMap) ([]byte, error), *serializeAuditHolder, error) {
+) (func(any) ([]byte, error), *serializeAuditHolder, error) {
 	if fn == nil {
 		return nil, nil, errors.New("nil function")
 	}
@@ -196,9 +200,9 @@ func buildSerializer(
 
 	holder := &serializeAuditHolder{}
 
-	serFunc := func(fm *FieldMap) ([]byte, error) {
+	serFunc := func(root any) ([]byte, error) {
 		msgPtr := reflect.New(elemType)
-		if err := codec.fill(msgPtr.Elem(), fm); err != nil {
+		if err := codec.fillRoot(msgPtr.Elem(), root); err != nil {
 			return nil, err
 		}
 		var arg reflect.Value
@@ -210,11 +214,9 @@ func buildSerializer(
 
 		// Audit: snapshot struct before serialization (always, including value
 		// receivers — their slice/map backing is shared with the model).
-		var before *FieldMap
+		var before any
 		if holder.Enabled {
-			beforeFM := NewFieldMap()
-			codec.extract(msgPtr.Elem(), beforeFM)
-			before = snapshotFieldMap(beforeFM)
+			before = cloneValue(codec.extractRoot(msgPtr.Elem()))
 		}
 
 		results := fnVal.Call([]reflect.Value{arg})
@@ -231,18 +233,15 @@ func buildSerializer(
 		}
 
 		if holder.Enabled {
-			afterFM := NewFieldMap()
-			codec.extract(msgPtr.Elem(), afterFM)
-			holder.LastMutations = compareFieldMaps(before, afterFM)
+			after := codec.extractRoot(msgPtr.Elem())
+			holder.LastMutations = compareRoots(before, after)
 
 			// Output zero-copy: does returned []byte alias model fields?
 			holder.LastOutputZC = nil
 			if !returnsString && len(b) > 0 {
-				afterClone := snapshotFieldMap(afterFM)
+				afterClone := cloneValue(after)
 				xorFlip(b)
-				flippedFM := NewFieldMap()
-				codec.extract(msgPtr.Elem(), flippedFM)
-				holder.LastOutputZC = compareFieldMaps(afterClone, flippedFM)
+				holder.LastOutputZC = compareRoots(afterClone, codec.extractRoot(msgPtr.Elem()))
 				xorFlip(b) // restore (also restores any aliased model memory)
 			}
 		}
@@ -253,36 +252,44 @@ func buildSerializer(
 }
 
 // buildFieldMapSerializer handles a Type with no Model: the worker's function
-// takes the FieldMap itself. With no struct to compare, audit measures mutation
-// and output aliasing against the FieldMap the worker was handed.
-func buildFieldMapSerializer(fn any) (func(*FieldMap) ([]byte, error), *serializeAuditHolder, error) {
-	inner, ok := fn.(func(*FieldMap) ([]byte, error))
-	if !ok {
+// takes the value under test itself. With no struct to compare, audit measures
+// mutation and output aliasing against the value the worker was handed.
+func buildFieldMapSerializer(fn any) (func(any) ([]byte, error), *serializeAuditHolder, error) {
+	var inner func(any) ([]byte, error)
+	switch f := fn.(type) {
+	case func(*FieldMap) ([]byte, error):
+		inner = takingRoot(f)
+	case func(*Variant) ([]byte, error):
+		inner = takingRoot(f)
+	case func(string) ([]byte, error):
+		inner = takingRoot(f)
+	default:
 		return nil, nil, fmt.Errorf(
-			"with no Type.Model the serializer must be func(*FieldMap) ([]byte, error), got %T", fn)
+			"with no Type.Model the serializer must be func(*FieldMap) ([]byte, error), "+
+				"or take a *Variant (a sum) or a string (an enum), got %T", fn)
 	}
 
 	holder := &serializeAuditHolder{}
 
-	serFunc := func(fm *FieldMap) ([]byte, error) {
-		var before *FieldMap
+	serFunc := func(root any) ([]byte, error) {
+		var before any
 		if holder.Enabled {
-			before = snapshotFieldMap(fm)
+			before = cloneValue(root)
 		}
 
-		b, err := inner(fm)
+		b, err := inner(root)
 		if err != nil {
 			return nil, err
 		}
 
 		if holder.Enabled {
-			holder.LastMutations = compareFieldMaps(before, fm)
+			holder.LastMutations = compareRoots(before, root)
 
 			holder.LastOutputZC = nil
 			if len(b) > 0 {
-				afterClone := snapshotFieldMap(fm)
+				afterClone := cloneValue(root)
 				xorFlip(b)
-				holder.LastOutputZC = compareFieldMaps(afterClone, fm)
+				holder.LastOutputZC = compareRoots(afterClone, root)
 				xorFlip(b) // restore (also restores any aliased FieldMap memory)
 			}
 		}
@@ -292,12 +299,31 @@ func buildFieldMapSerializer(fn any) (func(*FieldMap) ([]byte, error), *serializ
 	return serFunc, holder, nil
 }
 
-// parseDeserializer wraps a DeserializeFunc into a typed func([]byte)(*FieldMap,error).
+// takingRoot adapts a model-less serializer to the value under test, failing
+// when the type under test is not the kind of value it takes.
+func takingRoot[R any](f func(R) ([]byte, error)) func(any) ([]byte, error) {
+	return func(root any) ([]byte, error) {
+		r, ok := root.(R)
+		if !ok {
+			var want R
+			return nil, fmt.Errorf("the serializer takes a %T, but the value under test is a %T", want, root)
+		}
+		return f(r)
+	}
+}
+
+// returningRoot adapts a model-less deserializer to return the value under test.
+func returningRoot[R any](f func([]byte) (R, error)) func([]byte) (any, error) {
+	return func(b []byte) (any, error) { return f(b) }
+}
+
+// parseDeserializer wraps a DeserializeFunc into one returning the value under
+// test.
 //
 //nolint:gocognit // reflective signature validation: every accepted param/return shape needs its own check
 func parseDeserializer(
 	model any, fn any, converters map[reflect.Type]Converter,
-) (func([]byte) (*FieldMap, error), error) {
+) (func([]byte) (any, error), error) {
 	if fn == nil {
 		return nil, errors.New("nil function")
 	}
@@ -309,12 +335,17 @@ func parseDeserializer(
 	fnType := fnVal.Type()
 
 	if model == nil {
-		inner, ok := fn.(func([]byte) (*FieldMap, error))
-		if !ok {
-			return nil, fmt.Errorf(
-				"with no Type.Model the deserializer must be func([]byte) (*FieldMap, error), got %T", fn)
+		switch f := fn.(type) {
+		case func([]byte) (*FieldMap, error):
+			return returningRoot(f), nil
+		case func([]byte) (*Variant, error):
+			return returningRoot(f), nil
+		case func([]byte) (string, error):
+			return returningRoot(f), nil
 		}
-		return inner, nil
+		return nil, fmt.Errorf(
+			"with no Type.Model the deserializer must be func([]byte) (*FieldMap, error), "+
+				"or return a *Variant (a sum) or a string (an enum), got %T", fn)
 	}
 
 	modelVal := reflect.ValueOf(model)
@@ -345,7 +376,7 @@ func parseDeserializer(
 		if fnType.NumOut() != 1 || !fnType.Out(0).Implements(errorType) {
 			return nil, errors.New("in-place deserializer must return error")
 		}
-		return func(b []byte) (*FieldMap, error) {
+		return func(b []byte) (any, error) {
 			msgPtr := reflect.New(elemType)
 			var arg1 reflect.Value
 			if stringInput {
@@ -358,9 +389,7 @@ func parseDeserializer(
 				err, _ := results[0].Interface().(error)
 				return nil, err
 			}
-			fm := NewFieldMap()
-			codec.extract(msgPtr.Elem(), fm)
-			return fm, nil
+			return codec.extractRoot(msgPtr.Elem()), nil
 		}, nil
 
 	case 1:
@@ -382,7 +411,7 @@ func parseDeserializer(
 		if !fnType.Out(1).Implements(errorType) {
 			return nil, fmt.Errorf("factory deserializer second return must implement error, got %v", fnType.Out(1))
 		}
-		return func(b []byte) (*FieldMap, error) {
+		return func(b []byte) (any, error) {
 			var arg reflect.Value
 			if stringInput {
 				arg = reflect.ValueOf(string(b))
@@ -397,9 +426,7 @@ func parseDeserializer(
 			if results[0].IsNil() {
 				return nil, fmt.Errorf("deserializer returned a nil %v and no error", ptrType)
 			}
-			fm := NewFieldMap()
-			codec.extract(results[0].Elem(), fm)
-			return fm, nil
+			return codec.extractRoot(results[0].Elem()), nil
 		}, nil
 
 	default:

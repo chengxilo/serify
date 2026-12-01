@@ -84,7 +84,7 @@ func runTypeFormat(
 	sub := make(map[string]*worker.Worker, len(workers))
 	for lang, w := range workers {
 		var unsupported *worker.UnsupportedKindsError
-		err := w.Bind(ctx, ty.Schema, ty.Name, format, opts.TimeoutSec, opts.Audit)
+		err := w.Bind(ctx, ty.Root, ty.Name, format, opts.TimeoutSec, opts.Audit)
 		switch {
 		case err == nil:
 			sub[lang] = w
@@ -114,7 +114,7 @@ func runTypeFormat(
 
 	cf := &conf.CasesFile{
 		ReferenceLanguage: set.ReferenceLanguage,
-		Schema:            ty.Schema,
+		Root:              ty.Root,
 		Cases:             namespacedCases(ty, format),
 	}
 	if err := Run(ctx, cf, sub, rep, opts); err != nil {
@@ -177,9 +177,10 @@ func Run(
 		opts:    opts,
 		refLang: cases.ReferenceLanguage,
 	}
-	r.fieldNames = make([]string, len(cases.Schema))
+	r.record = cases.Root.Base == kind.Struct
+	r.fieldNames = make([]string, len(cases.Root.Fields))
 	r.floatFields = make(map[string]bool)
-	for i, f := range cases.Schema {
+	for i, f := range cases.Root.Fields {
 		r.fieldNames[i] = f.Name
 		if f.Type.Base == kind.Float32 || f.Type.Base == kind.Float64 {
 			r.floatFields[f.Name] = true
@@ -198,7 +199,7 @@ func Run(
 			}
 			continue
 		}
-		encoded, err := encodeCase(tc, cases.Schema)
+		encoded, err := encodeCase(tc, cases.Root)
 		if err != nil {
 			err = fmt.Errorf("test case %s: %w", tc.Name, err)
 			if firstErr == nil {
@@ -223,22 +224,31 @@ type runner struct {
 	rep     *report.Report
 	opts    Options
 	refLang string
-	// fieldNames orders the data comparison. floatFields carry their value as
+	// record is whether the type under test is a record, compared field by
+	// field. fieldNames orders that comparison. floatFields carry their value as
 	// IEEE-754 hex on the wire, where DataDiff treats any two NaN encodings as
 	// equal (see cmp.DataDiff).
+	record      bool
 	fieldNames  []string
 	floatFields map[string]bool
 }
 
-func (r *runner) dataDiff(expected, got map[string]any) string {
-	return cmp.DataDiff(expected, got, r.fieldNames, r.floatFields)
+func (r *runner) dataDiff(expected, got any) string {
+	if !r.record {
+		return cmp.ValueDiff(expected, got)
+	}
+	fields, ok := got.(map[string]any)
+	if !ok {
+		return fmt.Sprintf("  expected a record, got %v", got)
+	}
+	return cmp.DataDiff(expected.(map[string]any), fields, r.fieldNames, r.floatFields)
 }
 
 // caseRun is one case's rounds across the languages that run it.
 type caseRun struct {
 	*runner
 	testID  string
-	encoded map[string]any
+	encoded any
 	langs   []string
 	// want is the case's own bytes for this format, or nil. They replace the
 	// reference's bytes as the input every worker decodes and, under the bytes
@@ -662,8 +672,8 @@ func resolveResult(
 // encodeCase encodes a case's data to wire form, then normalizes it through a
 // JSON round-trip so comparisons against worker responses (which arrive via
 // json.Unmarshal → map[string]any) use identical Go types on both sides.
-func encodeCase(tc conf.TestCase, schema []conf.Field) (map[string]any, error) {
-	encoded, err := proto.EncodeData(tc.Data, schema)
+func encodeCase(tc conf.TestCase, root conf.FieldType) (any, error) {
+	encoded, err := proto.EncodeData(tc.Data, root)
 	if err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}
@@ -671,7 +681,7 @@ func encodeCase(tc conf.TestCase, schema []conf.Field) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("normalize: %w", err)
 	}
-	var normalized map[string]any
+	var normalized any
 	if err := json.Unmarshal(b, &normalized); err != nil {
 		return nil, fmt.Errorf("normalize: %w", err)
 	}

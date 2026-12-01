@@ -92,7 +92,7 @@ func TestWrongWorkerErrorsAreReported(t *testing.T) {
 	var expectedFails int
 	for _, tc := range cf.Cases {
 		for _, format := range cf.Formats {
-			fs, fd := formatFlags(t, tc.Data, format)
+			fs, fd := formatFlags(t, tc.Data.(map[string]any), format)
 			id := conf.TestIDFmt(cf.Name, format, tc.Name)
 			for _, l := range wrong.langs {
 				wantSer := report.StatusPass

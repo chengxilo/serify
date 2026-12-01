@@ -73,7 +73,7 @@ func (g Gaps) CaseReason(typeName, caseName string) (string, bool) {
 func gapsOf(s *idl.Schema, types []*CasesFile) (map[string]Gaps, error) {
 	var held []string
 	for _, ty := range types {
-		held = append(held, KindsIn(ty.Schema)...)
+		held = append(held, KindsIn(ty.Root)...)
 	}
 	slices.Sort(held)
 	held = slices.Compact(held)

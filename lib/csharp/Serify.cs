@@ -152,22 +152,25 @@ public sealed class SchemaField
     {
         var result = new List<SchemaField>();
         foreach (var el in arr.EnumerateArray())
-        {
-            var name   = el.GetProperty("name").GetString()!;
-            var type   = el.GetProperty("type").GetString()!;
-            var fields = el.TryGetProperty("fields", out var fe) && fe.ValueKind == JsonValueKind.Array
-                ? ParseArray(fe)
-                : (IReadOnlyList<SchemaField>)Array.Empty<SchemaField>();
-            var tags = new Dictionary<string, string>();
-            if (el.TryGetProperty("tags", out var te) && te.ValueKind == JsonValueKind.Object)
-                foreach (var kv in te.EnumerateObject())
-                    tags[kv.Name] = kv.Value.GetString() ?? "";
-            var variants = el.TryGetProperty("variants", out var ve) && ve.ValueKind == JsonValueKind.Array
-                ? ParseVariants(ve)
-                : (IReadOnlyList<SchemaVariant>)Array.Empty<SchemaVariant>();
-            result.Add(new SchemaField(name, type, fields, tags, variants));
-        }
+            result.Add(ParseNode(el, el.GetProperty("name").GetString()!));
         return result;
+    }
+
+    /// <summary>Parses one schema node: a named field, or, named "", the type under test.</summary>
+    public static SchemaField ParseNode(JsonElement el, string name = "")
+    {
+        var type   = el.GetProperty("type").GetString()!;
+        var fields = el.TryGetProperty("fields", out var fe) && fe.ValueKind == JsonValueKind.Array
+            ? ParseArray(fe)
+            : (IReadOnlyList<SchemaField>)Array.Empty<SchemaField>();
+        var tags = new Dictionary<string, string>();
+        if (el.TryGetProperty("tags", out var te) && te.ValueKind == JsonValueKind.Object)
+            foreach (var kv in te.EnumerateObject())
+                tags[kv.Name] = kv.Value.GetString() ?? "";
+        var variants = el.TryGetProperty("variants", out var ve) && ve.ValueKind == JsonValueKind.Array
+            ? ParseVariants(ve)
+            : (IReadOnlyList<SchemaVariant>)Array.Empty<SchemaVariant>();
+        return new SchemaField(name, type, fields, tags, variants);
     }
 
     private static IReadOnlyList<SchemaVariant> ParseVariants(JsonElement arr)
@@ -178,11 +181,7 @@ public sealed class SchemaField
             var name = el.GetProperty("name").GetString()!;
             SchemaField? payload = null;
             if (el.TryGetProperty("payload", out var pe) && pe.ValueKind == JsonValueKind.Object)
-            {
-                // Reuse the field parser by wrapping the payload in a one-element array.
-                using var doc = JsonDocument.Parse($"[{pe.GetRawText()}]");
-                payload = ParseArray(doc.RootElement)[0];
-            }
+                payload = ParseNode(pe, pe.GetProperty("name").GetString()!);
             result.Add(new SchemaVariant(name, payload));
         }
         return result;
@@ -197,13 +196,23 @@ public sealed record SchemaVariant(string Name, SchemaField? Payload);
 // TypeEntry - how a worker registers one data type
 
 /// <summary>
-/// The FieldMap-typed pair the run loop calls. Either half may be null, which
-/// says that direction is not supported.
+/// The pair the run loop calls, taking and returning the value under test: a
+/// FieldMap for a record, a Variant for a sum, the arm's name for an enum.
+/// Either half may be null, which says that direction is not supported.
 /// </summary>
 public readonly record struct FormatPair(
-    Func<FieldMap, byte[]>? Serialize,
-    Func<byte[], FieldMap>? Deserialize,
-    ModelAuditHook? ModelAudit = null);
+    Func<object, byte[]>? Serialize,
+    Func<byte[], object>? Deserialize,
+    ModelAuditHook? ModelAudit = null)
+{
+    /// <summary>A pair whose functions take and return a <typeparamref name="V"/>.</summary>
+    public static FormatPair Of<V>(Func<V, byte[]>? serialize, Func<byte[], V>? deserialize) where V : class
+        => new(serialize is null ? null : value => value is V v
+                   ? serialize(v)
+                   : throw new InvalidOperationException(
+                       $"the serializer takes a {typeof(V).Name}, but the value under test is a {value.GetType().Name}"),
+               deserialize is null ? null : data => deserialize(data));
+}
 
 /// <summary>
 /// Lets <c>--audit</c> read the model a call actually used, rather than the
@@ -215,10 +224,10 @@ public readonly record struct FormatPair(
 public sealed class ModelAuditHook
 {
     /// <summary>The model's state on entry — the mutation check's baseline.</summary>
-    public FieldMap? Before { get; internal set; }
+    public object? Before { get; internal set; }
 
     /// <summary>The model's current state, or null before the first call.</summary>
-    public Func<FieldMap?> Probe { get; internal set; } = () => null;
+    public Func<object?> Probe { get; internal set; } = () => null;
 }
 
 /// <summary>
@@ -234,9 +243,11 @@ public sealed class ModelAuditHook
 /// })
 /// </code>
 ///
+/// A sum under test has a closed record hierarchy for its model.
+///
 /// <see cref="Formats"/> is the other path, for a type with no natural class
 /// (the audit fixtures mutate a FieldMap on purpose): the functions take and
-/// return the FieldMap itself.
+/// return the value under test itself.
 ///
 /// Telling the two apart is the compiler's job: they are separate factories
 /// returning separate subclasses, so a registration serify cannot resolve does
@@ -256,28 +267,38 @@ public abstract class TypeEntry
     /// <c>[SerifyModel]</c>/<c>[SerifyField]</c> binding on <typeparamref name="M"/>.
     /// </summary>
     public static TypeEntry Model<M>(Dictionary<string, (Func<M, byte[]>? Serialize, Func<byte[], M>? Deserialize)> formats)
-        where M : class, new()
+        where M : class
         => new ModelTypeEntry<M>(formats);
 
     /// <summary>
-    /// The model-less path: the functions take and return the FieldMap itself.
+    /// The model-less path for a record: the functions take and return the
+    /// FieldMap itself.
     /// </summary>
     public static TypeEntry Formats(Dictionary<string, (Func<FieldMap, byte[]>? Serialize, Func<byte[], FieldMap>? Deserialize)> formats)
-        => new FieldMapTypeEntry(formats);
+        => new ValueTypeEntry<FieldMap>(formats);
+
+    /// <summary>
+    /// The model-less path for any type under test: the functions take and
+    /// return a <typeparamref name="V"/>, a Variant for a sum or a string for an
+    /// enum.
+    /// </summary>
+    public static TypeEntry Formats<V>(Dictionary<string, (Func<V, byte[]>? Serialize, Func<byte[], V>? Deserialize)> formats)
+        where V : class
+        => new ValueTypeEntry<V>(formats);
 }
 
-internal sealed class FieldMapTypeEntry : TypeEntry
+internal sealed class ValueTypeEntry<V> : TypeEntry where V : class
 {
-    private readonly Dictionary<string, (Func<FieldMap, byte[]>?, Func<byte[], FieldMap>?)> _formats;
+    private readonly Dictionary<string, (Func<V, byte[]>?, Func<byte[], V>?)> _formats;
 
-    internal FieldMapTypeEntry(Dictionary<string, (Func<FieldMap, byte[]>?, Func<byte[], FieldMap>?)> formats)
+    internal ValueTypeEntry(Dictionary<string, (Func<V, byte[]>?, Func<byte[], V>?)> formats)
         => _formats = formats;
 
     internal override FormatPair? Resolve(string format)
-        => _formats.TryGetValue(format, out var pair) ? new FormatPair(pair.Item1, pair.Item2) : null;
+        => _formats.TryGetValue(format, out var pair) ? FormatPair.Of(pair.Item1, pair.Item2) : null;
 }
 
-internal sealed class ModelTypeEntry<M> : TypeEntry where M : class, new()
+internal sealed class ModelTypeEntry<M> : TypeEntry where M : class
 {
     private readonly Dictionary<string, (Func<M, byte[]>?, Func<byte[], M>?)> _formats;
 
@@ -291,18 +312,18 @@ internal sealed class ModelTypeEntry<M> : TypeEntry where M : class, new()
 
         var hook = new ModelAuditHook();
         M? live = null;
-        hook.Probe = () => live is null ? null : SerifyModel.ToFieldMap(live);
+        hook.Probe = () => live is null ? null : SerifyModel.ToValue<M>(live);
 
         return new FormatPair(
-            ser is null ? null : fm =>
+            ser is null ? null : value =>
             {
-                var m = SerifyModel.FromFieldMap<M>(fm);
-                hook.Before = Worker.Snapshot(SerifyModel.ToFieldMap(m));
+                var m = SerifyModel.FromValue<M>(value);
+                hook.Before = Worker.SnapshotValue(SerifyModel.ToValue(m));
                 var outBytes = ser(m);
                 live = m;
                 return outBytes;
             },
-            deser is null ? null : data => SerifyModel.ToFieldMap(deser(data)),
+            deser is null ? null : data => SerifyModel.ToValue(deser(data)),
             hook);
     }
 }
@@ -315,7 +336,7 @@ public static class Worker
     /// The protocol revision this library speaks. The runner requires an exact
     /// match and refuses to start a worker reporting anything else.
     /// </summary>
-    private const int ProtocolVersion = 3;
+    private const int ProtocolVersion = 4;
 
     /// <summary>
     /// Every kind this library implements: the names a schema type string starts with.
@@ -332,7 +353,7 @@ public static class Worker
     /// unknown kind's parameters are not looked into, since nothing here knows
     /// their shape.
     /// </summary>
-    public static IReadOnlyList<string> UnsupportedKinds(IReadOnlyList<SchemaField> schema)
+    public static IReadOnlyList<string> UnsupportedKinds(SchemaField schema)
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
         void Typ(string t)
@@ -350,7 +371,7 @@ public static class Worker
             foreach (var f in sf.Fields) Field(f);
             foreach (var v in sf.Variants) if (v.Payload is not null) Field(v.Payload);
         }
-        foreach (var sf in schema) Field(sf);
+        Field(schema);
         return missing.ToList();
     }
 
@@ -499,7 +520,7 @@ public static class Worker
         return copy;
     }
 
-    private static object? SnapshotValue(object? v) => v switch
+    internal static object? SnapshotValue(object? v) => v switch
     {
         FieldMap f => Snapshot(f),
         Variant var => var with { Value = SnapshotValue(var.Value) },
@@ -513,6 +534,33 @@ public static class Worker
         var copy = (Array)a.Clone();
         for (int i = 0; i < copy.Length; i++) copy.SetValue(SnapshotValue(copy.GetValue(i)), i);
         return copy;
+    }
+
+    /// <summary>
+    /// Names, in a finding, a value under test that is not a record: with no
+    /// fields to name, the finding is about the whole value.
+    /// </summary>
+    private const string RootFinding = "(root)";
+
+    /// <summary>
+    /// The encoded value under test as the dictionary the audit diffs: a
+    /// record's fields, or any other value as a single entry.
+    /// </summary>
+    private static Dictionary<string, object?> AuditView(SchemaField schema, object root)
+    {
+        var enc = EncodeValue(schema, root);
+        return schema.Type == "struct"
+            ? (Dictionary<string, object?>)enc!
+            : new Dictionary<string, object?> { [RootFinding] = enc };
+    }
+
+    /// <summary>DetectZeroCopy for any value under test.</summary>
+    private static string[] DetectRootZeroCopy(object root, byte[] buf)
+    {
+        if (root is FieldMap fm) return DetectZeroCopy(fm, buf);
+        var view = new FieldMap();
+        view.Fields[RootFinding] = root;
+        return DetectZeroCopy(view, buf);
     }
 
     private static string[] DetectZeroCopy(FieldMap fm, byte[] buf)
@@ -552,7 +600,7 @@ public static class Worker
     /// <summary>Single-type worker: handles whatever type/format the runner asks for.</summary>
     public static void Run(Func<FieldMap, byte[]> serialize, Func<byte[], FieldMap>? deserialize = null)
         => RunSuite(new Dictionary<string, TypeEntry>(),
-                    (_, _) => new FormatPair(serialize, deserialize));
+                    (_, _) => FormatPair.Of(serialize, deserialize));
 
     /// <summary>
     /// Look one (type, format) up. Null means the worker does not implement it,
@@ -573,13 +621,13 @@ public static class Worker
         Func<string, string, FormatPair?>? resolve = null)
     {
         resolve ??= (t, f) => ResolveRegistered(suite, t, f);
-        Func<FieldMap, byte[]>? serialize = null;
-        Func<byte[], FieldMap>? deserialize = null;
+        Func<object, byte[]>? serialize = null;
+        Func<byte[], object>? deserialize = null;
         ModelAuditHook? modelAudit = null;
         Console.InputEncoding  = Encoding.UTF8;
         Console.OutputEncoding = Encoding.UTF8;
 
-        IReadOnlyList<SchemaField> schema = Array.Empty<SchemaField>();
+        var schema = new SchemaField("", "");
         bool auditEnabled = false;
         string? line;
 
@@ -601,9 +649,7 @@ public static class Worker
 
                 case "bind":
                 {
-                    schema = root.TryGetProperty("schema", out var schemaEl)
-                        ? SchemaField.ParseArray(schemaEl)
-                        : Array.Empty<SchemaField>();
+                    schema = SchemaField.ParseNode(root.GetProperty("schema"));
                     auditEnabled = root.TryGetProperty("audit", out var aEl) && aEl.GetBoolean();
 
                     var typeName = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "" : "";
@@ -642,9 +688,9 @@ public static class Worker
                                 Emit(new { id, op = "serialize", status = "ERROR", error = "no serializer configured (call bind first)" });
                             break;
                         }
-                        var fm  = DecodeFieldMap(root.GetProperty("data"), schema);
+                        var fm  = DecodeValue(schema, root.GetProperty("data"));
 
-                        var before = auditEnabled ? EncodeFieldMap(fm, schema) : null;
+                        var before = auditEnabled ? AuditView(schema, fm) : null;
 
                         var rawBytes = serialize(fm);
                         var hex = Convert.ToHexString(rawBytes).ToLowerInvariant();
@@ -659,11 +705,9 @@ public static class Worker
                             // caller's FieldMap otherwise. Both probes below read
                             // it, so neither can go blind on the model path.
                             Dictionary<string, object?> Current() =>
-                                modelAudit?.Probe() is { } live
-                                    ? EncodeFieldMap(live, schema)
-                                    : EncodeFieldMap(fm, schema);
+                                AuditView(schema, modelAudit?.Probe() ?? fm);
 
-                            if (modelAudit?.Before is { } mb) baseline = EncodeFieldMap(mb, schema);
+                            if (modelAudit?.Before is { } mb) baseline = AuditView(schema, mb);
                             var after = Current();
                             var diffs = DictDiffs(baseline, after);
                             if (diffs.Length > 0) audit["mutations"] = diffs;
@@ -719,7 +763,7 @@ public static class Worker
                         if (auditEnabled && bufSnapshot != null)
                         {
                             // Deserialize stability
-                            FieldMap? fm2 = null;
+                            object? fm2 = null;
                             try
                             {
                                 fm2 = deserialize((byte[])bufSnapshot.Clone());
@@ -729,7 +773,7 @@ public static class Worker
                                 audit["deser_stable"] = false;
                                 audit["deser_stable_error"] = e.Message;
                             }
-                            if (fm2 != null && DictDiffs(EncodeFieldMap(fm, schema), EncodeFieldMap(fm2, schema)).Length > 0)
+                            if (fm2 != null && DictDiffs(AuditView(schema, fm), AuditView(schema, fm2)).Length > 0)
                                 audit["deser_stable"] = false;
 
                             // Input-buffer mutation
@@ -737,11 +781,11 @@ public static class Worker
                                 audit["input_mutated"] = true;
 
                             // Zero-copy
-                            var zc = DetectZeroCopy(fm, bytes);
+                            var zc = DetectRootZeroCopy(fm, bytes);
                             if (zc.Length > 0) audit["zero_copy_fields"] = zc;
                         }
 
-                        var data = EncodeFieldMap(fm, schema);
+                        var data = EncodeValue(schema, fm);
                         if (audit.Count > 0)
                             Emit(new { id, op = "deserialize", status = "OK", data, audit });
                         else
@@ -761,6 +805,29 @@ public static class Worker
         }
     }
 
+
+    /// <summary>The one-key object a sum, an option or an enum travels as.</summary>
+    private static JsonProperty SingleTag(JsonElement el)
+    {
+        var props = el.ValueKind == JsonValueKind.Object ? el.EnumerateObject().ToArray() : Array.Empty<JsonProperty>();
+        if (props.Length != 1)
+            throw new InvalidOperationException($"expected a one-key object, got {el.GetRawText()}");
+        return props[0];
+    }
+
+    /// <summary>
+    /// Decodes the "data" of a request, a value of the type under test: a
+    /// FieldMap for a record, a Variant for a sum, the arm's name for an enum.
+    /// </summary>
+    public static object DecodeValue(SchemaField root, JsonElement data)
+    {
+        var tmp = new FieldMap();
+        DecodeField(tmp, root, data);
+        return tmp.Fields[root.Name]!;
+    }
+
+    /// <summary>The inverse of DecodeValue.</summary>
+    public static object? EncodeValue(SchemaField root, object v) => EncodeField(root, v);
 
     public static FieldMap DecodeFieldMap(JsonElement data, IReadOnlyList<SchemaField> schema)
     {
@@ -822,8 +889,18 @@ public static class Worker
                         throw new InvalidOperationException($"array {name}: expected {aLen} elements, got {got}");
                     break;
                 }
-                // enum<a,b,c>: the variant name travels as a string.
-                if (type.StartsWith("enum<")) { fm.SetString(name, el.GetString()!); return; }
+                // enum<a,b,c>: {arm: null}, like a sum's unit arm, held as the
+                // arm's name.
+                if (type.StartsWith("enum<"))
+                {
+                    var arm = SingleTag(el);
+                    if (arm.Value.ValueKind != JsonValueKind.Null)
+                        throw new InvalidOperationException($"enum arm \"{arm.Name}\" carries {arm.Value.GetRawText()}, not null");
+                    if (!type[5..^1].Split(',').Select(a => a.Trim()).Contains(arm.Name))
+                        throw new InvalidOperationException($"\"{arm.Name}\" is not an arm of {type}");
+                    fm.SetString(name, arm.Name);
+                    return;
+                }
                 if (type.StartsWith("sum<")) { DecodeSum(fm, sf, el); return; }
                 if (type.StartsWith("map<"))
                 {
@@ -843,14 +920,18 @@ public static class Worker
     /// </summary>
     private static void DecodeSum(FieldMap fm, SchemaField sf, JsonElement el)
     {
-        var props = el.EnumerateObject().ToArray();
-        if (props.Length != 1)
-            throw new InvalidOperationException($"sum must name exactly one variant, got {props.Length}");
-        var tag = props[0].Name;
+        var arm = SingleTag(el);
+        var tag = arm.Name;
         var sv  = sf.FindVariant(tag);
-        if (sv.Payload is null) { fm.SetVariant(sf.Name, tag); return; }
+        if (sv.Payload is null)
+        {
+            if (arm.Value.ValueKind != JsonValueKind.Null)
+                throw new InvalidOperationException($"variant \"{tag}\" carries nothing, got {arm.Value.GetRawText()}");
+            fm.SetVariant(sf.Name, tag);
+            return;
+        }
         var tmp = new FieldMap();
-        DecodeField(tmp, sv.Payload, props[0].Value);
+        DecodeField(tmp, sv.Payload, arm.Value);
         fm.SetVariant(sf.Name, tag, tmp.Fields[sv.Payload.Name]);
     }
 
@@ -915,10 +996,16 @@ public static class Worker
         };
     }
 
-    private static void DecodeOptional(FieldMap fm, SchemaField sf, string elem, JsonElement el)
+    private static void DecodeOptional(FieldMap fm, SchemaField sf, string elem, JsonElement tagged)
     {
-        if (el.ValueKind == JsonValueKind.Null)
+        var option = SingleTag(tagged);
+        var el = option.Value;
+        if (option.Name is not ("none" or "some"))
+            throw new InvalidOperationException($"an option is none or some, not \"{option.Name}\"");
+        if (option.Name == "none")
         {
+            if (el.ValueKind != JsonValueKind.Null)
+                throw new InvalidOperationException($"option none carries {el.GetRawText()}, not null");
             switch (elem)
             {
                 case "string": fm.SetOptionalString(sf.Name, null); break;
@@ -975,7 +1062,7 @@ public static class Worker
             _ when type.StartsWith("list<")    => EncodeList(sf, type[5..^1], v),
             _ when type.StartsWith("optional<") => EncodeOptional(sf, type[9..^1], v),
             _ when type.StartsWith("array<")   => EncodeList(sf, SplitArrayType(type).Item1, v),
-            _ when type.StartsWith("enum<") => v,
+            _ when type.StartsWith("enum<") => new Dictionary<string, object?> { [(string)v!] = null },
             _ when type.StartsWith("sum<") => EncodeSum(sf, v),
             _ when type.StartsWith("map<") => EncodeMap(SplitMapTypes(type).Item2, sf.Fields, v),
             _ => throw new InvalidOperationException($"unknown type \"{type}\""),
@@ -1014,12 +1101,15 @@ public static class Worker
 
     private static object? EncodeOptional(SchemaField sf, string elem, object? v)
     {
-        if (v is null) return null;
-        return elem switch
+        if (v is null) return new Dictionary<string, object?> { ["none"] = null };
+        return new Dictionary<string, object?>
         {
-            "string" => v,
-            "struct" => EncodeFieldMap((FieldMap)v!, sf.Fields),
-            _ => EncodeField(new SchemaField(sf.Name, elem, sf.Fields, sf.Tags), v),
+            ["some"] = elem switch
+            {
+                "string" => v,
+                "struct" => EncodeFieldMap((FieldMap)v!, sf.Fields),
+                _ => EncodeField(new SchemaField(sf.Name, elem, sf.Fields, sf.Tags), v),
+            },
         };
     }
 
@@ -1183,6 +1273,30 @@ public static class SerifyModel
 
     /// <summary>Create a [SerifyModel] instance from a FieldMap.</summary>
     public static T FromFieldMap<T>(FieldMap fm) where T : class, new() => (T)FromFieldMapOf(typeof(T), fm);
+
+    /// <summary>
+    /// Convert a model to the value under test: a closed record hierarchy is a
+    /// sum, rendered as its Variant; any other model is a record.
+    /// </summary>
+    public static object ToValue<T>(T obj) where T : class
+        => SumArms(typeof(T)) is { } arms ? ToVariant(arms, typeof(T).Name, obj) : ToFieldMapOf(typeof(T), obj);
+
+    /// <summary>The inverse of <see cref="ToValue{T}"/>.</summary>
+    public static T FromValue<T>(object value) where T : class
+    {
+        if (SumArms(typeof(T)) is { } arms)
+        {
+            return value is Variant v
+                ? (T)FromVariant(arms, typeof(T), v)
+                : throw new InvalidOperationException(
+                    $"{typeof(T).Name} is a sum, but the value under test is a {value.GetType().Name}");
+        }
+        return value is FieldMap fm
+            ? (T)FromFieldMapOf(typeof(T), fm)
+            : throw new InvalidOperationException(
+                $"{typeof(T).Name} is a record, but the value under test is a {value.GetType().Name}: "
+                + "a sum under test has a closed record hierarchy for its model");
+    }
 
     private static object FromFieldMapOf(Type type, FieldMap fm)
     {

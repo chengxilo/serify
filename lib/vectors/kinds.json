@@ -1,7 +1,7 @@
 [
   {
     "name": "kinds no library implements, at every depth",
-    "schema": [
+    "schema": {"type": "struct", "fields": [
       {"name": "a", "type": "int"},
       {"name": "b", "type": "list<bits>"},
       {"name": "c", "type": "map<string,set<uint8>>", "key_type": "string"},
@@ -13,14 +13,22 @@
       {"name": "g", "type": "array<bag<uint8>,2>"},
       {"name": "h", "type": "optional<int>"},
       {"name": "i", "type": "uint64"}
-    ],
+    ]},
     "unsupported": ["bag", "bits", "float16", "int", "omap", "set"]
   },
   {
     "name": "a kind in a list of structs",
-    "schema": [
+    "schema": {"type": "struct", "fields": [
       {"name": "items", "type": "list<struct>", "fields": [{"name": "n", "type": "bfloat16"}]}
-    ],
+    ]},
     "unsupported": ["bfloat16"]
+  },
+  {
+    "name": "a kind in a sum under test",
+    "schema": {"type": "sum<x, y: int>", "variants": [
+      {"name": "x"},
+      {"name": "y", "payload": {"name": "y", "type": "int"}}
+    ]},
+    "unsupported": ["int"]
   }
 ]

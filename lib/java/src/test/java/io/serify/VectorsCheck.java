@@ -30,8 +30,8 @@ public final class VectorsCheck {
         var mapper = new ObjectMapper();
         int failures = 0;
         for (JsonNode v : mapper.readTree(new File(args[0]))) {
-            var schema = WorkerLib.parseSchemaFields(v.get("schema"));
-            var out = WorkerLib.encodeFieldMap(WorkerLib.decodeFieldMap(v.get("data"), schema), schema, mapper);
+            var schema = WorkerLib.parseSchemaNode(v.get("schema"), "");
+            var out = WorkerLib.encodeValue(schema, WorkerLib.decodeValue(schema, v.get("data")), mapper);
             // Re-read through the parser so an IntNode and a LongNode holding
             // the same number compare equal, as their JSON text does.
             boolean ok = mapper.readTree(mapper.writeValueAsString(out)).equals(v.get("data"));
@@ -44,20 +44,56 @@ public final class VectorsCheck {
         // Each vector's schema is one the library implements, and kinds.json,
         // beside vectors.json, names what it must report missing.
         for (JsonNode v : mapper.readTree(new File(args[0]))) {
-            var got = WorkerLib.unsupportedKinds(WorkerLib.parseSchemaFields(v.get("schema")));
+            var got = WorkerLib.unsupportedKinds(WorkerLib.parseSchemaNode(v.get("schema"), ""));
             failures += report(got.isEmpty(), v.get("name").asText() + " needs no unsupported kind", got);
         }
         for (JsonNode k : mapper.readTree(new File(new File(args[0]).getParentFile(), "kinds.json"))) {
-            var got = WorkerLib.unsupportedKinds(WorkerLib.parseSchemaFields(k.get("schema")));
+            var got = WorkerLib.unsupportedKinds(WorkerLib.parseSchemaNode(k.get("schema"), ""));
             var want = new java.util.ArrayList<String>();
             k.get("unsupported").forEach(n -> want.add(n.asText()));
             failures += report(got.equals(want), k.get("name").asText(), got);
         }
+        // An option travels as the sum none | some(T) and an enum as {arm: null};
+        // the bare v3 forms fail.
+        var tagged = WorkerLib.parseSchemaNode(mapper.readTree(
+                "{\"type\":\"struct\",\"fields\":[{\"name\":\"o\",\"type\":\"optional<uint64>\"},"
+                + "{\"name\":\"e\",\"type\":\"enum<red,green>\"}]}"), "");
+        for (var bad : new String[] {
+                "{\"o\":\"5\",\"e\":{\"red\":null}}",
+                "{\"o\":null,\"e\":{\"red\":null}}",
+                "{\"o\":{\"maybe\":\"5\"},\"e\":{\"red\":null}}",
+                "{\"o\":{\"none\":null},\"e\":\"red\"}",
+                "{\"o\":{\"none\":null},\"e\":{\"blue\":null}}"}) {
+            boolean rejected;
+            try {
+                WorkerLib.decodeValue(tagged, mapper.readTree(bad));
+                rejected = false;
+            } catch (IllegalArgumentException e) {
+                rejected = true;
+            }
+            failures += report(rejected, "rejects " + bad, "accepted");
+        }
+
+        // A sum under test has a sealed interface for its model.
+        var shape = WorkerLib.parseSchemaNode(mapper.readTree(
+                "{\"type\":\"sum<empty, circle: uint32>\",\"variants\":[{\"name\":\"empty\"},"
+                + "{\"name\":\"circle\",\"payload\":{\"name\":\"circle\",\"type\":\"uint32\"}}]}"), "");
+        var circle = mapper.readTree("{\"circle\":9}");
+        var model = WorkerLib.SerifyModelHelper.fromValue(WorkerLib.decodeValue(shape, circle), Shape.class);
+        failures += report(model.equals(new Circle(9)), "a sum under test reaches its sealed model", model);
+        var back = WorkerLib.encodeValue(shape, WorkerLib.SerifyModelHelper.toValue(model), mapper);
+        failures += report(mapper.readTree(mapper.writeValueAsString(back)).equals(circle),
+                "a sealed model goes back out as its variant", back);
+
         if (failures > 0) {
             System.out.println(failures + " vector(s) failed");
             System.exit(1);
         }
     }
+
+    sealed interface Shape permits Empty, Circle {}
+    record Empty() implements Shape {}
+    record Circle(int radius) implements Shape {}
 
     private static int report(boolean ok, String what, Object got) {
         System.out.println((ok ? "ok   " : "FAIL ") + what);

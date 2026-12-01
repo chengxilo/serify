@@ -14,8 +14,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import pytest
+
 from serify import (FieldMap, Format, Type, Variant, _detect_zero_copy, _resolve_registered,
-                    decode_field_map, encode_field_map, serify_model)
+                    decode_field_map, decode_value, encode_field_map, encode_value, serify_model)
 
 
 @serify_model
@@ -153,8 +155,8 @@ def test_vectors():
 
     path = pathlib.Path(__file__).parent.parent / "vectors" / "vectors.json"
     for v in json.loads(path.read_text(encoding="utf-8")):
-        fm = decode_field_map(v["data"], v["schema"])
-        assert encode_field_map(fm, v["schema"]) == v["data"], f"{v['name']} did not round-trip"
+        root = decode_value(v["schema"], v["data"])
+        assert encode_value(v["schema"], root) == v["data"], f"{v['name']} did not round-trip"
 
 
 def test_unsupported_kinds():
@@ -326,3 +328,29 @@ def test_run_suite_resolves_both_registration_shapes():
     assert _resolve_registered(as_type, "rec", "json") is None
     assert _resolve_registered(as_type, "nope", "binary") is None
     assert _resolve_registered(as_dict, "nope", "binary") is None
+
+
+def test_option_and_enum_are_tagged():
+    """An option travels as the sum none | some(T) and an enum as {arm: null};
+    the bare v3 forms fail."""
+    schema = [{"name": "o", "type": "optional<uint64>"}, {"name": "e", "type": "enum<red,green>"}]
+    for wire in ({"o": {"some": "5"}, "e": {"green": None}}, {"o": {"none": None}, "e": {"red": None}}):
+        assert encode_field_map(decode_field_map(wire, schema), schema) == wire
+    for bad in (
+        {"o": "5", "e": {"red": None}},
+        {"o": None, "e": {"red": None}},
+        {"o": {"maybe": "5"}, "e": {"red": None}},
+        {"o": {"none": None}, "e": "red"},
+        {"o": {"none": None}, "e": {"blue": None}},
+    ):
+        with pytest.raises(ValueError):
+            decode_field_map(bad, schema)
+
+
+def test_sum_under_test_reaches_model_less_functions_as_a_variant():
+    """A sum under test travels bare: functions with no model take the Variant."""
+    schema = {"type": "sum<empty, circle: uint32>", "variants": [
+        {"name": "empty"}, {"name": "circle", "payload": {"name": "circle", "type": "uint32"}}]}
+    root = decode_value(schema, {"circle": 9})
+    assert isinstance(root, Variant) and (root.tag, root.value) == ("circle", 9)
+    assert encode_value(schema, root) == {"circle": 9}

@@ -20,8 +20,10 @@ import time
 import typing
 from typing import Any, Callable, Sequence, Union, cast
 
-SerializeFn = Callable[["FieldMap"], bytes]
-DeserializeFn = Callable[[bytes], "FieldMap"]
+# A value of the type under test: a FieldMap for a record, a Variant for a sum,
+# the arm's name for an enum.
+SerializeFn = Callable[[Any], bytes]
+DeserializeFn = Callable[[bytes], Any]
 _Schema = list[dict[str, Any]]
 
 
@@ -105,7 +107,7 @@ _LIST_ELEMS: frozenset[str] = frozenset((*_SCALARS, "struct"))
 
 # The protocol revision this library speaks. The runner requires an exact
 # match and refuses to start a worker reporting anything else.
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 
 
 def _find_schema_variant(sf: dict[str, Any], tag: str) -> dict[str, Any]:
@@ -114,6 +116,32 @@ def _find_schema_variant(sf: dict[str, Any], tag: str) -> dict[str, Any]:
             return cast(dict[str, Any], sv)
     raise ValueError(f"unknown variant {tag!r}")
 
+
+
+def _single_tag(v: Any) -> tuple[str, Any]:
+    """Read the one-key object a sum, an option or an enum travels as."""
+    if not isinstance(v, dict) or len(v) != 1:
+        raise ValueError(f"expected a one-key object, got {v!r}")
+    tag, payload = next(iter(v.items()))
+    return cast(str, tag), payload
+
+
+def decode_value(root: dict[str, Any], data: Any) -> Any:
+    """Decode the "data" of a request, a value of the type under test."""
+    if root["type"] == "struct":
+        return decode_field_map(data, root.get("fields", []))
+    tmp = FieldMap()
+    _decode_field(tmp, "", root["type"], root, data)
+    return tmp._fields[""]
+
+
+def encode_value(root: dict[str, Any], v: Any) -> Any:
+    """The inverse of decode_value."""
+    if root["type"] == "struct":
+        if not isinstance(v, FieldMap):
+            raise ValueError(f"expected a FieldMap for a record, got {type(v).__name__}")
+        return encode_field_map(v, root.get("fields", []))
+    return _encode_field(root["type"], root, v)
 
 
 def decode_field_map(data: dict[str, Any], schema: _Schema) -> FieldMap:
@@ -161,7 +189,12 @@ def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any)
         fm._fields[name] = _decode_list(typ[5:-1], sf.get("fields", []), v)
     elif typ.startswith("optional<"):
         elem_type = typ[9:-1]
-        if v is None:
+        tag, v = _single_tag(v)
+        if tag not in ("none", "some"):
+            raise ValueError(f"an option is none or some, not {tag!r}")
+        if tag == "none":
+            if v is not None:
+                raise ValueError(f"option none carries {v!r}, not null")
             fm._fields[name] = None
         elif elem_type == "struct":
             fm.set_optional_struct(name, decode_field_map(v, sf.get("fields", [])))
@@ -177,19 +210,25 @@ def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any)
         if len(out) != n:
             raise ValueError(f"array {name}: expected {n} elements, got {len(out)}")
         fm._fields[name] = out
-    # enum<a,b,c>: the variant name travels as a string; the variants live in the
-    # type, so a worker can map the name onto an ordinal for its byte layout.
+    # enum<a,b,c>: {arm: null} on the wire, like a sum's unit arm, held as the
+    # arm's name; the arms live in the type, so a worker can map the name onto
+    # an ordinal for its byte layout.
     elif typ.startswith("enum<"):
-        fm.set_string(name, str(v))
+        arm, payload = _single_tag(v)
+        if payload is not None:
+            raise ValueError(f"enum arm {arm!r} carries {payload!r}, not null")
+        if arm not in [a.strip() for a in typ[5:-1].split(",")]:
+            raise ValueError(f"{arm!r} is not an arm of {typ}")
+        fm.set_string(name, arm)
     # sum<a, b: T>: {tag: payload} on the wire (payload null for a unit
     # variant); the payload is decoded per the variant's own schema.
     elif typ.startswith("sum<"):
-        if len(v) != 1:
-            raise ValueError(f"sum must name exactly one variant, got {len(v)}")
-        tag, payload = next(iter(v.items()))
+        tag, payload = _single_tag(v)
         sv = _find_schema_variant(sf, tag)
         psf = sv.get("payload")
         if psf is None:
+            if payload is not None:
+                raise ValueError(f"variant {tag!r} carries nothing, got {payload!r}")
             fm.set_variant(name, tag, None)
         else:
             tmp = FieldMap()
@@ -244,7 +283,7 @@ def _split_top_level(s: str) -> list[str]:
     return parts
 
 
-def _unsupported_kinds(schema: _Schema) -> list[str]:
+def _unsupported_kinds(schema: dict[str, Any]) -> list[str]:
     """Every kind in the schema this library does not implement, sorted.
 
     An unknown kind's parameters are not looked into, since nothing here knows
@@ -271,8 +310,7 @@ def _unsupported_kinds(schema: _Schema) -> list[str]:
             if v.get("payload"):
                 field(v["payload"])
 
-    for sf in schema:
-        field(sf)
+    field(schema)
     return sorted(missing)
 
 
@@ -354,15 +392,15 @@ def _encode_field(typ: str, sf: dict[str, Any], v: Any) -> Any:
     if typ.startswith("optional<"):
         elem_type = typ[9:-1]
         if v is None:
-            return None
+            return {"none": None}
         if elem_type == "struct":
-            return encode_field_map(v, sf.get("fields", []))
-        return _encode_field(elem_type, {"name": "", "type": elem_type}, v)
+            return {"some": encode_field_map(v, sf.get("fields", []))}
+        return {"some": _encode_field(elem_type, {"name": "", "type": elem_type}, v)}
     if typ.startswith("array<"):
         elem_type, _ = _split_array_type(typ)
         return _encode_list(elem_type, sf.get("fields", []), v)
     if typ.startswith("enum<"):
-        return v
+        return {v: None}
     if typ.startswith("sum<"):
         if not isinstance(v, Variant):
             raise ValueError(f"expected a Variant for sum, got {type(v).__name__}")
@@ -834,6 +872,29 @@ def _dict_diffs(before: dict[str, Any] | None, after: dict[str, Any]) -> list[st
     return diffs
 
 
+# Names, in a finding, a value under test that is not a record: with no fields
+# to name, the finding is about the whole value.
+_ROOT_FINDING = "(root)"
+
+
+def _audit_view(schema: dict[str, Any], root: Any) -> dict[str, Any]:
+    """The encoded value under test as the dict the audit diffs: a record's
+    fields, or any other value as a single entry."""
+    enc = encode_value(schema, root)
+    return cast(dict[str, Any], enc) if schema["type"] == "struct" else {_ROOT_FINDING: enc}
+
+
+def _detect_root_zero_copy(root: Any, buf: bytearray) -> tuple[Any, list[str]]:
+    """_detect_zero_copy for any value under test. Returns the value as the
+    probe restored it."""
+    if isinstance(root, FieldMap):
+        return root, _detect_zero_copy(root, buf)
+    view = FieldMap()
+    view._fields[_ROOT_FINDING] = root
+    zc = _detect_zero_copy(view, buf)
+    return view._fields[_ROOT_FINDING], zc
+
+
 def _detect_zero_copy(fm: FieldMap, buf: bytearray) -> list[str]:
     """XOR-flip buf; report any FieldMap fields that change (aliasing)."""
     if not buf:
@@ -897,9 +958,10 @@ class Format:
 
         Format(LedgerEntry.marshal, LedgerEntry.unmarshal)
 
-    Under a `Type` with no model, they take and return the FieldMap itself,
-    which is what a type with no natural class needs (the audit fixtures
-    mutate a FieldMap on purpose).
+    Under a `Type` with no model, they take and return the value under test
+    itself: the FieldMap for a record, which is what a record with no natural
+    class needs (the audit fixtures mutate a FieldMap on purpose), and the
+    Variant, or the arm's name, for a sum or an enum under test.
     """
 
     def __init__(self, serializer: Any, deserializer: Any = None, *, model: type | None = None) -> None:
@@ -925,7 +987,12 @@ class Format:
         # model live, not a FieldMap the worker never touched.
         state: dict[str, Any] = {"ser_model": None, "ser_before": None, "deser_model": None}
 
-        def _serialize(fm: FieldMap) -> bytes:
+        def _serialize(fm: Any) -> bytes:
+            if not isinstance(fm, FieldMap):
+                raise ValueError(
+                    f"model {model.__name__} is a record class, but the type under test is "
+                    f"not a record: register it with no model, its functions taking the "
+                    f"{type(fm).__name__}")
             m = from_fm(fm)
             state["ser_before"] = _snapshot(m.to_field_map())
             out = ser(m)
@@ -959,7 +1026,7 @@ class Type:
 
     `model` is the class the format functions speak — anything with
     `from_field_map`/`to_field_map`, which `@serify_model` generates. Pass
-    None to register FieldMap-typed functions instead.
+    None to register functions taking the value under test itself instead.
     """
 
     def __init__(self, model: type | None, formats: dict[str, Format]) -> None:
@@ -1019,7 +1086,7 @@ def _run_loop(
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
 
-    schema: _Schema = []
+    schema: dict[str, Any] = {}
     audit_enabled: bool = False
     for line in sys.stdin:
         line = line.strip()
@@ -1040,7 +1107,7 @@ def _run_loop(
             _emit({"op": "ping", "status": "OK", "protocol_version": PROTOCOL_VERSION})
 
         elif op == "bind":
-            schema = msg.get("schema", [])
+            schema = msg["schema"]
             audit_enabled = msg.get("audit", False)
             pair = resolve(msg.get("type", ""), msg.get("format", ""))
             if pair is None:
@@ -1059,9 +1126,9 @@ def _run_loop(
             try:
                 if serialize_fn is None:
                     raise RuntimeError("serialize before a successful bind")
-                fm = decode_field_map(msg["data"], schema)
+                fm = decode_value(schema, msg["data"])
 
-                before = encode_field_map(fm, schema) if audit_enabled else None
+                before = _audit_view(schema, fm) if audit_enabled else None
 
                 b = serialize_fn(fm)
                 hex_str = b.hex()
@@ -1075,12 +1142,12 @@ def _run_loop(
                         if probe is not None:
                             got = probe()
                             if got is not None:
-                                return encode_field_map(got, schema)
-                        return encode_field_map(fm, schema)
+                                return _audit_view(schema, got)
+                        return _audit_view(schema, fm)
 
                     model_before = getattr(serialize_fn, "serify_model_before", None)
                     if model_before is not None and model_before() is not None:
-                        before = encode_field_map(model_before(), schema)
+                        before = _audit_view(schema, model_before())
 
                     # Mutation: compare the state before/after serialization.
                     after = _current()
@@ -1141,15 +1208,15 @@ def _run_loop(
                     # which never viewed `buf` and so cannot react to the flip.
                     dprobe = getattr(deserialize_fn, "serify_model_probe", None)
                     if dprobe is not None:
-                        snap = encode_field_map(fm, schema)
+                        snap = _audit_view(schema, fm)
                         for i in range(len(buf)):
                             buf[i] ^= 0xFF
                         flipped = dprobe()
-                        zc = _dict_diffs(snap, encode_field_map(flipped, schema)) if flipped is not None else []
+                        zc = _dict_diffs(snap, _audit_view(schema, flipped)) if flipped is not None else []
                         for i in range(len(buf)):
                             buf[i] ^= 0xFF  # restore
                     else:
-                        zc = _detect_zero_copy(fm, buf)
+                        fm, zc = _detect_root_zero_copy(fm, buf)
                     if zc:
                         daudit["zero_copy_fields"] = zc
 
@@ -1161,10 +1228,10 @@ def _run_loop(
                             daudit["deser_stable"] = False
                             daudit["deser_stable_error"] = str(e)
                         else:
-                            if _dict_diffs(encode_field_map(fm, schema), encode_field_map(fm2, schema)):
+                            if _dict_diffs(_audit_view(schema, fm), _audit_view(schema, fm2)):
                                 daudit["deser_stable"] = False
 
-                data = encode_field_map(fm, schema)
+                data = encode_value(schema, fm)
                 resp = {"id": msg_id, "op": "deserialize", "status": "OK", "data": data}
                 if daudit:
                     resp["audit"] = daudit

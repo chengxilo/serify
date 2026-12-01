@@ -57,13 +57,6 @@ func mustDecode(t *testing.T, raw map[string]json.RawMessage, sc []SchemaField) 
 	return fm
 }
 
-func mustEncode(t *testing.T, fm *FieldMap, sc []SchemaField) map[string]any {
-	t.Helper()
-	out, err := EncodeFieldMap(fm, sc)
-	require.NoError(t, err)
-	return out
-}
-
 // want returns a check for a getter's (value, error) result.
 func want[T any](t *testing.T, w T) func(T, error) {
 	return func(got T, err error) {

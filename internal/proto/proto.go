@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/kind"
@@ -49,7 +50,7 @@ const (
 // ProtocolVersion is the wire revision this runner speaks. Workers report theirs
 // in the ping response and the two must match exactly; there is no version range
 // to negotiate. Bump it on any breaking change to the messages below.
-const ProtocolVersion = 3
+const ProtocolVersion = 4
 
 // PingRequest is the startup health check. It names no type and carries no
 // schema: it only asks whether the worker is up and which protocol it speaks.
@@ -57,20 +58,22 @@ type PingRequest struct {
 	Op Op `json:"op"`
 }
 
-// BindRequest points the worker at one (type, format) and its schema. The
-// runner sends one per (type, format) group, not once per process.
+// BindRequest points the worker at one (type, format) and its schema: the type
+// under test, a record or a sum, as one nameless node. The runner sends one per
+// (type, format) group, not once per process.
 type BindRequest struct {
-	Op     Op            `json:"op"`
-	Schema []SchemaField `json:"schema"`
-	Type   string        `json:"type,omitempty"`
-	Format string        `json:"format,omitempty"`
-	Audit  bool          `json:"audit,omitempty"`
+	Op     Op          `json:"op"`
+	Schema SchemaField `json:"schema"`
+	Type   string      `json:"type,omitempty"`
+	Format string      `json:"format,omitempty"`
+	Audit  bool        `json:"audit,omitempty"`
 }
 
-// SchemaField is the wire representation of one schema field.
-// Nested struct fields are carried in Fields; Tags holds arbitrary metadata.
+// SchemaField is the wire representation of one schema field, or, without a
+// Name, of the type under test. Nested struct fields are carried in Fields; Tags
+// holds arbitrary metadata.
 type SchemaField struct {
-	Name     string            `json:"name"`
+	Name     string            `json:"name,omitempty"`
 	Type     string            `json:"type"`
 	Fields   []SchemaField     `json:"fields,omitempty"`   // nested schema for struct / map<K,struct>
 	KeyType  string            `json:"key_type,omitempty"` // map key type, e.g. "string"
@@ -85,11 +88,11 @@ type SchemaVariant struct {
 	Payload *SchemaField `json:"payload,omitempty"`
 }
 
-// SerializeRequest asks the worker to serialize one case's encoded data.
+// SerializeRequest asks the worker to serialize one case's encoded value.
 type SerializeRequest struct {
-	ID   string         `json:"id"`
-	Op   Op             `json:"op"`
-	Data map[string]any `json:"data"`
+	ID   string `json:"id"`
+	Op   Op     `json:"op"`
+	Data any    `json:"data"`
 }
 
 // DeserializeRequest asks the worker to deserialize hex-encoded bytes.
@@ -129,12 +132,12 @@ func NewPingRequest() PingRequest {
 }
 
 // NewBindRequest returns a bind request for one (type, format) and its schema.
-func NewBindRequest(schema []SchemaField, typ, format string, audit bool) BindRequest {
+func NewBindRequest(schema SchemaField, typ, format string, audit bool) BindRequest {
 	return BindRequest{Op: OpBind, Schema: schema, Type: typ, Format: format, Audit: audit}
 }
 
 // NewSerializeRequest returns a serialize request for one case.
-func NewSerializeRequest(id string, data map[string]any) SerializeRequest {
+func NewSerializeRequest(id string, data any) SerializeRequest {
 	return SerializeRequest{Op: OpSerialize, ID: id, Data: data}
 }
 
@@ -155,8 +158,8 @@ type Response struct {
 	Op     Op     `json:"op"`
 	Status Status `json:"status"`
 
-	Hex  string         `json:"hex,omitempty"`
-	Data map[string]any `json:"data,omitempty"`
+	Hex  string `json:"hex,omitempty"`
+	Data any    `json:"data,omitempty"`
 
 	// ProtocolVersion is set only on ping responses. It is a pointer so an
 	// absent field is distinguishable from a worker that reports version 0.
@@ -241,28 +244,18 @@ func findVariant(vs []conf.Variant, tag string) *conf.Variant {
 	return nil
 }
 
-// EncodeData converts case data, as conf decodes it, into its wire form:
+// EncodeData converts a case's value, as conf decodes it, into its wire form:
 // 64/128-bit integers become decimal strings, floats IEEE-754 little-endian
-// hex and bytes hex.
-func EncodeData(data map[string]any, schema []conf.Field) (map[string]any, error) {
-	out := make(map[string]any, len(data))
-	fieldTypes := make(map[string]conf.Field, len(schema))
-	for _, f := range schema {
-		fieldTypes[f.Name] = f
-	}
-	for k, v := range data {
-		f, ok := fieldTypes[k]
-		if !ok {
-			return nil, fmt.Errorf("field %q not in schema", k)
-		}
-		enc, err := encodeValue(v, f.Type)
-		if err != nil {
-			return nil, fmt.Errorf("field %q: %w", k, err)
-		}
-		out[k] = enc
-	}
-	return out, nil
+// hex, bytes hex, and options and enums tagged values.
+func EncodeData(data any, root conf.FieldType) (any, error) {
+	return encodeValue(data, root)
 }
+
+// Tags of an option on the wire, where it travels as the sum none | some(T).
+const (
+	tagNone = "none"
+	tagSome = "some"
+)
 
 //nolint:gocognit,funlen // one encode branch per schema type
 func encodeValue(v any, ft conf.FieldType) (any, error) {
@@ -299,6 +292,11 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("expected object for struct, got %T", v)
 		}
+		for name := range obj {
+			if !slices.ContainsFunc(ft.Fields, func(f conf.Field) bool { return f.Name == name }) {
+				return nil, fmt.Errorf("field %q not in schema", name)
+			}
+		}
 		out := make(map[string]any, len(ft.Fields))
 		for _, f := range ft.Fields {
 			fv, exists := obj[f.Name]
@@ -315,9 +313,13 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 
 	case kind.Optional:
 		if v == nil {
-			return nil, nil //nolint:nilnil // a none travels as JSON null
+			return map[string]any{tagNone: nil}, nil
 		}
-		return encodeValue(v, *ft.Elem)
+		enc, err := encodeValue(v, *ft.Elem)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{tagSome: enc}, nil
 
 	case kind.List, kind.Array:
 		arr, ok := v.([]any)
@@ -353,14 +355,14 @@ func encodeValue(v any, ft conf.FieldType) (any, error) {
 		return out, nil
 
 	case kind.Enum:
-		// The variant name travels as a string; the schema carries the variant list
-		// so the worker can map it onto whatever its byte layout uses (typically an
-		// ordinal).
+		// An enum is a sum whose arms carry nothing, and travels as one. The
+		// schema carries the arm list so the worker can map an arm onto whatever
+		// its byte layout uses (typically an ordinal).
 		s, ok := v.(string)
 		if !ok {
 			return nil, fmt.Errorf("expected a string enum variant, got %T", v)
 		}
-		return s, nil
+		return map[string]any{s: nil}, nil
 
 	case kind.Sum:
 		// A variant travels as a single-key map {tag: encoded_payload}; the
@@ -410,6 +412,11 @@ func encodeBytes(v any) (any, error) {
 	default:
 		return nil, fmt.Errorf("bytes must be a byte array or a hex string, got %T", v)
 	}
+}
+
+// Schema converts the type under test to the bind message's schema node.
+func Schema(root conf.FieldType) SchemaField {
+	return schemaFieldOfType("", root)
 }
 
 // SchemaFields converts a conf.Field slice to wire SchemaFields, recursing

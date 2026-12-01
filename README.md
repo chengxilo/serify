@@ -808,7 +808,8 @@ type Notification = { notification_id: uint32, channel: Channel, urgent: bool }
 
 Referenced from a record, a sum **is** the field's type — there is no wrapping
 struct, and the arm sits directly at `channel`. A sum whose arms all carry
-nothing is an enum: it travels as the arm's name.
+nothing is an enum: on the wire it travels as a unit arm does, and a worker's
+code gets just the arm's name.
 
 A sum can be tested on its own, and its cases are then arms:
 
@@ -820,11 +821,15 @@ test Channel {
 }
 ```
 
-On the wire the bind schema's top level is a list of named fields, so serify
-carries a tested sum under the single field `value`; a worker's model binding
-does the same. The tag ordinal is **not** on the wire — only the name is — so
-each worker chooses its own byte encoding for the tag, usually the declaration
-order.
+The bind schema is the type under test itself, so a tested sum travels bare,
+with no field around it. Its model is the language's own sum type where the
+library has a model binding for one: a Rust `enum`, a Java `sealed interface`, a
+C# record hierarchy, or, in Go, a `serify.Converter` for the whole type whose
+carrier is the `*serify.Variant`. Otherwise the format's functions take the
+value itself: a `Variant` in Python, Node, Elixir, PHP and Go, and in C++ through
+the `FormatPair`'s `serialize_variant` / `deserialize_variant`. The tag ordinal
+is **not** on the wire — only the name is — so each worker chooses its own byte
+encoding for the tag, usually the declaration order.
 
 Do **not** model a sum as a `kind` tag plus flat payload fields: every inactive
 field then needs a default on the round-trip, and nothing stops a case from

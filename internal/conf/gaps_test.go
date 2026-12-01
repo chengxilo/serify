@@ -89,7 +89,7 @@ func TestGaps_Errors(t *testing.T) {
 		{"gaps php {\n  encode Reading: \"x\"\n}\n", `unknown gap "encode"`},
 		{"gaps php {\n  type Reading: x\n}\n", "expected the reason, as a quoted string"},
 		{"gaps elxir {\n  type Reading: \"x\"\n}\n", "gaps elxir: not a language"},
-		{"gaps php {\n  kind int: \"x\"\n}\n", "gaps php: no tested type holds kind int (they hold float64)"},
+		{"gaps php {\n  kind int: \"x\"\n}\n", "gaps php: no tested type holds kind int (they hold float64, struct)"},
 		{"gaps php {\n  kind float64: \"x\"\n  kind float64: \"y\"\n}\n", "this gap is already declared for php"},
 		{"gaps php {\n  kind float64: \"\"\n}\n", "a gap needs a reason"},
 		{"gaps php {\n  type Reading: \"x\"\n}\ngaps php {\n  type Reading: \"y\"\n}\n", "gaps for php are already declared"},
