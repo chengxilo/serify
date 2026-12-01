@@ -45,7 +45,7 @@ type SignalCapture struct {
 }
 
 // signalModes is the declaration order of the `mode` enum in .serify. An
-// enum travels as its variant name; the ordinal below is this worker's own
+// enum reaches the model as its arm's name; the ordinal below is this worker's own
 // byte-layout choice, so the list must match the declaration order.
 var signalModes = []string{"idle", "active", "fault", "calibrating"}
 

@@ -20,7 +20,7 @@ type LineItem struct {
 }
 
 // orderStatuses is the declaration order of `OrderStatus` in
-// examples/appdata/cases/.serify. An enum travels as its variant *name*;
+// examples/appdata/cases/.serify. An enum reaches the model as its arm's *name*;
 // the ordinal below is this worker's own byte-layout choice, so the list has to
 // match the declaration's order — serify.EnumVariants(type) exposes it for a
 // worker that would rather derive it than restate it.

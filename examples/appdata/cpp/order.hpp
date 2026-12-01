@@ -15,7 +15,7 @@
 // slot for this holds a std::optional<StructPtr>, which is neither. This is
 // what SERIFY_FIELD_OPTIONAL_STRUCT was added for.
 //
-// An enum needs nothing from the binding: it travels as its variant *name*, so
+// An enum needs nothing from the binding: it reaches the model as its arm's *name*, so
 // the field is a plain std::string. The u8 ordinal in the layout is this
 // worker's own choice, which is why kStatuses has to match the declaration's
 // declaration order.

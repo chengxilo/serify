@@ -13,7 +13,7 @@
 // only optional<struct>, so it is what proves the binding's nested-model path
 // hands back a null as well as a value.
 //
-// An enum needs nothing from the binding: it travels as its variant *name*, so
+// An enum needs nothing from the binding: it reaches the model as its arm's *name*, so
 // the property is a plain string. The u8 ordinal in the layout is this worker's
 // own choice, which is why Statuses has to match the declaration
 // order.

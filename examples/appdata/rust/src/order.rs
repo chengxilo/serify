@@ -11,7 +11,7 @@
 //! suite exercises end to end: an `enum`, a `list<struct>`, a
 //! `map<string,struct>` and an `optional<struct>`.
 //!
-//! An enum needs nothing from the derive: it travels as its variant *name*, so
+//! An enum needs nothing from the derive: it reaches the model as its arm's *name*, so
 //! the field is a plain `String`. The u8 ordinal in the layout is this worker's
 //! own choice, which is why STATUSES has to match the declaration
 //! order.

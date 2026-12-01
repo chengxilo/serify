@@ -7,7 +7,7 @@
  * same name and owns its own byte layout.
  *
  * `@Serify.Model()` plus one `@Serify.field()` per property is the entire schema
- * binding. An enum needs nothing from it — it travels as its variant *name*, so
+ * binding. An enum needs nothing from it — it reaches the model as its arm's *name*, so
  * `priority` is a plain string and PRIORITIES fixes the ordinal this codec
  * writes.
  */

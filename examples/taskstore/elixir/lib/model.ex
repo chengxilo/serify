@@ -12,7 +12,7 @@ defmodule TaskItem do
   message.ex, so renaming it costs nothing.
 
   `use WorkerLib.Serify.Model` plus one `serify_field` per field is the entire
-  schema binding. An enum needs nothing from it — it travels as its variant
+  schema binding. An enum needs nothing from it — it reaches the model as its arm's
   *name*, so `:priority` is a plain string and `Wire.priorities/0` fixes the
   ordinal this codec writes.
   """
