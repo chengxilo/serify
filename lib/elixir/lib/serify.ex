@@ -164,6 +164,7 @@ defmodule WorkerLib do
 
   defp handle_bind(suite, msg) do
     schema = parse_schema_node(Map.fetch!(msg, "schema"), "")
+    set_definitions(Map.get(msg, "definitions") || %{})
     audit_enabled = Map.get(msg, "audit", false)
 
     pair = resolve_registered(suite, Map.get(msg, "type", ""), Map.get(msg, "format", ""))
@@ -344,7 +345,7 @@ defmodule WorkerLib do
   # Every kind this library implements: the names a schema type string starts with.
   @kinds MapSet.new(~w(uint8 uint16 uint32 uint64 uint128 int8 int16 int32 int64 int128
                        float32 float64 bool string bytes struct optional list array map enum sum
-                       int bits float16 bfloat16 set bag omap))
+                       int bits float16 bfloat16 set bag omap ref))
 
   @doc """
   Every kind in the schema this library does not implement, sorted. An unknown
@@ -369,7 +370,7 @@ defmodule WorkerLib do
 
     cond do
       not MapSet.member?(@kinds, base) -> [base]
-      base in ["enum", "sum"] -> []
+      base in ["enum", "sum", "ref"] -> []
       base == "array" -> params |> Enum.take(1) |> Enum.flat_map(&type_kinds(String.trim(&1)))
       true -> Enum.flat_map(params, &type_kinds(String.trim(&1)))
     end
@@ -434,6 +435,27 @@ defmodule WorkerLib do
     end)
   end
 
+  @doc """
+  Makes `defs`, the bind message's definitions, what each ref<Name> resolves
+  against. The run loop binds one schema at a time, in one process, so only the
+  bound schema's definitions are ever in use.
+  """
+  def set_definitions(defs) do
+    Process.put(:serify_definitions, Map.new(defs, fn {k, v} -> {k, parse_schema_node(v, "")} end))
+  end
+
+  # A node whose type is ref<Name> stands for the definition Name, under its own
+  # name.
+  defp resolve_ref(%{type: "ref<" <> rest} = sf) do
+    name = String.replace_suffix(rest, ">", "")
+
+    case Map.fetch(Process.get(:serify_definitions, %{}), name) do
+      {:ok, def} -> %{def | name: Map.get(sf, :name)}
+      :error -> raise ArgumentError, "ref<#{name}> refers to a definition the bind message does not hold"
+    end
+  end
+
+  defp decode_field(%{type: "ref<" <> _} = sf, v), do: decode_field(resolve_ref(sf), v)
   # An omap, or a map whose key no JSON object can carry, travels as [key,
   # value] entries and is held as a list of {key, value} tuples, in order.
   defp decode_field(%{key: key_sf} = sf, v) when not is_nil(key_sf) do
@@ -611,6 +633,7 @@ defmodule WorkerLib do
     end)
   end
 
+  defp encode_field(%{type: "ref<" <> _} = sf, v), do: encode_field(resolve_ref(sf), v)
   defp encode_field(%{key: key_sf} = sf, v) when not is_nil(key_sf) do
     val_sf = entry_value_schema(sf)
     Enum.map(v, fn {k, x} -> [encode_field(key_sf, k), encode_field(val_sf, x)] end)

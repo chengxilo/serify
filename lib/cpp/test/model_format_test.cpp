@@ -215,6 +215,7 @@ static void run_partial_vector_tests() {
     for (auto& v : parse_json(raw.str()).arr) {
         auto root = parse_schema_node(*v.get("schema"), "");
         if (!unsupported_kinds(root).empty()) continue;
+        set_definitions(v.get("definitions"));
         const Json& data = *v.get("data");
         std::string what = v.get("name")->as_str() + " (partial) round-trips";
         check(canonical(detail::encode_root(root, detail::decode_root(root, data))) == canonical(data), what.c_str());

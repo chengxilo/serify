@@ -582,6 +582,7 @@ public final class WorkerLib {
                     }
                     case "bind" -> {
                         schema = parseSchemaNode(msg.path("schema"), "");
+                        setDefinitions(msg.path("definitions"));
                         auditEnabled = msg.path("audit").asBoolean(false);
                         var pair = resolve.apply(msg.path("type").asText(""), msg.path("format").asText(""));
                         var resp = mapper.createObjectNode();
@@ -797,7 +798,31 @@ public final class WorkerLib {
         return fm;
     }
 
-    private static void decodeField(FieldMap fm, SchemaField sf, JsonNode el) {
+    /**
+     * What each ref&lt;Name&gt; in the bound schema stands for, from the bind
+     * message's definitions. The worker loop binds one schema at a time, so
+     * only the bound schema's definitions are ever in use.
+     */
+    private static Map<String, SchemaField> definitions = Map.of();
+
+    /** Makes defs, a bind message's definitions object, what refs resolve against. */
+    static void setDefinitions(JsonNode defs) {
+        var parsed = new LinkedHashMap<String, SchemaField>();
+        defs.fields().forEachRemaining(e -> parsed.put(e.getKey(), parseSchemaNode(e.getValue(), "")));
+        definitions = parsed;
+    }
+
+    /** A node whose type is ref&lt;Name&gt; stands for the definition Name, under its own name. */
+    private static SchemaField resolveRef(SchemaField sf) {
+        if (!sf.type.startsWith("ref<")) return sf;
+        var def = definitions.get(sf.type.substring(4, sf.type.length() - 1));
+        if (def == null)
+            throw new IllegalArgumentException(sf.type + " refers to a definition the bind message does not hold");
+        return new SchemaField(sf.name, def.type, def.fields, def.tags, def.variants, def.key);
+    }
+
+    private static void decodeField(FieldMap fm, SchemaField node, JsonNode el) {
+        var sf = resolveRef(node);
         var name = sf.name;
         var type = sf.type;
         switch (type) {
@@ -924,7 +949,10 @@ public final class WorkerLib {
      * Decodes every element through {@link #decodeField}, so a list supports
      * exactly the element types a bare field does.
      */
-    private static void decodeList(FieldMap fm, SchemaField sf, String elem, JsonNode el) {
+    private static void decodeList(FieldMap fm, SchemaField listSf, String elemType, JsonNode el) {
+        var resolved = resolveRef(new SchemaField(listSf.name, elemType, listSf.fields, listSf.tags));
+        var elem = resolved.type;
+        var sf = new SchemaField(listSf.name, listSf.type, resolved.fields, listSf.tags);
         if (!LIST_ELEMS.contains(elem))
             throw new IllegalArgumentException("unsupported list element type \"" + elem + "\"");
         if (elem.equals("struct")) {
@@ -984,7 +1012,7 @@ public final class WorkerLib {
     private static final Set<String> KINDS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap");
+        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap", "ref");
 
     /** Splits on every comma not nested inside {@code <>} or {@code []}. */
     private static List<String> splitTopLevel(String s) {
@@ -1022,7 +1050,7 @@ public final class WorkerLib {
         int open = type.indexOf('<');
         String base = open < 0 ? type : type.substring(0, open);
         if (!KINDS.contains(base)) { missing.add(base); return; }
-        if (open < 0 || base.equals("enum") || base.equals("sum")) return;
+        if (open < 0 || base.equals("enum") || base.equals("sum") || base.equals("ref")) return;
         var params = splitTopLevel(type.substring(open + 1, type.endsWith(">") ? type.length() - 1 : type.length()));
         for (var p : base.equals("array") ? params.subList(0, 1) : params) collectUnsupported(p.trim(), missing);
     }
@@ -1140,7 +1168,8 @@ public final class WorkerLib {
     }
 
     @SuppressWarnings("unchecked")
-    private static JsonNode encodeField(SchemaField sf, Object v, ObjectMapper mapper) {
+    private static JsonNode encodeField(SchemaField node, Object v, ObjectMapper mapper) {
+        var sf = resolveRef(node);
         var type = sf.type;
         return switch (type) {
             // Java has no unsigned primitives: a u8/u16 at its max is stored
@@ -1195,7 +1224,10 @@ public final class WorkerLib {
      * types.
      */
     @SuppressWarnings("unchecked")
-    private static JsonNode encodeList(SchemaField sf, String elem, Object v, ObjectMapper mapper) {
+    private static JsonNode encodeList(SchemaField listSf, String elemType, Object v, ObjectMapper mapper) {
+        var resolved = resolveRef(new SchemaField(listSf.name, elemType, listSf.fields, listSf.tags));
+        var elem = resolved.type;
+        var sf = new SchemaField(listSf.name, listSf.type, resolved.fields, listSf.tags);
         if (!LIST_ELEMS.contains(elem))
             throw new IllegalArgumentException("unsupported list element type \"" + elem + "\"");
         var an = mapper.createArrayNode();

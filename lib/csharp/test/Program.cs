@@ -54,6 +54,7 @@ foreach (var v in partial.RootElement.EnumerateArray())
 {
     var schema = SchemaField.ParseNode(v.GetProperty("schema"));
     if (Worker.UnsupportedKinds(schema).Count > 0) continue;
+    Worker.SetDefinitions(v.TryGetProperty("definitions", out var defs) ? defs : default);
     var data = v.GetProperty("data");
     var got = JsonSerializer.Serialize(Worker.EncodeValue(schema, Worker.DecodeValue(schema, data)));
     failures += Report(JsonNode.DeepEquals(JsonNode.Parse(got), JsonNode.Parse(data.GetRawText())),

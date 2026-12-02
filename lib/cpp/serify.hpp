@@ -233,6 +233,11 @@ using SomePtr = std::shared_ptr<Some>;
 struct Entries;
 using EntriesPtr = std::shared_ptr<Entries>;
 
+// A sum carried as another sum's payload. Behind a shared_ptr, as a Variant's
+// own payload is, so FieldValue is not recursive.
+struct Variant;
+using VariantPtr = std::shared_ptr<Variant>;
+
 using FieldValue = std::variant<
     uint8_t, uint16_t, uint32_t, uint64_t,
     int8_t,  int16_t,  int32_t,  int64_t,
@@ -266,7 +271,8 @@ using FieldValue = std::variant<
     Int,                                // int
     ListInt,                            // list<int>
     ListBits,                           // list<bits>; a bits is a ListBool
-    EntriesPtr                          // omap<K,V>, or map<K,V> with any other K
+    EntriesPtr,                         // omap<K,V>, or map<K,V> with any other K
+    VariantPtr                          // a sum as a sum's payload
 >;
 
 struct Entries {
@@ -835,12 +841,12 @@ static void serify_collect_unsupported(const std::string& t, std::set<std::strin
     static const std::set<std::string> kKinds = {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
+        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap", "ref",
     };
     size_t open = t.find('<');
     std::string base = open == std::string::npos ? t : t.substr(0, open);
     if (!kKinds.count(base)) { missing.insert(base); return; }
-    if (open == std::string::npos || base == "enum" || base == "sum") return;
+    if (open == std::string::npos || base == "enum" || base == "sum" || base == "ref") return;
     size_t end = !t.empty() && t.back() == '>' ? t.size() - 1 : t.size();
     auto params = serify_split_top_level(t.substr(open + 1, end - open - 1));
     if (base == "array") params.resize(1);
@@ -924,6 +930,47 @@ inline std::string map_value_type(const std::string& t) {
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema);
 static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>& schema);
+
+// What each ref<Name> in the bound schema stands for, from the bind message's
+// definitions. The worker loop binds one schema at a time, so only the bound
+// schema's definitions are ever in use.
+inline std::map<std::string, SchemaField>& serify_definitions() {
+    static std::map<std::string, SchemaField> defs;
+    return defs;
+}
+
+// Makes defs, a bind message's definitions object, what refs resolve against.
+inline void set_definitions(const Json* defs) {
+    auto& d = serify_definitions();
+    d.clear();
+    if (defs && defs->is_obj())
+        for (auto& [name, node] : defs->obj) d[name] = parse_schema_node(node, "");
+}
+
+// A node whose type is ref<Name> stands for the definition Name, under its own
+// name: scratch holds it then. Any other node stands for itself.
+inline const SchemaField& serify_resolve_ref(const SchemaField& sf, SchemaField& scratch) {
+    if (sf.type.rfind("ref<", 0) != 0) return sf;
+    auto it = serify_definitions().find(sf.type.substr(4, sf.type.size() - 5));
+    if (it == serify_definitions().end())
+        throw std::runtime_error(sf.type + " refers to a definition the bind message does not hold");
+    scratch = it->second;
+    scratch.name = sf.name;
+    return scratch;
+}
+
+// list<ref<Name>> as the list of the definition's type, carrying its fields.
+inline SchemaField serify_list_of_ref(const SchemaField& sf, size_t prefix) {
+    SchemaField elem;
+    elem.type = sf.type.substr(prefix, sf.type.size() - prefix - 1);
+    SchemaField scratch;
+    const SchemaField& def = serify_resolve_ref(elem, scratch);
+    SchemaField lsf = sf;
+    lsf.type = sf.type.substr(0, prefix) + def.type + ">";
+    lsf.fields = def.fields;
+    lsf.variants = def.variants;
+    return lsf;
+}
 
 // The schemas of an entry's key and value, named "k" and "v".
 inline std::pair<SchemaField, SchemaField> serify_entry_schemas(const SchemaField& sf) {
@@ -1016,7 +1063,9 @@ inline std::string serify_bits_to_str(const ListBool& b) {
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema) {
     FieldMap fm;
-    for (auto& sf : schema) {
+    for (auto& node : schema) {
+        SchemaField scratch;
+        const SchemaField& sf = serify_resolve_ref(node, scratch);
         auto* el = data.get(sf.name);
         if (!el) continue;
         auto& n = sf.name; auto& t = sf.type;
@@ -1049,6 +1098,12 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
         else if (t=="bits")   fm.set_raw(n, serify_bits_from_str(el->as_str()));
         else if (t=="struct") {
             fm.set_struct(n, std::make_shared<FieldMap>(decode_field_map(*el, sf.fields)));
+        }
+        else if (t.rfind("list<ref<",0)==0) {
+            Json holder = Json::obj_();
+            holder.set(n, *el);
+            FieldMap tmp = decode_field_map(holder, std::vector<SchemaField>{serify_list_of_ref(sf, 5)});
+            fm.set_raw(n, tmp.raw().at(n));
         }
         // Held as the list it travels as; the order is the runner's to ignore.
         else if (t.rfind("set<",0)==0 || t.rfind("bag<",0)==0) {
@@ -1193,10 +1248,13 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
                 Json wrapper = Json::obj_();
                 wrapper.set(psf.name, arm_payload);
                 FieldMap tmp = decode_field_map(wrapper, sv.payload);
-                if (!tmp.raw().count(psf.name))
+                if (tmp.has_variant(psf.name))
+                    fm.set_variant(n, tag, FieldValue(std::make_shared<Variant>(tmp.get_variant(psf.name))));
+                else if (!tmp.raw().count(psf.name))
                     throw std::runtime_error("variant \"" + tag +
                                              "\": unsupported payload type " + psf.type);
-                fm.set_variant(n, tag, tmp.raw().at(psf.name));
+                else
+                    fm.set_variant(n, tag, tmp.raw().at(psf.name));
             }
         }
         else if (t.rfind("map<",0)==0) {
@@ -1240,7 +1298,9 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
 
 static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>& schema) {
     auto out = Json::obj_();
-    for (auto& sf : schema) {
+    for (auto& node : schema) {
+        SchemaField scratch;
+        const SchemaField& sf = serify_resolve_ref(node, scratch);
         if (!fm.has(sf.name)) continue;
         auto& n=sf.name; auto& t=sf.type;
         // sum values live in a separate container. Inverse of the decode
@@ -1253,7 +1313,12 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
             else {
                 auto& psf = sv.payload[0];
                 FieldMap tmp;
-                tmp.set(psf.name, *var.value);
+                if (auto* inner = std::get_if<VariantPtr>(var.value.get())) {
+                    if ((*inner)->is_unit()) tmp.set_variant(psf.name, (*inner)->tag);
+                    else tmp.set_variant(psf.name, (*inner)->tag, *(*inner)->value);
+                } else {
+                    tmp.set(psf.name, *var.value);
+                }
                 obj.set(var.tag, *encode_field_map(tmp, sv.payload).get(psf.name));
             }
             out.set(n, obj);
@@ -1271,6 +1336,12 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                 arr.push(pair);
             }
             out.set(n, arr);
+            continue;
+        }
+        if (t.rfind("list<ref<",0)==0) {
+            SchemaField lsf = serify_list_of_ref(sf, 5);
+            FieldMap tmp; tmp.set_raw(n, fm.raw().at(n));
+            out.set(n, *encode_field_map(tmp, std::vector<SchemaField>{lsf}).get(n));
             continue;
         }
         if (t.rfind("set<",0)==0 || t.rfind("bag<",0)==0) {
@@ -1755,6 +1826,7 @@ inline void run_suite(const SuiteMap& suite) {
             auto* schema_el = msg.get("schema");
             if (!schema_el) throw std::runtime_error("bind has no schema");
             root = parse_schema_node(*schema_el, "");
+            set_definitions(msg.get("definitions"));
             schema = detail::root_fields(root);
             if (auto* a = msg.get("audit")) audit_enabled = a->as_bool();
 

@@ -174,6 +174,7 @@ defmodule WorkerLibTest do
           v["name"] not in beam_unrepresentable,
           schema = WorkerLib.parse_schema_node(v["schema"], ""),
           WorkerLib.unsupported_kinds(schema) == [] do
+        WorkerLib.set_definitions(v["definitions"] || %{})
         assert WorkerLib.encode_value(schema, WorkerLib.decode_value(schema, v["data"])) == v["data"], v["name"]
       end
 

@@ -364,7 +364,7 @@ public static class Worker
     {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
+        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap", "ref",
     };
 
     /// <summary>
@@ -380,7 +380,7 @@ public static class Worker
             var open = t.IndexOf('<');
             var kind = open < 0 ? t : t[..open];
             if (!Kinds.Contains(kind)) { missing.Add(kind); return; }
-            if (open < 0 || kind is "enum" or "sum") return;
+            if (open < 0 || kind is "enum" or "sum" or "ref") return;
             var parts = SplitTopLevel(t[(open + 1)..(t.EndsWith('>') ? t.Length - 1 : t.Length)]);
             foreach (var p in kind == "array" ? parts.Take(1) : parts) Typ(p.Trim());
         }
@@ -671,6 +671,7 @@ public static class Worker
                 case "bind":
                 {
                     schema = SchemaField.ParseNode(root.GetProperty("schema"));
+                    SetDefinitions(root.TryGetProperty("definitions", out var defsEl) ? defsEl : default);
                     auditEnabled = root.TryGetProperty("audit", out var aEl) && aEl.GetBoolean();
 
                     var typeName = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "" : "";
@@ -861,8 +862,33 @@ public static class Worker
         return fm;
     }
 
-    private static void DecodeField(FieldMap fm, SchemaField sf, JsonElement el)
+    /// <summary>
+    /// What each ref&lt;Name&gt; in the bound schema stands for, from the bind
+    /// message's definitions. The worker loop binds one schema at a time, so
+    /// only the bound schema's definitions are ever in use.
+    /// </summary>
+    private static Dictionary<string, SchemaField> definitions = new();
+
+    /// <summary>Makes defs, a bind message's definitions object, what refs resolve against.</summary>
+    public static void SetDefinitions(JsonElement defs)
     {
+        definitions = defs.ValueKind == JsonValueKind.Object
+            ? defs.EnumerateObject().ToDictionary(p => p.Name, p => SchemaField.ParseNode(p.Value))
+            : new Dictionary<string, SchemaField>();
+    }
+
+    /// <summary>A node whose type is ref&lt;Name&gt; stands for the definition Name, under its own name.</summary>
+    private static SchemaField ResolveRef(SchemaField sf)
+    {
+        if (!sf.Type.StartsWith("ref<")) return sf;
+        if (!definitions.TryGetValue(sf.Type[4..^1], out var def))
+            throw new InvalidOperationException($"{sf.Type} refers to a definition the bind message does not hold");
+        return new SchemaField(sf.Name, def.Type, def.Fields, def.Tags, def.Variants, def.Key);
+    }
+
+    private static void DecodeField(FieldMap fm, SchemaField node, JsonElement el)
+    {
+        var sf = ResolveRef(node);
         var name = sf.Name;
         var type = sf.Type;
 
@@ -1013,8 +1039,11 @@ public static class Worker
     /// element types a bare field does. The switch below only names the array
     /// each element type packs into.
     /// </summary>
-    private static void DecodeList(FieldMap fm, SchemaField sf, string elem, JsonElement el)
+    private static void DecodeList(FieldMap fm, SchemaField listSf, string elemType, JsonElement el)
     {
+        var resolved = ResolveRef(new SchemaField(listSf.Name, elemType, listSf.Fields, listSf.Tags));
+        var elem = resolved.Type;
+        var sf = new SchemaField(listSf.Name, listSf.Type, resolved.Fields, listSf.Tags);
         if (!ListElems.Contains(elem))
             throw new InvalidOperationException($"unsupported list element type \"{elem}\"");
 
@@ -1108,8 +1137,9 @@ public static class Worker
         return out_;
     }
 
-    private static object? EncodeField(SchemaField sf, object? v)
+    private static object? EncodeField(SchemaField node, object? v)
     {
+        var sf = ResolveRef(node);
         var type = sf.Type;
         return type switch
         {
@@ -1158,8 +1188,11 @@ public static class Worker
     /// Inverse of DecodeList: every element goes back out through EncodeField, so
     /// the two directions cannot cover different element types.
     /// </summary>
-    private static object? EncodeList(SchemaField sf, string elem, object? v)
+    private static object? EncodeList(SchemaField listSf, string elemType, object? v)
     {
+        var resolved = ResolveRef(new SchemaField(listSf.Name, elemType, listSf.Fields, listSf.Tags));
+        var elem = resolved.Type;
+        var sf = new SchemaField(listSf.Name, listSf.Type, resolved.Fields, listSf.Tags);
         if (!ListElems.Contains(elem))
             throw new InvalidOperationException($"unsupported list element type \"{elem}\"");
         if (elem == "struct")
