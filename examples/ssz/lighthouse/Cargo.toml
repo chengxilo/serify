@@ -1,0 +1,26 @@
+# Copyright 2026 Chengxi Luo
+# SPDX-License-Identifier: Apache-2.0
+
+# Standalone crate (its own [workspace]) so the `worker` binary does not collide
+# with the other Rust workers.
+[workspace]
+
+[package]
+name = "ssz-lighthouse"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "worker"
+path = "src/main.rs"
+
+# Lighthouse's own SSZ crates: the codec, the containers with their type-level
+# lengths, and hash_tree_root.
+[dependencies]
+serify = { path = "../../../lib/rust/serify" }
+ethereum_ssz = "0.10"
+ethereum_ssz_derive = "0.10"
+ssz_types = "0.14"
+tree_hash = "0.12"
+tree_hash_derive = "0.12"
+typenum = "1"

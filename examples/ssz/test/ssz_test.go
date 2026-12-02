@@ -21,38 +21,68 @@ import (
 )
 
 func TestSSZ(t *testing.T) {
-	runSuite(t, filepath.Join(testutil.RepoRoot(), "examples", "ssz", "cases"))
+	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
+	runSuite(t, filepath.Join(dir, "cases"), lang.Go, map[string]string{
+		lang.Go: filepath.Join(dir, "go"), lang.Rust: filepath.Join(dir, "rust"),
+	})
 }
 
-// TestSSZImported runs the workers through a suite `serify import ssz` writes
-// from consensus-spec-tests vectors: the bytes the consensus clients are held
-// to, rather than bytes worked out by hand.
+// TestSSZImported runs the example's workers through a suite `serify import ssz`
+// writes from consensus-spec-tests vectors: the bytes and roots the consensus
+// clients are held to, rather than bytes worked out by hand.
 func TestSSZImported(t *testing.T) {
+	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
+	cases := importFixtures(t, "--type", "Checkpoint", "--type", "Attestation")
+	runSuite(t, cases, lang.Go, map[string]string{
+		lang.Go: filepath.Join(dir, "go"), lang.Rust: filepath.Join(dir, "rust"),
+	})
+}
+
+// TestSSZLighthouse runs Lighthouse's own SSZ crates through a vector of every
+// phase0 type, alone: none of the example's hand-written workers has them all.
+func TestSSZLighthouse(t *testing.T) {
+	cases := importFixtures(t)
+	runSuite(t, cases, lang.Rust, map[string]string{
+		lang.Rust: filepath.Join(testutil.RepoRoot(), "examples", "ssz", "lighthouse"),
+	})
+}
+
+// importFixtures writes a suite from the importer's fixtures, the types named
+// by the --type flags in args or all of them, and returns its directory.
+func importFixtures(t *testing.T, args ...string) string {
+	t.Helper()
 	fixtures := filepath.Join(testutil.RepoRoot(), "internal", "sszimport", "testdata")
 	cases := filepath.Join(t.TempDir(), "cases")
-	out, code := testutil.RunSerify(t, "import", "ssz",
+	out, code := testutil.RunSerify(t, append([]string{"import", "ssz",
 		"--specs", filepath.Join(fixtures, "consensus-specs"),
 		"--tests", filepath.Join(fixtures, "consensus-spec-tests", "tests", "minimal", "phase0", "ssz_static"),
-		"--preset", "minimal", "--fork", "phase0", "--reference", lang.Go, "--out", cases)
+		"--preset", "minimal", "--fork", "phase0", "--out", cases}, args...)...)
 	require.Equal(t, 0, code, out)
-	runSuite(t, cases)
+	return cases
 }
 
-// runSuite runs the example's workers through the suite in cases and requires
-// every round of every case to pass.
-func runSuite(t *testing.T, cases string) {
+// runSuite runs the workers in dirs (language → directory) through the suite in
+// cases, with ref as the reference, and requires every round of every case to
+// pass. ref always runs; any other worker whose toolchain is missing is skipped,
+// unless SERIFY_REQUIRE names it, so a failed CI install cannot pass silently.
+func runSuite(t *testing.T, cases, ref string, dirs map[string]string) {
 	t.Helper()
-	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
 	required := strings.Split(os.Getenv("SERIFY_REQUIRE"), ",")
-
-	// go is the reference and always runs. Rust is skipped when missing, unless
-	// SERIFY_REQUIRE names it, so a failed CI install cannot pass silently.
-	langs := []string{lang.Go}
-	if reason := testutil.MissingToolchain(lang.Rust); reason != "" {
-		require.False(t, slices.Contains(required, lang.Rust), "rust required but unavailable: %s", reason)
-		t.Logf("skipping rust: %s", reason)
-	} else {
-		langs = append(langs, lang.Rust)
+	langs := []string{ref}
+	for l := range dirs {
+		if l == ref {
+			continue
+		}
+		if reason := testutil.MissingToolchain(l); reason != "" {
+			require.False(t, slices.Contains(required, l), "%s required but unavailable: %s", l, reason)
+			t.Logf("skipping %s: %s", l, reason)
+			continue
+		}
+		langs = append(langs, l)
+	}
+	if reason := testutil.MissingToolchain(ref); reason != "" {
+		require.False(t, slices.Contains(required, ref), "%s required but unavailable: %s", ref, reason)
+		t.Skipf("the reference, %s, is unavailable: %s", ref, reason)
 	}
 
 	set, err := conf.LoadSuite(cases)
@@ -60,22 +90,29 @@ func runSuite(t *testing.T, cases string) {
 	require.NotEmpty(t, set.Types)
 
 	csv := filepath.Join(t.TempDir(), "ssz.csv")
-	args := []string{"run", "--cases", cases, "--csv", csv}
+	args := []string{"run", "--ref", ref, "--cases", cases, "--csv", csv}
 	for _, l := range langs {
-		args = append(args, filepath.Join(dir, l))
+		args = append(args, dirs[l])
 	}
 	out, code := testutil.RunSerify(t, args...)
 	require.Equal(t, 0, code, out)
 
 	grid := testutil.ReadResultGrid(t, csv)
 	for _, ty := range set.Types {
-		for _, tc := range ty.Cases {
-			id := conf.TestIDFmt(ty.Name, "ssz", tc.Name)
-			for _, l := range langs {
-				if !tc.Rejecting() {
-					testutil.AssertCell(t, grid, id, l, report.OpSerialize, report.StatusPass, nil)
+		for _, format := range ty.Formats {
+			for _, tc := range ty.Cases {
+				if !tc.RunsIn(format) {
+					continue
 				}
-				testutil.AssertCell(t, grid, id, l, report.OpDeserialize, report.StatusPass, nil)
+				id := conf.TestIDFmt(ty.Name, format, tc.Name)
+				for _, l := range langs {
+					if !tc.Rejecting() {
+						testutil.AssertCell(t, grid, id, l, report.OpSerialize, report.StatusPass, nil)
+					}
+					if !ty.OneWay[format] {
+						testutil.AssertCell(t, grid, id, l, report.OpDeserialize, report.StatusPass, nil)
+					}
+				}
 			}
 		}
 	}
