@@ -30,7 +30,7 @@ while read line; do
   op=$(echo "$line" | sed 's/.*"op":"\([^"]*\)".*/\1/')
   id=$(echo "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
   case "$op" in
-    ping) echo '{"op":"ping","protocol_version":5,"domains":{},"status":"OK"}' ;;
+    ping) echo '{"op":"ping","protocol_version":3,"domains":{},"status":"OK"}' ;;
     exit) exit 0 ;;
 ` + arms + `
   esac

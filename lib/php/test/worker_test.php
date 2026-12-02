@@ -137,7 +137,7 @@ check(Worker::float16Bits(0.1) === 0x2e66, '0.1 rounds to float16 0x2e66');
 check(Worker::float16Bits(65520.0) === 0x7c00, '65520 rounds past the largest float16');
 
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
-// bare v3 forms fail.
+// bare forms fail.
 $tagged = $parseSchema(['type' => 'struct', 'fields' => [
     ['name' => 'o', 'type' => 'optional<uint64>'],
     ['name' => 'e', 'type' => 'enum<red,green>'],

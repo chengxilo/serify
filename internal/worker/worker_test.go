@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const pingOK = `echo '{"op":"ping","protocol_version":5,"domains":{},"status":"OK"}'`
+const pingOK = `echo '{"op":"ping","protocol_version":3,"domains":{},"status":"OK"}'`
 
 // stubScript answers ping, bind (an ERROR unless type and format are both
 // set), serialize and deserialize with canned OK responses.

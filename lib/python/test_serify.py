@@ -352,7 +352,7 @@ def test_run_suite_resolves_both_registration_shapes():
 
 def test_option_and_enum_are_tagged():
     """An option travels as the sum none | some(T) and an enum as {arm: null};
-    the bare v3 forms fail."""
+    the bare forms fail."""
     schema = [{"name": "o", "type": "optional<uint64>"}, {"name": "e", "type": "enum<red,green>"}]
     for wire in ({"o": {"some": "5"}, "e": {"green": None}}, {"o": {"none": None}, "e": {"red": None}}):
         assert encode_field_map(decode_field_map(wire, schema), schema) == wire
