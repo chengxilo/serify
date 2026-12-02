@@ -64,6 +64,7 @@ Findings are `StatusWarn`, never a non-zero exit. The per-language helpers XOR-f
 - `examples/taskstore/`: the Go conformance worker registers the **server's own** `MarshalBinary`, so other languages are checked against the bytes the server really writes. `Task` is `TaskItem` everywhere (it collides with Elixir's `Task` and C#'s `System.Threading.Tasks.Task`).
 - `examples/audit/`: `handoff` must **scrub** (`clear(f.Payload)`), not reassign `nil` — only the scrub is also unstable. Rust's `handoff` uses `PooledFrame` with a `RefCell`, never an `unsafe` `&`→`&mut` cast (UB; release builds drop the write). `empty`/`no_payload` are quiet by design. Don't "simplify" any of these.
 - Rust workers outside the main workspace are standalone crates with an empty `[workspace]`, so their `worker` binaries don't collide.
+- `examples/ssz/lighthouse/` runs Lighthouse's SSZ crates over every phase0 type; `src/types.rs` follows the suite `serify import ssz` writes (minimal preset), so a preset or fork change means regenerating those field types. Its fixtures are one vector per type in `internal/sszimport/testdata`.
 
 ## Commands
 
