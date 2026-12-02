@@ -155,6 +155,7 @@ func TestParse_Errors(t *testing.T) {
 		{"type T = { x: int8[-129..0] }", "bound -129 is outside int8"},
 		{"type T = { x: uint8[9..1] }", "range 9..1 is empty"},
 		{"type T = { x: string[-1..3] }", "outside string length"},
+		{"type T = { x: list<uint8>[..2^64] }", "bound 18446744073709551616 is outside list length (0..18446744073709551615)"},
 		{"type T = { x: float64[0..1] }", "a float can only be refined with `finite`"},
 		{"type T = { x: uint8[finite] }", "`finite` constrains a float, not uint8"},
 		{"type T = { x: bytes ~ /ab/ }", "a pattern constrains a string, not bytes"},
@@ -352,4 +353,13 @@ func TestLex_RangeAndFloat(t *testing.T) {
 	r := s.Lookup("T").Fields[0].Type.Refine
 	assert.True(t, r.ContainsInt(big.NewInt(9)))
 	assert.False(t, r.ContainsInt(big.NewInt(10)))
+}
+
+// A length bound is a property of the type, not of memory: SSZ's validator
+// registry is a List limited to 2^40, and the limit decides its Merkle depth.
+func TestCheck_LengthBoundBeyondMemory(t *testing.T) {
+	s, err := Parse("t.serify", []byte("type T = { validators: list<uint64>[..2^40] }"))
+	require.NoError(t, err)
+	r := s.Lookup("T").Fields[0].Type.Refine
+	assert.True(t, r.ContainsInt(new(big.Int).Lsh(big.NewInt(1), 40)))
 }
