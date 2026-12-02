@@ -163,7 +163,7 @@ func TestImport(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "suite")
 	require.NoError(t, Import(Options{
 		SpecsDir: specsDir, TestsDir: testsDir, Preset: "minimal", Fork: "phase0",
-		Reference: "go", Out: out,
+		Types: []string{"Checkpoint", "Attestation"}, Reference: "go", Out: out,
 	}))
 
 	set, err := conf.LoadSuite(out)
@@ -200,13 +200,23 @@ func TestImport(t *testing.T) {
 	assert.NotContains(t, string(text), "type BeaconState", "only the types under test and what they use")
 }
 
+// Every phase0 type the fixtures hold imports, the specs' validator.md ones
+// (Eth1Block, AggregateAndProof) included, and the suite loads.
+func TestImport_AllPhase0(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "suite")
+	require.NoError(t, Import(Options{SpecsDir: specsDir, TestsDir: testsDir, Preset: "minimal", Fork: "phase0", Out: out}))
+	set, err := conf.LoadSuite(out)
+	require.NoError(t, err)
+	assert.Len(t, set.Types, 27)
+}
+
 func TestImport_Rejects(t *testing.T) {
 	base := Options{SpecsDir: specsDir, TestsDir: testsDir, Preset: "minimal", Fork: "phase0"}
 
 	o := base
 	o.Out = filepath.Join(t.TempDir(), "suite")
-	o.Types = []string{"Validator"}
-	assert.ErrorContains(t, Import(o), "holds no vectors for Validator")
+	o.Types = []string{"Shrubbery"}
+	assert.ErrorContains(t, Import(o), "holds no vectors for Shrubbery")
 
 	o = base
 	o.Out = t.TempDir()
