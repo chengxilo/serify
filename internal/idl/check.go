@@ -400,7 +400,7 @@ func (s *Schema) checkRefinement(t *Type) error {
 		return checkRanges(r, what, intBounds[what][0], intBounds[what][1])
 	default:
 		// The length of a string, bytes, bits, list, set, bag, map or omap.
-		return checkRanges(r, what+" length", big.NewInt(0), big.NewInt(math.MaxInt32))
+		return checkRanges(r, what+" length", big.NewInt(0), new(big.Int).SetUint64(math.MaxUint64))
 	}
 	return nil
 }
