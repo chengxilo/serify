@@ -31,3 +31,27 @@ go run ./cmd/serify import ssz --specs <consensus-specs> \
   --reference go --out /tmp/ssz-cases
 go run ./cmd/serify run --cases /tmp/ssz-cases examples/ssz/go examples/ssz/rust
 ```
+
+## Lighthouse
+
+`lighthouse/` is a worker on [Lighthouse](https://github.com/sigp/lighthouse)'s
+own SSZ crates: `ethereum_ssz` encodes and decodes, `tree_hash` computes the
+root, and `ssz_types` holds each list's length in its type. It declares every
+phase0 container under the minimal preset (`src/types.rs`, the field types read
+off the suite the importer writes), each deriving Lighthouse's codec beside
+serify's model binding; `src/bridge.rs` carries Lighthouse's containers in and
+out of serify's FieldMap. A signature and a public key are their bytes, where
+Lighthouse wraps them in BLS types that check the curve: SSZ encodes both alike.
+
+It passes every phase0 vector of the minimal preset, 3,321 cases, encoding,
+decoding and root:
+
+```bash
+go run ./cmd/serify import ssz --specs <consensus-specs> \
+  --tests <consensus-spec-tests>/tests/minimal/phase0/ssz_static \
+  --preset minimal --fork phase0 --out /tmp/phase0
+go run ./cmd/serify run --ref rust --cases /tmp/phase0 examples/ssz/lighthouse
+```
+
+It is a Rust worker like `rust/`, and a run takes one worker per language, so
+the two run in separate runs.
