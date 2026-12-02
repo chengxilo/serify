@@ -495,14 +495,16 @@ resolve it:
    The case is never sent to that worker, and the cell reads **GAP**, listed
    separately in the summary, never as PASS.
 
-Gaps blocks are **implemented**; domains and the check against them are not
-yet, so today a gap is found by the run failing and declared by hand. Each
+Gaps blocks, domains and the check against them are **implemented**: each
+library reports its domains as refinements of the scalars it cannot hold whole
+(protocol v5), and only Elixir's restricts anything. Converters do not exist
+yet, so neither do their domains. Each
 entry needs a reason and must name a type, format, direction or case the suite
 has, or a kind one of its tested types holds, or the run stops at load. A
 `kind` entry is for a worker library that lacks the kind altogether: its bind
 answers with the kinds it lacks (protocol.md § Kinds a library does not
-implement), and the entry covers every type that holds them. Once domains exist, an entry for a value that is
-now representable becomes a load error too. Elixir's `telemetry` already runs
+implement), and the entry covers every type that holds them. A `case` entry
+whose values the worker's library can hold stops the run before any case runs. Elixir's `telemetry` already runs
 six of its eight cases this way instead of being skipped wholesale.
 
 A representation that maps two distinct values to one (a JavaScript `number`
@@ -569,7 +571,7 @@ formats:
 | 1, deferred | `{}` (once each library is confirmed to accept an empty schema), `never`, tuples, `nfc` (it needs a Unicode normalization dependency) | the runner only; built when a suite needs one |
 | 2a (protocol v3) — **implemented** | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
 | 2b (protocol v4) — **implemented** | the breaking wire changes: `option` (`{"none": null}`, `{"some": x}`) and payload-free sums (`{"arm": null}`) as tagged values, and the type under test as the bind schema itself, with no `value:` field around a sum | all nine libraries at once, each change small; nested options followed in all nine, each library holding an option of an option's present value in a `Some` wrapper so that some(none) stays apart from none |
-| 2c — **implemented** in all nine, but worker domains in `ping` | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first |
+| 2c — **implemented** in all nine, worker domains in `ping` included (protocol v5) | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | a kind needs no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first. Domains in `ping` were a bump (v5), in all nine libraries at once |
 | 3 | the [Prelude](#prelude): `Instant`, `Duration`, `Date`, `TimeOfDay`, `LocalDateTime`, `OffsetDateTime`, `Decimal`, `ScaledDecimal`, `Dyn`; their invariants and text forms in the loader; a converter hook in the seven libraries without one | stage 2; then each type's converters, built per library when a suite needs that type |
 | 4 | `open` records and sums, field defaults, generics | designed together with schema evolution |
 

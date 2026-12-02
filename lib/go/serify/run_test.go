@@ -130,6 +130,7 @@ func TestRun_PingReportsProtocolVersion(t *testing.T) {
 	require.Len(t, resps, 1)
 	mustStatus(t, resps[0], "ping")
 	assert.Equal(t, float64(proto.ProtocolVersion), resps[0]["protocol_version"])
+	assert.Equal(t, map[string]any{}, resps[0]["domains"])
 }
 
 // Ping binds nothing, so a serialize after only a ping must still fail.

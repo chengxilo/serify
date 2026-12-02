@@ -1767,7 +1767,7 @@ impl Default for Suite {
 #[cfg(feature = "worker")]
 /// The protocol revision this library speaks. The runner requires an exact
 /// match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION: u32 = 4;
+const PROTOCOL_VERSION: u32 = 5;
 
 // --- audit helpers ----------------------------------------------------------
 
@@ -1884,7 +1884,7 @@ pub fn run_suite(suite: Suite) {
         match op {
             "ping" => {
                 emit!(json!({"op": "ping", "status": "OK",
-                    "protocol_version": PROTOCOL_VERSION}));
+                    "protocol_version": PROTOCOL_VERSION, "domains": {}}));
             }
 
             "bind" => {

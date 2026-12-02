@@ -40,7 +40,8 @@ bind at all. Workers must not treat ping as a reason to change bound state.
 {
   "op": "ping",
   "status": "OK",
-  "protocol_version": 4
+  "protocol_version": 5,
+  "domains": { "float64": "[finite]" }
 }
 ```
 
@@ -49,20 +50,29 @@ bind at all. Workers must not treat ping as a reason to change bound state.
 | `op` | string | yes | Must be `"ping"` |
 | `status` | string | yes | Must be `"OK"` — a worker that can answer at all is healthy |
 | `protocol_version` | integer | yes | The revision of this document the worker library implements |
+| `domains` | object | yes | Scalar type → the refinement of it the library's native representation holds, written as in a `.serify` file (`"[finite]"`, `"[..9007199254740991]"`); `{}` when it holds every value of every type |
 | `error` | string | no | Error message (when status is `"ERROR"`) |
 
 `"SKIPPED"` is not a valid ping response: no type was named, so there is nothing
 to skip.
 
+`domains` names only the scalars a library cannot hold whole; a type it does not
+name is held whole. Before any case runs, the runner checks every case value
+against every worker's domains. A value outside them stops the run unless the
+suite declares its case a gap for that language, and a declared case gap whose
+values the library can hold stops it as well. Of the libraries in this
+repository only Elixir's reports anything: a BEAM float has no NaN or infinity,
+so it reports `[finite]` for each float type.
+
 ### Protocol version
 
-`protocol_version` is a single integer, currently **4**, incremented on every
+`protocol_version` is a single integer, currently **5**, incremented on every
 breaking change to the messages in this document. The runner requires an **exact
 match** and refuses to start a worker that reports anything else:
 
 ```
 Error: start rust worker: ping rust worker: protocol version mismatch:
-  worker library speaks 3, this serify needs 4 — rebuild the worker
+  worker library speaks 4, this serify needs 5 — rebuild the worker
   against the current library
 ```
 

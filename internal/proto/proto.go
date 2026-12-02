@@ -51,7 +51,7 @@ const (
 // ProtocolVersion is the wire revision this runner speaks. Workers report theirs
 // in the ping response and the two must match exactly; there is no version range
 // to negotiate. Bump it on any breaking change to the messages below.
-const ProtocolVersion = 4
+const ProtocolVersion = 5
 
 // PingRequest is the startup health check. It names no type and carries no
 // schema: it only asks whether the worker is up and which protocol it speaks.
@@ -174,6 +174,10 @@ type Response struct {
 	// ProtocolVersion is set only on ping responses. It is a pointer so an
 	// absent field is distinguishable from a worker that reports version 0.
 	ProtocolVersion *int `json:"protocol_version,omitempty"`
+	// Domains is set only on ping responses: scalar type → the refinement of it
+	// the worker's library can hold, such as "[finite]". It is nil when the
+	// field is absent and empty when every value of every type is held.
+	Domains map[string]string `json:"domains,omitempty"`
 
 	Error  string `json:"error,omitempty"`
 	Reason string `json:"reason,omitempty"`

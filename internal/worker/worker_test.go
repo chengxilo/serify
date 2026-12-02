@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const pingOK = `echo '{"op":"ping","protocol_version":4,"status":"OK"}'`
+const pingOK = `echo '{"op":"ping","protocol_version":5,"domains":{},"status":"OK"}'`
 
 // stubScript answers ping, bind (an ERROR unless type and format are both
 // set), serialize and deserialize with canned OK responses.
@@ -111,6 +111,10 @@ func TestPing_Version(t *testing.T) {
 		// Both numbers belong in the message: neither alone tells you what to rebuild.
 		"mismatch": {`{"op":"ping","status":"OK","protocol_version":99}`, []string{"protocol version mismatch", "99", strconv.Itoa(proto.ProtocolVersion)}},
 		"missing":  {`{"op":"ping","status":"OK"}`, []string{"protocol_version"}},
+		"no domains": {`{"op":"ping","status":"OK","protocol_version":` + strconv.Itoa(proto.ProtocolVersion) + `}`,
+			[]string{"no domains"}},
+		"bad domain": {`{"op":"ping","status":"OK","protocol_version":` + strconv.Itoa(proto.ProtocolVersion) + `,"domains":{"uint8":"[finite]"}}`,
+			[]string{"domain of uint8", "constrains a float"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

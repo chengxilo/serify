@@ -20,6 +20,7 @@ import (
 const (
 	wireStatus          = "status"
 	wireProtocolVersion = "protocol_version"
+	wireDomains         = "domains"
 )
 
 // maxLineBytes caps a single NDJSON request/response line. Payloads with large
@@ -220,6 +221,8 @@ func Run(suite Suite) {
 				"op":                proto.OpPing,
 				wireStatus:          proto.StatusOK,
 				wireProtocolVersion: proto.ProtocolVersion,
+				// A Go value holds every value of every type serify has.
+				wireDomains: map[string]string{},
 			})
 
 		case string(proto.OpBind):

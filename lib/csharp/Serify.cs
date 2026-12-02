@@ -355,7 +355,7 @@ public static class Worker
     /// The protocol revision this library speaks. The runner requires an exact
     /// match and refuses to start a worker reporting anything else.
     /// </summary>
-    private const int ProtocolVersion = 4;
+    private const int ProtocolVersion = 5;
 
     /// <summary>
     /// Every kind this library implements: the names a schema type string starts with.
@@ -665,7 +665,7 @@ public static class Worker
             switch (op)
             {
                 case "ping":
-                    Emit(new { op = "ping", status = "OK", protocol_version = ProtocolVersion });
+                    Emit(new { op = "ping", status = "OK", protocol_version = ProtocolVersion, domains = new Dictionary<string, string>() });
                     break;
 
                 case "bind":

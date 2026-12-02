@@ -21,7 +21,11 @@ defmodule WorkerLib do
 
   # The protocol revision this library speaks. The runner requires an exact
   # match and refuses to start a worker reporting anything else.
-  @protocol_version 4
+  @protocol_version 5
+
+  # A BEAM float is always finite: arithmetic that would yield NaN or ±Inf
+  # raises, and `<<f::float>>` will not match their bit patterns.
+  @domains %{"float16" => "[finite]", "bfloat16" => "[finite]", "float32" => "[finite]", "float64" => "[finite]"}
 
   defmodule Variant do
     @moduledoc """
@@ -139,7 +143,7 @@ defmodule WorkerLib do
           else
             case Jason.decode(line) do
               {:ok, %{"op" => "ping"}} ->
-                emit(%{"op" => "ping", "status" => "OK", "protocol_version" => @protocol_version})
+                emit(%{"op" => "ping", "status" => "OK", "protocol_version" => @protocol_version, "domains" => @domains})
                 {ser, deser, schema, audit_enabled}
 
               {:ok, %{"op" => "bind"} = msg} ->

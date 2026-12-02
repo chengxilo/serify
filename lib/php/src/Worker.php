@@ -50,7 +50,7 @@ class Worker
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private const PROTOCOL_VERSION = 4;
+    private const PROTOCOL_VERSION = 5;
 
     /** Single-type worker: handles whatever type/format the runner asks for. */
     public static function run(callable $serialize, callable $deserialize): void
@@ -102,6 +102,7 @@ class Worker
                         'op' => 'ping',
                         'status' => 'OK',
                         'protocol_version' => self::PROTOCOL_VERSION,
+                        'domains' => new \stdClass(),
                     ]);
                     break;
 
