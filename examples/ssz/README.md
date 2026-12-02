@@ -55,3 +55,25 @@ go run ./cmd/serify run --ref rust --cases /tmp/phase0 examples/ssz/lighthouse
 
 It is a Rust worker like `rust/`, and a run takes one worker per language, so
 the two run in separate runs.
+
+## Lodestar
+
+`lodestar/` is a worker on [Lodestar](https://github.com/ChainSafe/lodestar)'s
+own types: it registers every phase0 container `@lodestar/types` exports, under
+the minimal preset, and `@chainsafe/ssz` encodes, decodes and computes the
+root. Nothing is declared twice: `src/fieldmap.ts` walks Lodestar's type tree
+to move a value in and out of serify's FieldMap.
+
+Lodestar holds a uint64 as a JS number, and decoding one above 2^53-1 throws;
+most consensus vectors hold such values (2,892 of the 3,321 in phase0). So the
+worker swaps each uint for its bigint twin first (`src/bigint.ts`), as
+Lodestar's own `ssz_static` runner does; the containers, lists, bitfields and
+merkleization stay Lodestar's.
+
+Run beside Lighthouse, the two clients agree on every phase0 vector, encoding,
+decoding and root:
+
+```bash
+go run ./cmd/serify run --ref rust --cases /tmp/phase0 \
+  examples/ssz/lighthouse examples/ssz/lodestar
+```

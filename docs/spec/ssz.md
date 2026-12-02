@@ -1,6 +1,6 @@
 # SSZ as the first stage-2 suite (assessment)
 
-**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement, roots included. A worker on Lighthouse's own SSZ crates (`examples/ssz/lighthouse`) passes every phase0 vector, all 3,321. The root format below is built, as a `one_way` format.** Decision 9 in [idl.md](idl.md) names SSZ,
+**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement, roots included. Workers on two clients' own code, Lighthouse's SSZ crates (`examples/ssz/lighthouse`) and Lodestar's types (`examples/ssz/lodestar`), agree with each other and with every phase0 vector, all 3,321. The root format below is built, as a `one_way` format.** Decision 9 in [idl.md](idl.md) names SSZ,
 Ethereum's consensus serialization, as the first suite to drive stage 2. This
 page lists what serify needs before it can run the consensus clients' shared
 `ssz_static` vectors, and what it would add once it can.
@@ -70,8 +70,7 @@ pair.
    so it would have excused `ssz` decoding too.
 4. **Libraries.** `int` and `bits` land in Go, Rust, Java and Node first: those
    are the languages of Prysm, Lighthouse, Teku and Lodestar. Lighthouse's
-   crates are the first client code to run as a worker; comparing clients needs
-   a second. Nimbus is written
+   crates and Lodestar's types run as workers. Nimbus is written
    in Nim, which serify does not support.
 
 ## What serify would add
