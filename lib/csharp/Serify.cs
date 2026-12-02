@@ -1456,6 +1456,7 @@ public static class SerifyModel
             case long   v: fm.SetI64(key, v); break;
             case UInt128 v: fm.SetU128(key, v); break;
             case Int128  v: fm.SetI128(key, v); break;
+            case BigInteger v: fm.Fields[key] = v; break;
             case float  v: fm.SetF32(key, v); break;
             case double v: fm.SetF64(key, v); break;
             case bool   v: fm.SetBool(key, v); break;

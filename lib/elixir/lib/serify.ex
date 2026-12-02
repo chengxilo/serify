@@ -714,6 +714,8 @@ defmodule WorkerLib.Serify.Model do
   defp to_clause(name, :i64, key, _opts),    do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
   defp to_clause(name, :u128, key, _opts),   do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
   defp to_clause(name, :i128, key, _opts),   do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
+  defp to_clause(name, :int, key, _opts),    do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
+  defp to_clause(name, :bits, key, _opts),   do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
   defp to_clause(name, :f32, key, _opts),    do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
   defp to_clause(name, :f64, key, _opts),    do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
   defp to_clause(name, :bool, key, _opts),   do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
@@ -842,6 +844,10 @@ defmodule WorkerLib.Serify.Model do
     do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
   defp from_clause(name, :i128, key, _opts),
     do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+  defp from_clause(name, :int, key, _opts),
+    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+  defp from_clause(name, :bits, key, _opts),
+    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), [])))
   defp from_clause(name, :f32, key, _opts),
     do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0.0)))
   defp from_clause(name, :f64, key, _opts),
