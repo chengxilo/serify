@@ -166,8 +166,12 @@ defmodule WorkerLibTest do
   test "the partial vectors round-trip" do
     path = Path.join([__DIR__, "..", "..", "vectors", "partial", "vectors.json"])
 
+    # A BEAM float is never NaN or infinite, so those vectors cannot decode.
+    beam_unrepresentable = ["half/specials"]
+
     ran =
       for v <- path |> File.read!() |> Jason.decode!(),
+          v["name"] not in beam_unrepresentable,
           schema = WorkerLib.parse_schema_node(v["schema"], ""),
           WorkerLib.unsupported_kinds(schema) == [] do
         assert WorkerLib.encode_value(schema, WorkerLib.decode_value(schema, v["data"])) == v["data"], v["name"]

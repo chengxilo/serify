@@ -64,6 +64,21 @@ public final class VectorsCheck {
             failures += report(ok, name + " (partial) round-trips", out);
         }
 
+        // Every float16 and bfloat16 pattern but a NaN's survives decoding and
+        // rounding back, and 0.1 rounds to the nearest float16.
+        int halfMismatches = 0;
+        for (int bits = 0; bits < 1 << 16; bits++) {
+            float h = WorkerLib.Half.float16Value(bits);
+            if (!Float.isNaN(h) && WorkerLib.Half.float16Bits(h) != bits) halfMismatches++;
+            float bf = Float.intBitsToFloat(bits << 16);
+            if (!Float.isNaN(bf) && WorkerLib.Half.bfloat16Bits(bf) != bits) halfMismatches++;
+        }
+        failures += report(halfMismatches == 0, "every 16-bit float pattern round-trips", halfMismatches);
+        failures += report(WorkerLib.Half.float16Bits(0.1f) == 0x2e66, "0.1 rounds to float16 0x2e66",
+                Integer.toHexString(WorkerLib.Half.float16Bits(0.1f)));
+        failures += report(WorkerLib.Half.float16Bits(65520f) == 0x7c00, "65520 rounds past the largest float16",
+                Integer.toHexString(WorkerLib.Half.float16Bits(65520f)));
+
         // An option travels as the sum none | some(T) and an enum as {arm: null};
         // the bare v3 forms fail.
         var tagged = WorkerLib.parseSchemaNode(mapper.readTree(

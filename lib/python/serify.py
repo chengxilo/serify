@@ -108,7 +108,7 @@ class Some:
 _SCALARS: tuple[str, ...] = (
     "uint8", "uint16", "uint32", "uint64", "uint128",
     "int8", "int16", "int32", "int64", "int128",
-    "float32", "float64", "bool", "string", "bytes", "int", "bits",
+    "float32", "float64", "bool", "string", "bytes", "int", "bits", "float16", "bfloat16",
 )
 
 # Element types a list may carry: every scalar, plus a nested struct.
@@ -125,6 +125,22 @@ def _find_schema_variant(sf: dict[str, Any], tag: str) -> dict[str, Any]:
             return cast(dict[str, Any], sv)
     raise ValueError(f"unknown variant {tag!r}")
 
+
+
+def _hex_bytes(v: Any, n: int) -> bytes:
+    b = bytes.fromhex(v)
+    if len(b) != n:
+        raise ValueError(f"expected {n} bytes of hex, got {v!r}")
+    return b
+
+
+def _bfloat16_bits(x: float) -> int:
+    """x rounded to a bfloat16, ties to even: a bfloat16 is a float32's top 16
+    bits. A NaN keeps the top of its payload and is made quiet."""
+    (bits,) = struct.unpack("<I", struct.pack("<f", x))
+    if bits & 0x7FFFFFFF > 0x7F800000:
+        return int((bits >> 16) | 0x0040)
+    return int((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) & 0xFFFF
 
 
 def _single_tag(v: Any) -> tuple[str, Any]:
@@ -186,6 +202,10 @@ def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any)
         fm.set_f32(name, struct.unpack_from('<f', bytes.fromhex(v))[0])
     elif typ == "float64":
         fm.set_f64(name, struct.unpack_from('<d', bytes.fromhex(v))[0])
+    elif typ == "float16":
+        fm._fields[name] = struct.unpack('<e', _hex_bytes(v, 2))[0]
+    elif typ == "bfloat16":
+        fm._fields[name] = struct.unpack('<f', b"\x00\x00" + _hex_bytes(v, 2))[0]
     elif typ == "bool":
         fm.set_bool(name, bool(v))
     elif typ == "string":
@@ -288,7 +308,7 @@ def _split_map_types(typ: str) -> tuple[str, str]:
 _KINDS = frozenset({
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum", "int", "bits",
+    "enum", "sum", "int", "bits", "float16", "bfloat16",
 })
 """Every kind this library implements: the names a schema type string starts with."""
 
@@ -408,6 +428,10 @@ def _encode_field(typ: str, sf: dict[str, Any], v: Any) -> Any:
         return struct.pack('<f', v).hex()
     if typ == "float64":
         return struct.pack('<d', v).hex()
+    if typ == "float16":
+        return struct.pack('<e', v).hex()
+    if typ == "bfloat16":
+        return _bfloat16_bits(v).to_bytes(2, "little").hex()
     if typ == "bytes":
         return cast(bytes, v).hex()
     if typ == "struct":

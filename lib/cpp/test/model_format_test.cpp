@@ -223,6 +223,21 @@ static void run_partial_vector_tests() {
     check(ran > 0, "int and bits are implemented, so their vectors run");
 }
 
+// Every float16 and bfloat16 pattern but a NaN's survives decoding and
+// rounding back, and a value between two rounds to the nearest.
+static void run_half_tests() {
+    int mismatches = 0;
+    for (uint32_t b = 0; b < (1u << 16); ++b) {
+        float h = serify_float16_value((uint16_t)b);
+        if (!std::isnan(h) && serify_float16_bits(h) != b) mismatches++;
+        float bf = serify_bfloat16_value((uint16_t)b);
+        if (!std::isnan(bf) && serify_bfloat16_bits(bf) != b) mismatches++;
+    }
+    check(mismatches == 0, "every 16-bit float pattern round-trips");
+    check(serify_float16_bits(0.1f) == 0x2e66, "0.1 rounds to float16 0x2e66");
+    check(serify_float16_bits(65520.0f) == 0x7c00, "65520 rounds past the largest float16");
+}
+
 // An Int converts to decimal text and to fixed-width bytes, and fails when a
 // value does not fit.
 static void run_int_tests() {
@@ -268,6 +283,7 @@ int main() {
         run_tagged_tests();
         run_partial_vector_tests();
         run_int_tests();
+        run_half_tests();
     } catch (const std::exception& e) {
         std::printf("FAIL threw: %s\n", e.what());
         failures++;

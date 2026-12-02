@@ -164,7 +164,7 @@ function parseSchemaVariants(arr: unknown[]): SchemaVariant[] {
 const KINDS = new Set([
   'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
   'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-  'enum', 'sum', 'int', 'bits',
+  'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16',
 ]);
 
 /** Splits on every comma not nested inside <> or []. */
@@ -209,6 +209,75 @@ function findSchemaVariant(sf: SchemaField, tag: string): SchemaVariant {
   const sv = (sf.variants || []).find(v => v.name === tag);
   if (!sv) throw new Error(`unknown variant "${tag}"`);
   return sv;
+}
+
+// 16-bit floats. A float16 is rounded by hand, the way the Go and Rust
+// libraries do it; a bfloat16 is a float32's top 16 bits.
+
+function halfBits(v: unknown): number {
+  const b = Buffer.from(v as string, 'hex');
+  if (b.length !== 2) throw new Error(`expected 2 bytes of hex, got ${JSON.stringify(v)}`);
+  return b.readUInt16LE(0);
+}
+
+function halfHex(bits: number): string {
+  const b = Buffer.alloc(2);
+  b.writeUInt16LE(bits, 0);
+  return b.toString('hex');
+}
+
+function roundShift(m: bigint, s: bigint): bigint {
+  if (s > 63n) return 0n;
+  const q = m >> s, rem = m & ((1n << s) - 1n), half = 1n << (s - 1n);
+  return rem > half || (rem === half && (q & 1n) === 1n) ? q + 1n : q;
+}
+
+/** x rounded to the nearest float16, ties to even; a NaN is made quiet. Exported for the tests. */
+export function float16Bits(x: number): number {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, x);
+  const b = view.getBigUint64(0);
+  const sign = Number(b >> 63n) << 15;
+  const exp = Number((b >> 52n) & 0x7ffn);
+  const mant = b & ((1n << 52n) - 1n);
+  const inf = sign | 0x7c00;
+  if (exp === 0x7ff) return mant === 0n ? inf : inf | Number(mant >> 42n) | 0x200;
+  if (exp === 0) return sign;
+  const m = mant | (1n << 52n);
+  let e = exp - 1023 + 15;
+  if (e <= 0) return sign | Number(roundShift(m, 42n + BigInt(1 - e)));
+  let r = roundShift(m, 42n);
+  if (r === 1n << 11n) { r >>= 1n; e++; }
+  return e >= 31 ? inf : sign | (e << 10) | Number(r & 0x3ffn);
+}
+
+/** The value a float16 holds, exactly. Exported for the tests. */
+export function float16Value(bits: number): number {
+  const e = (bits >> 10) & 0x1f, m = bits & 0x3ff;
+  let x: number;
+  if (e === 31 && m === 0) x = Infinity;
+  else if (e === 31) {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setBigUint64(0, (0x7ffn << 52n) | (BigInt(m) << 42n));
+    x = view.getFloat64(0);
+  } else x = e === 0 ? m * 2 ** -24 : (m | 0x400) * 2 ** (e - 25);
+  return bits & 0x8000 ? -x : x;
+}
+
+/** x rounded to the nearest bfloat16, ties to even; a NaN is made quiet. Exported for the tests. */
+export function bfloat16Bits(x: number): number {
+  const view = new DataView(new ArrayBuffer(4));
+  view.setFloat32(0, x);
+  const bits = view.getUint32(0);
+  if ((bits & 0x7fffffff) > 0x7f800000) return (bits >>> 16) | 0x0040;
+  return ((bits + 0x7fff + ((bits >>> 16) & 1)) >>> 16) & 0xffff;
+}
+
+/** The value a bfloat16 holds, exactly. Exported for the tests. */
+export function bfloat16Value(bits: number): number {
+  const view = new DataView(new ArrayBuffer(4));
+  view.setUint32(0, bits << 16 >>> 0);
+  return view.getFloat32(0);
 }
 
 // JSON decode/encode
@@ -264,6 +333,10 @@ function decodeField(fm: FieldMap, sf: SchemaField, v: unknown): void {
   if (typ === 'float64') {
     fm.setF64(name, Buffer.from(v as string, 'hex').readDoubleLE(0)); return;
   }
+  // float16 and bfloat16 are held as the number that holds every value of
+  // either exactly.
+  if (typ === 'float16') { fm._fields.set(name, float16Value(halfBits(v))); return; }
+  if (typ === 'bfloat16') { fm._fields.set(name, bfloat16Value(halfBits(v))); return; }
   if (typ === 'bool')   { fm.setBool(name, Boolean(v)); return; }
   if (typ === 'string') { fm.setString(name, String(v)); return; }
   if (typ === 'bytes')  { fm.setBytes(name, Buffer.from(v as string, 'hex')); return; }
@@ -376,7 +449,7 @@ function decodeMap(valType: string, nestedSchema: SchemaField[], obj: Record<str
 const LIST_ELEMS = new Set([
   'uint8', 'uint16', 'uint32', 'uint64', 'uint128',
   'int8', 'int16', 'int32', 'int64', 'int128',
-  'float32', 'float64', 'bool', 'string', 'bytes', 'int', 'bits',
+  'float32', 'float64', 'bool', 'string', 'bytes', 'int', 'bits', 'float16', 'bfloat16',
   'struct',
 ]);
 
@@ -467,6 +540,8 @@ function encodeField(sf: SchemaField, v: unknown): unknown {
   // the schema's to decide, and a caller writing 1n for a float is not wrong.
   if (typ === 'float32') { const b = Buffer.alloc(4); b.writeFloatLE(Number(v), 0); return b.toString('hex'); }
   if (typ === 'float64') { const b = Buffer.alloc(8); b.writeDoubleLE(Number(v), 0); return b.toString('hex'); }
+  if (typ === 'float16')  return halfHex(float16Bits(Number(v)));
+  if (typ === 'bfloat16') return halfHex(bfloat16Bits(Number(v)));
   if (typ === 'bool')   return v;
   if (typ === 'string') return v;
   if (typ === 'bytes')  return (v as Buffer).toString('hex');

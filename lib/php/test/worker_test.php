@@ -119,6 +119,23 @@ foreach (json_decode($partialJson, false, 512, JSON_THROW_ON_ERROR) as $v) {
 }
 check($partialRan > 0, 'int and bits are implemented, so their vectors run');
 
+// Every float16 and bfloat16 pattern but a NaN's survives decoding and
+// rounding back, and a value between two rounds to the nearest.
+$halfMismatches = 0;
+for ($bits = 0; $bits < 1 << 16; $bits++) {
+    $h = Worker::float16Value($bits);
+    if (!is_nan($h) && Worker::float16Bits($h) !== $bits) {
+        $halfMismatches++;
+    }
+    $bf = unpack('g', pack('V', $bits << 16))[1];
+    if (!is_nan($bf) && Worker::bfloat16Bits($bf) !== $bits) {
+        $halfMismatches++;
+    }
+}
+check($halfMismatches === 0, "every 16-bit float pattern round-trips ($halfMismatches mismatches)");
+check(Worker::float16Bits(0.1) === 0x2e66, '0.1 rounds to float16 0x2e66');
+check(Worker::float16Bits(65520.0) === 0x7c00, '65520 rounds past the largest float16');
+
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
 // bare v3 forms fail.
 $tagged = $parseSchema(['type' => 'struct', 'fields' => [
