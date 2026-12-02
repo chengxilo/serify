@@ -167,7 +167,7 @@ function parseSchemaVariants(arr: unknown[]): SchemaVariant[] {
 const KINDS = new Set([
   'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
   'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-  'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16', 'set', 'bag', 'omap',
+  'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16', 'set', 'bag', 'omap', 'ref',
 ]);
 
 /** Splits on every comma not nested inside <> or []. */
@@ -195,7 +195,7 @@ export function unsupportedKinds(schema: SchemaField): string[] {
     const open = t.indexOf('<');
     const base = open < 0 ? t : t.slice(0, open);
     if (!KINDS.has(base)) { missing.add(base); return; }
-    if (open < 0 || base === 'enum' || base === 'sum') return;
+    if (open < 0 || base === 'enum' || base === 'sum' || base === 'ref') return;
     const params = splitTopLevel(t.slice(open + 1, t.endsWith('>') ? -1 : undefined));
     for (const p of base === 'array' ? params.slice(0, 1) : params) typ(p.trim());
   };
@@ -320,7 +320,26 @@ export function decodeFieldMap(data: Record<string, unknown>, schema: SchemaFiel
   return fm;
 }
 
-function decodeField(fm: FieldMap, sf: SchemaField, v: unknown): void {
+// What each ref<Name> in the bound schema stands for, from the bind message's
+// definitions. The worker loop binds one schema at a time, so only the bound
+// schema's definitions are ever in use.
+let definitions: Record<string, SchemaField> = {};
+
+/** Makes defs the definitions refs resolve against. Exported for the tests. */
+export function setDefinitions(defs: Record<string, unknown>): void {
+  definitions = Object.fromEntries(Object.entries(defs).map(([k, v]) => [k, parseSchemaNode(v)]));
+}
+
+/** A node whose type is ref<Name> stands for the definition Name, under its own name. */
+function resolveRef(sf: SchemaField): SchemaField {
+  if (!sf.type.startsWith('ref<')) return sf;
+  const def = definitions[sf.type.slice(4, -1)];
+  if (!def) throw new Error(`${sf.type} refers to a definition the bind message does not hold`);
+  return { ...def, name: sf.name };
+}
+
+function decodeField(fm: FieldMap, node: SchemaField, v: unknown): void {
+  const sf = resolveRef(node);
   const name = sf.name;
   const typ  = sf.type;
   if (typ === 'uint8')  { fm.setU8(name, Number(v)); return; }
@@ -502,7 +521,10 @@ function splitArrayType(typ: string): [string, number] {
   return [inner.slice(0, comma).trim(), parseInt(inner.slice(comma + 1).trim(), 10)];
 }
 
-function decodeList(fm: FieldMap, sf: SchemaField, elem: string, arr: unknown[]): void {
+function decodeList(fm: FieldMap, listSf: SchemaField, elemType: string, arr: unknown[]): void {
+  const resolved = resolveRef({ name: listSf.name, type: elemType, fields: listSf.fields });
+  const elem = resolved.type;
+  const sf: SchemaField = { ...listSf, fields: resolved.fields };
   if (!LIST_ELEMS.has(elem)) throw new Error(`unsupported list element type "${elem}"`);
   if (elem === 'struct') {
     fm.setListStruct(sf.name, arr.map(item =>
@@ -558,7 +580,8 @@ export function encodeFieldMap(fm: FieldMap, schema: SchemaField[]): Record<stri
   return out;
 }
 
-function encodeField(sf: SchemaField, v: unknown): unknown {
+function encodeField(node: SchemaField, v: unknown): unknown {
+  const sf = resolveRef(node);
   const typ = sf.type;
   // A bigint would reach JSON.stringify, which refuses it, so narrow first: at
   // 32 bits or less the value always fits a JS number exactly.
@@ -630,7 +653,10 @@ function encodeMap(valType: string, nestedSchema: SchemaField[], m: Map<string, 
  * Inverse of decodeList: every element goes back out through encodeField, so
  * the two directions cannot cover different element types.
  */
-function encodeList(sf: SchemaField, elem: string, arr: unknown[]): unknown {
+function encodeList(listSf: SchemaField, elemType: string, arr: unknown[]): unknown {
+  const resolved = resolveRef({ name: listSf.name, type: elemType, fields: listSf.fields });
+  const elem = resolved.type;
+  const sf: SchemaField = { ...listSf, fields: resolved.fields };
   if (!LIST_ELEMS.has(elem)) throw new Error(`unsupported list element type "${elem}"`);
   if (elem === 'struct') return (arr as FieldMap[]).map(item => encodeFieldMap(item, sf.fields || []));
   const elemSf: SchemaField = { name: 'e', type: elem, fields: sf.fields };
@@ -1137,6 +1163,7 @@ export function runSuite(
 
       case 'bind': {
         schema = parseSchemaNode(msg['schema']);
+        setDefinitions((msg['definitions'] as Record<string, unknown>) ?? {});
         auditEnabled = (msg['audit'] as boolean) ?? false;
         const pair = resolve((msg['type'] as string) ?? '', (msg['format'] as string) ?? '');
         if (!pair) {

@@ -181,7 +181,30 @@ def decode_field_map(data: dict[str, Any], schema: _Schema) -> FieldMap:
     return fm
 
 
+# What each ref<Name> in the bound schema stands for, from the bind message's
+# definitions. The worker loop binds one schema at a time, so only the bound
+# schema's definitions are ever in use.
+_definitions: dict[str, dict[str, Any]] = {}
+
+
+def _set_definitions(defs: dict[str, dict[str, Any]]) -> None:
+    global _definitions
+    _definitions = defs
+
+
+def _resolve_ref(typ: str, sf: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """A ref<Name> type stands for the definition Name; any other for itself."""
+    if not typ.startswith("ref<"):
+        return typ, sf
+    name = typ[4:-1]
+    if name not in _definitions:
+        raise ValueError(f"{typ} refers to a definition the bind message does not hold")
+    node = _definitions[name]
+    return node["type"], node
+
+
 def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any) -> None:
+    typ, sf = _resolve_ref(typ, sf)
     if typ == "uint8":
         fm.set_u8(name, int(v))
     elif typ == "uint16":
@@ -339,7 +362,7 @@ def _split_map_types(typ: str) -> tuple[str, str]:
 _KINDS = frozenset({
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
+    "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap", "ref",
 })
 """Every kind this library implements: the names a schema type string starts with."""
 
@@ -370,7 +393,7 @@ def _unsupported_kinds(schema: dict[str, Any]) -> list[str]:
         if base not in _KINDS:
             missing.add(base)
             return
-        if not bracket or base in ("enum", "sum"):
+        if not bracket or base in ("enum", "sum", "ref"):
             return
         params = _split_top_level(inner.removesuffix(">"))
         for p in params[:1] if base == "array" else params:
@@ -422,6 +445,8 @@ def _decode_list(elem_type: str, nested_schema: _Schema, arr: list[Any]) -> Any:
     `list(arr)` for anything it did not name — so a `list<float64>` handed the
     worker the raw hex strings instead of floats, with no error anywhere.
     """
+    elem_type, elem_sf = _resolve_ref(elem_type, {"fields": nested_schema})
+    nested_schema = elem_sf.get("fields", [])
     if elem_type not in _LIST_ELEMS:
         raise ValueError(f"unsupported list element type {elem_type!r}")
     if elem_type == "struct":
@@ -451,6 +476,7 @@ def encode_field_map(fm: FieldMap, schema: _Schema) -> dict[str, Any]:
 
 
 def _encode_field(typ: str, sf: dict[str, Any], v: Any) -> Any:
+    typ, sf = _resolve_ref(typ, sf)
     if typ in ("uint8", "uint16", "uint32", "int8", "int16", "int32", "bool", "string"):
         return v
     if typ in ("uint64", "uint128", "int64", "int128", "int"):
@@ -526,6 +552,8 @@ def _encode_map(val_type: str, nested_schema: _Schema, m: dict[str, Any]) -> dic
 def _encode_list(elem_type: str, nested_schema: _Schema, arr: Any) -> Any:
     """Inverse of _decode_list: every element goes back out through
     _encode_field, so the two directions cannot cover different element types."""
+    elem_type, elem_sf = _resolve_ref(elem_type, {"fields": nested_schema})
+    nested_schema = elem_sf.get("fields", [])
     if elem_type not in _LIST_ELEMS:
         raise ValueError(f"unsupported list element type {elem_type!r}")
     if elem_type == "struct":
@@ -1200,6 +1228,7 @@ def _run_loop(
 
         elif op == "bind":
             schema = msg["schema"]
+            _set_definitions(msg.get("definitions") or {})
             audit_enabled = msg.get("audit", False)
             pair = resolve(msg.get("type", ""), msg.get("format", ""))
             if pair is None:

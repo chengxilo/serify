@@ -165,13 +165,14 @@ def test_partial_vectors():
     import json
     import pathlib
 
-    from serify import _unsupported_kinds
+    from serify import _set_definitions, _unsupported_kinds
 
     path = pathlib.Path(__file__).parent.parent / "vectors" / "partial" / "vectors.json"
     ran = 0
     for v in json.loads(path.read_text(encoding="utf-8")):
         if _unsupported_kinds(v["schema"]):
             continue
+        _set_definitions(v.get("definitions") or {})
         root = decode_value(v["schema"], v["data"])
         assert encode_value(v["schema"], root) == v["data"], f"{v['name']} did not round-trip"
         ran += 1

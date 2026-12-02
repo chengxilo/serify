@@ -59,6 +59,7 @@ public final class VectorsCheck {
             var schema = WorkerLib.parseSchemaNode(v.get("schema"), "");
             var name = v.get("name").asText();
             if (!WorkerLib.unsupportedKinds(schema).isEmpty()) continue;
+            WorkerLib.setDefinitions(v.path("definitions"));
             var out = WorkerLib.encodeValue(schema, WorkerLib.decodeValue(schema, v.get("data")), mapper);
             var ok = mapper.readTree(mapper.writeValueAsString(out)).equals(v.get("data"));
             failures += report(ok, name + " (partial) round-trips", out);
