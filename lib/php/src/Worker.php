@@ -259,6 +259,7 @@ class Worker
             'fields' => self::parseSchemaFields($f['fields'] ?? []),
             'variants' => self::parseSchemaVariants($f['variants'] ?? []),
             'tags' => (array) ($f['tags'] ?? []),
+            'key' => isset($f['key']) ? self::parseSchemaNode($f['key'], 'k') : null,
         ];
     }
 
@@ -266,7 +267,7 @@ class Worker
     private const KINDS = [
         'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
         'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-        'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16',
+        'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16', 'set', 'bag', 'omap',
     ];
 
     /**
@@ -303,6 +304,9 @@ class Worker
                 if ($v['payload'] !== null) {
                     $field($v['payload']);
                 }
+            }
+            if (($sf['key'] ?? null) !== null) {
+                $field($sf['key']);
             }
         };
         $field($root);
@@ -549,6 +553,11 @@ class Worker
                 if (str_starts_with($type, 'list<')) {
                     $elem = substr($type, 5, -1);
                     self::decodeList($fm, $sf, $elem, (array) $v);
+                } elseif (str_starts_with($type, 'set<') || str_starts_with($type, 'bag<')) {
+                    // Held as the list it travels as; the order is the runner's to ignore.
+                    self::decodeList($fm, $sf, substr($type, 4, -1), (array) $v);
+                } elseif (($sf['key'] ?? null) !== null) {
+                    $fm->setRaw($name, self::decodeEntries($sf, $v));
                 } elseif (str_starts_with($type, 'optional<')) {
                     $elem = substr($type, 9, -1);
                     self::decodeOptional($fm, $sf, $elem, $v);
@@ -757,6 +766,10 @@ class Worker
                 if (str_starts_with($type, 'list<')) {
                     $elem = substr($type, 5, -1);
                     return self::encodeList($sf, $elem, $v);
+                } elseif (str_starts_with($type, 'set<') || str_starts_with($type, 'bag<')) {
+                    return self::encodeList($sf, substr($type, 4, -1), $v);
+                } elseif (($sf['key'] ?? null) !== null) {
+                    return self::encodeEntries($sf, $v);
                 } elseif (str_starts_with($type, 'optional<')) {
                     $elem = substr($type, 9, -1);
                     return self::encodeOptional($sf, $elem, $v);
@@ -828,9 +841,48 @@ class Worker
 
     // ── Map helpers ───────────────────────────────────────────────────────
 
+    /** The schemas of an entry's key and value, named "k" and "v". */
+    private static function entrySchemas(array $sf): array
+    {
+        [, $valType] = self::splitMapTypes($sf['type']);
+        return [
+            ['name' => 'k'] + $sf['key'],
+            ['name' => 'v', 'type' => $valType, 'fields' => $sf['fields'], 'variants' => [], 'tags' => [], 'key' => null],
+        ];
+    }
+
+    /**
+     * An omap, or a map whose key no JSON object can carry, travels as [key,
+     * value] entries and is held as a list of [key, value] pairs, in order.
+     */
+    private static function decodeEntries(array $sf, $v): array
+    {
+        [$keySf, $valSf] = self::entrySchemas($sf);
+        $out = [];
+        foreach ((array) $v as $i => $pair) {
+            if (!is_array($pair) || count($pair) !== 2) {
+                throw new \InvalidArgumentException("[$i]: an entry is a [key, value] pair, got " . json_encode($pair));
+            }
+            $tmp = new FieldMap();
+            self::decodeField($tmp, $keySf, $pair[0]);
+            self::decodeField($tmp, $valSf, $pair[1]);
+            $out[] = [$tmp->raw()['k'], $tmp->raw()['v']];
+        }
+        return $out;
+    }
+
+    private static function encodeEntries(array $sf, $v): array
+    {
+        [$keySf, $valSf] = self::entrySchemas($sf);
+        return array_map(
+            fn(array $e): array => [self::encodeField($keySf, $e[0]), self::encodeField($valSf, $e[1])],
+            $v,
+        );
+    }
+
     private static function splitMapTypes(string $type): array
     {
-        $inner = substr($type, 4, -1); // strip "map<" and ">"
+        $inner = substr($type, strpos($type, '<') + 1, -1);
         $depth = 0;
         for ($i = 0; $i < strlen($inner); $i++) {
             $ch = $inner[$i];

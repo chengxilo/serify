@@ -134,17 +134,24 @@ public sealed class SchemaField
     public IReadOnlyList<SchemaField> Fields { get; }
     public IReadOnlyList<SchemaVariant> Variants { get; }
     public IReadOnlyDictionary<string, string> Tags { get; }
+    /// <summary>
+    /// The key's own schema, for a map or an omap that travels as [key, value]
+    /// entries; null otherwise.
+    /// </summary>
+    public SchemaField? Key { get; }
 
     public SchemaField(string name, string type,
         IReadOnlyList<SchemaField>? fields = null,
         IReadOnlyDictionary<string, string>? tags = null,
-        IReadOnlyList<SchemaVariant>? variants = null)
+        IReadOnlyList<SchemaVariant>? variants = null,
+        SchemaField? key = null)
     {
         Name     = name;
         Type     = type;
         Fields   = fields   ?? Array.Empty<SchemaField>();
         Variants = variants ?? Array.Empty<SchemaVariant>();
         Tags     = tags     ?? new Dictionary<string, string>();
+        Key      = key;
     }
 
     /// <summary>
@@ -179,7 +186,10 @@ public sealed class SchemaField
         var variants = el.TryGetProperty("variants", out var ve) && ve.ValueKind == JsonValueKind.Array
             ? ParseVariants(ve)
             : (IReadOnlyList<SchemaVariant>)Array.Empty<SchemaVariant>();
-        return new SchemaField(name, type, fields, tags, variants);
+        var key = el.TryGetProperty("key", out var ke) && ke.ValueKind == JsonValueKind.Object
+            ? ParseNode(ke)
+            : null;
+        return new SchemaField(name, type, fields, tags, variants, key);
     }
 
     private static IReadOnlyList<SchemaVariant> ParseVariants(JsonElement arr)
@@ -354,7 +364,7 @@ public static class Worker
     {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits", "float16", "bfloat16",
+        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
     };
 
     /// <summary>
@@ -379,6 +389,7 @@ public static class Worker
             Typ(sf.Type);
             foreach (var f in sf.Fields) Field(f);
             foreach (var v in sf.Variants) if (v.Payload is not null) Field(v.Payload);
+            if (sf.Key is not null) Field(sf.Key);
         }
         Field(schema);
         return missing.ToList();
@@ -919,6 +930,9 @@ public static class Worker
                 break;
             default:
                 if (type.StartsWith("list<"))   { DecodeList(fm, sf, type[5..^1], el); break; }
+                // Held as the list it travels as; the order is the runner's to ignore.
+                if (type.StartsWith("set<") || type.StartsWith("bag<")) { DecodeList(fm, sf, type[4..^1], el); break; }
+                if (sf.Key is not null) { fm.Fields[name] = DecodeEntries(sf, el); break; }
                 if (type.StartsWith("optional<")) { DecodeOptional(fm, sf, type[9..^1], el); break; }
                 if (type.StartsWith("array<"))
                 {
@@ -1115,6 +1129,8 @@ public static class Worker
             "bits" => new string(((bool[])v!).Select(b => b ? '1' : '0').ToArray()),
             "struct" => EncodeFieldMap((FieldMap)v!, sf.Fields),
             _ when type.StartsWith("list<")    => EncodeList(sf, type[5..^1], v),
+            _ when type.StartsWith("set<") || type.StartsWith("bag<") => EncodeList(sf, type[4..^1], v),
+            _ when sf.Key is not null => EncodeEntries(sf, v),
             _ when type.StartsWith("optional<") => EncodeOptional(sf, type[9..^1], v),
             _ when type.StartsWith("array<")   => EncodeList(sf, SplitArrayType(type).Item1, v),
             _ when type.StartsWith("enum<") => new Dictionary<string, object?> { [(string)v!] = null },
@@ -1216,9 +1232,45 @@ public static class Worker
         return Convert.ToHexString(b).ToLowerInvariant();
     }
 
+    /// <summary>The schemas of an entry's key and value, named "k" and "v".</summary>
+    private static (SchemaField, SchemaField) EntrySchemas(SchemaField sf)
+    {
+        var k = sf.Key!;
+        return (new SchemaField("k", k.Type, k.Fields, k.Tags, k.Variants, k.Key),
+                new SchemaField("v", SplitMapTypes(sf.Type).Item2, sf.Fields));
+    }
+
+    /// <summary>
+    /// An omap, or a map whose key no JSON object can carry, travels as [key,
+    /// value] entries and is held as a list of KeyValuePair, in order.
+    /// </summary>
+    private static List<KeyValuePair<object?, object?>> DecodeEntries(SchemaField sf, JsonElement el)
+    {
+        var (keySf, valSf) = EntrySchemas(sf);
+        var out_ = new List<KeyValuePair<object?, object?>>();
+        foreach (var pair in el.EnumerateArray())
+        {
+            if (pair.ValueKind != JsonValueKind.Array || pair.GetArrayLength() != 2)
+                throw new InvalidOperationException($"an entry is a [key, value] pair, got {pair.GetRawText()}");
+            var tmp = new FieldMap();
+            DecodeField(tmp, keySf, pair[0]);
+            DecodeField(tmp, valSf, pair[1]);
+            out_.Add(new KeyValuePair<object?, object?>(tmp.Fields["k"], tmp.Fields["v"]));
+        }
+        return out_;
+    }
+
+    private static object?[] EncodeEntries(SchemaField sf, object? v)
+    {
+        var (keySf, valSf) = EntrySchemas(sf);
+        return ((List<KeyValuePair<object?, object?>>)v!)
+            .Select(e => (object?)new[] { EncodeField(keySf, e.Key), EncodeField(valSf, e.Value) })
+            .ToArray();
+    }
+
     private static (string, string) SplitMapTypes(string type)
     {
-        var inner = type[4..^1]; // strip "map<" and ">"
+        var inner = type[(type.IndexOf('<') + 1)..^1];
         int depth = 0;
         for (int i = 0; i < inner.Length; i++)
         {

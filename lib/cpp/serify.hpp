@@ -228,6 +228,11 @@ inline std::string serify_i128_to_str(i128 n) {
 struct Some;
 using SomePtr = std::shared_ptr<Some>;
 
+// An omap's entries, or a map's whose key no JSON object can carry (a record,
+// say), in order. Behind a shared_ptr for the same reason as SomePtr.
+struct Entries;
+using EntriesPtr = std::shared_ptr<Entries>;
+
 using FieldValue = std::variant<
     uint8_t, uint16_t, uint32_t, uint64_t,
     int8_t,  int16_t,  int32_t,  int64_t,
@@ -260,8 +265,13 @@ using FieldValue = std::variant<
     SomePtr,                            // optional<optional<T>>, present
     Int,                                // int
     ListInt,                            // list<int>
-    ListBits                            // list<bits>; a bits is a ListBool
+    ListBits,                           // list<bits>; a bits is a ListBool
+    EntriesPtr                          // omap<K,V>, or map<K,V> with any other K
 >;
+
+struct Entries {
+    std::vector<std::pair<FieldValue, FieldValue>> items;
+};
 
 struct Some {
     FieldValue value;
@@ -750,6 +760,9 @@ struct SchemaField {
     std::vector<SchemaField> fields; // nested schema for struct / list[struct] / optional[struct]
     std::vector<SchemaVariant> variants; // arms of a sum<...>; empty otherwise
     std::map<std::string, std::string> tags;
+    // The key's own schema, for a map or an omap that travels as [key, value]
+    // entries: 0 or 1 element, as a SchemaVariant's payload is.
+    std::vector<SchemaField> key;
 
     const SchemaVariant& find_variant(const std::string& tag) const {
         for (auto& sv : variants) if (sv.name == tag) return sv;
@@ -780,6 +793,7 @@ static SchemaField parse_schema_node(const Json& f, std::string name) {
             }
         }
     }
+    if (auto* k = f.get("key"); k && k->is_obj()) sf.key.push_back(parse_schema_node(*k, "k"));
     if (auto* tg = f.get("tags")) {
         for (auto& kv : tg->obj) sf.tags[kv.first] = kv.second.as_str();
     }
@@ -821,7 +835,7 @@ static void serify_collect_unsupported(const std::string& t, std::set<std::strin
     static const std::set<std::string> kKinds = {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits", "float16", "bfloat16",
+        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
     };
     size_t open = t.find('<');
     std::string base = open == std::string::npos ? t : t.substr(0, open);
@@ -838,6 +852,7 @@ static void serify_collect_unsupported(const SchemaField& sf, std::set<std::stri
     for (auto& f : sf.fields) serify_collect_unsupported(f, missing);
     for (auto& v : sf.variants)
         for (auto& p : v.payload) serify_collect_unsupported(p, missing);
+    for (auto& k : sf.key) serify_collect_unsupported(k, missing);
 }
 
 // Every kind in the schema this library does not implement, sorted. An unknown
@@ -893,7 +908,8 @@ static bool serify_is_list_elem(const std::string& e) {
 // depth 0: a map's value may itself be parameterized (map<string, list<uint8>>),
 // so scanning for the first plain comma splits the wrong one.
 inline std::string map_value_type(const std::string& t) {
-    std::string inner = t.substr(4, t.size()-5); // strip "map<" and ">"
+    size_t open = t.find('<'); // "map<" or "omap<"
+    std::string inner = t.substr(open + 1, t.size() - open - 2);
     int depth=0; size_t comma=std::string::npos;
     for (size_t i=0;i<inner.size();i++) {
         if (inner[i]=='<'||inner[i]=='[') depth++;
@@ -908,6 +924,17 @@ inline std::string map_value_type(const std::string& t) {
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema);
 static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>& schema);
+
+// The schemas of an entry's key and value, named "k" and "v".
+inline std::pair<SchemaField, SchemaField> serify_entry_schemas(const SchemaField& sf) {
+    SchemaField ksf = sf.key.at(0);
+    ksf.name = "k";
+    SchemaField vsf;
+    vsf.name = "v";
+    vsf.type = map_value_type(sf.type);
+    vsf.fields = sf.fields;
+    return {ksf, vsf};
+}
 
 // 16-bit floats. A float16 is rounded by hand, the way the Go and Rust libraries
 // do it; a bfloat16 is a float32's top 16 bits.
@@ -1022,6 +1049,28 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
         else if (t=="bits")   fm.set_raw(n, serify_bits_from_str(el->as_str()));
         else if (t=="struct") {
             fm.set_struct(n, std::make_shared<FieldMap>(decode_field_map(*el, sf.fields)));
+        }
+        // Held as the list it travels as; the order is the runner's to ignore.
+        else if (t.rfind("set<",0)==0 || t.rfind("bag<",0)==0) {
+            SchemaField lsf = sf; lsf.type = "list<" + t.substr(4);
+            Json holder = Json::obj_();
+            holder.set(n, *el);
+            FieldMap tmp = decode_field_map(holder, std::vector<SchemaField>{lsf});
+            fm.set_raw(n, tmp.raw().at(n));
+        }
+        else if (!sf.key.empty()) {
+            auto [ksf, vsf] = serify_entry_schemas(sf);
+            auto entries = std::make_shared<Entries>();
+            for (auto& pair : el->arr) {
+                if (!pair.is_arr() || pair.arr.size() != 2)
+                    throw std::runtime_error("an entry is a [key, value] pair");
+                Json holder = Json::obj_();
+                holder.set("k", pair.arr[0]);
+                holder.set("v", pair.arr[1]);
+                FieldMap tmp = decode_field_map(holder, std::vector<SchemaField>{ksf, vsf});
+                entries->items.emplace_back(tmp.raw().at("k"), tmp.raw().at("v"));
+            }
+            fm.set_raw(n, entries);
         }
         else if (t.rfind("list<",0)==0) {
             // Every element is decoded through this same function, as a one-field
@@ -1208,6 +1257,26 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                 obj.set(var.tag, *encode_field_map(tmp, sv.payload).get(psf.name));
             }
             out.set(n, obj);
+            continue;
+        }
+        if (!sf.key.empty()) {
+            auto [ksf, vsf] = serify_entry_schemas(sf);
+            auto arr = Json::arr_();
+            for (auto& [k, x] : std::get<EntriesPtr>(fm.raw().at(n))->items) {
+                FieldMap tmp; tmp.set_raw("k", k); tmp.set_raw("v", x);
+                Json one = encode_field_map(tmp, std::vector<SchemaField>{ksf, vsf});
+                auto pair = Json::arr_();
+                pair.push(*one.get("k"));
+                pair.push(*one.get("v"));
+                arr.push(pair);
+            }
+            out.set(n, arr);
+            continue;
+        }
+        if (t.rfind("set<",0)==0 || t.rfind("bag<",0)==0) {
+            SchemaField lsf = sf; lsf.type = "list<" + t.substr(4);
+            FieldMap tmp; tmp.set_raw(n, fm.raw().at(n));
+            out.set(n, *encode_field_map(tmp, std::vector<SchemaField>{lsf}).get(n));
             continue;
         }
         // Map fields live in a separate container.

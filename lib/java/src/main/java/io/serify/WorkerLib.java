@@ -138,18 +138,24 @@ public final class WorkerLib {
         public final Map<String, String> tags;
         /** Arms of a sum&lt;...&gt; type; empty for every other type. */
         public final List<SchemaVariant> variants;
+        /**
+         * The key's own schema, for a map or an omap that travels as [key, value]
+         * entries; null otherwise.
+         */
+        public final SchemaField key;
 
         public SchemaField(String name, String type, List<SchemaField> fields, Map<String, String> tags) {
-            this(name, type, fields, tags, List.of());
+            this(name, type, fields, tags, List.of(), null);
         }
 
         public SchemaField(String name, String type, List<SchemaField> fields, Map<String, String> tags,
-                           List<SchemaVariant> variants) {
+                           List<SchemaVariant> variants, SchemaField key) {
             this.name     = name;
             this.type     = type;
             this.fields   = fields   != null ? fields   : List.of();
             this.tags     = tags     != null ? tags     : Map.of();
             this.variants = variants != null ? variants : List.of();
+            this.key      = key;
         }
 
         /** Returns the sum arm named {@code tag}. */
@@ -187,7 +193,8 @@ public final class WorkerLib {
         var tags = new LinkedHashMap<String, String>();
         if (f.has("tags")) f.get("tags").fields().forEachRemaining(e -> tags.put(e.getKey(), e.getValue().asText()));
         var variants = f.has("variants") ? parseSchemaVariants(f.get("variants")) : List.<SchemaVariant>of();
-        return new SchemaField(name, type, nested, tags, variants);
+        var key = f.hasNonNull("key") ? parseSchemaNode(f.get("key"), "") : null;
+        return new SchemaField(name, type, nested, tags, variants, key);
     }
 
     private static List<SchemaVariant> parseSchemaVariants(JsonNode arr) {
@@ -838,6 +845,11 @@ public final class WorkerLib {
             case "struct" -> fm.setStruct(name, decodeFieldMap(el, sf.fields));
             default -> {
                 if (type.startsWith("list<"))    { decodeList(fm, sf, type.substring(5, type.length()-1), el); }
+                // Held as the list it travels as; the order is the runner's to ignore.
+                else if (type.startsWith("set<") || type.startsWith("bag<")) {
+                    decodeList(fm, sf, type.substring(4, type.length() - 1), el);
+                }
+                else if (sf.key != null) { fm.raw().put(name, decodeEntries(sf, el)); }
                 else if (type.startsWith("optional<")) { decodeOptional(fm, sf, type.substring(9, type.length()-1), el); }
                 else if (type.startsWith("array<")) {
                     // An array<T,N> is a list whose length the schema fixes, so it
@@ -972,7 +984,7 @@ public final class WorkerLib {
     private static final Set<String> KINDS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits", "float16", "bfloat16");
+        "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap");
 
     /** Splits on every comma not nested inside {@code <>} or {@code []}. */
     private static List<String> splitTopLevel(String s) {
@@ -1003,6 +1015,7 @@ public final class WorkerLib {
         collectUnsupported(sf.type, missing);
         for (var f : sf.fields) collectUnsupported(f, missing);
         for (var v : sf.variants) if (v.payload != null) collectUnsupported(v.payload, missing);
+        if (sf.key != null) collectUnsupported(sf.key, missing);
     }
 
     private static void collectUnsupported(String type, Set<String> missing) {
@@ -1018,8 +1031,47 @@ public final class WorkerLib {
     // Map helpers
     // ─────────────────────────────────────────────────────────────────────────
 
+    /** The schemas of an entry's key and value, named "k" and "v". */
+    private static SchemaField[] entrySchemas(SchemaField sf) {
+        var k = sf.key;
+        return new SchemaField[] {
+            new SchemaField("k", k.type, k.fields, k.tags, k.variants, k.key),
+            new SchemaField("v", splitMapTypes(sf.type)[1], sf.fields, Map.of()),
+        };
+    }
+
+    /**
+     * An omap, or a map whose key no JSON object can carry, travels as [key,
+     * value] entries and is held as a list of Map.Entry, in order.
+     */
+    private static List<Map.Entry<Object, Object>> decodeEntries(SchemaField sf, JsonNode el) {
+        var schemas = entrySchemas(sf);
+        var out = new ArrayList<Map.Entry<Object, Object>>();
+        for (var pair : el) {
+            if (!pair.isArray() || pair.size() != 2)
+                throw new IllegalArgumentException("an entry is a [key, value] pair, got " + pair);
+            var tmp = new FieldMap();
+            decodeField(tmp, schemas[0], pair.get(0));
+            decodeField(tmp, schemas[1], pair.get(1));
+            out.add(new java.util.AbstractMap.SimpleEntry<>(tmp.raw().get("k"), tmp.raw().get("v")));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static JsonNode encodeEntries(SchemaField sf, Object v, ObjectMapper mapper) {
+        var schemas = entrySchemas(sf);
+        var an = mapper.createArrayNode();
+        for (var e : (List<Map.Entry<Object, Object>>) v) {
+            an.add(mapper.createArrayNode()
+                    .add(encodeField(schemas[0], e.getKey(), mapper))
+                    .add(encodeField(schemas[1], e.getValue(), mapper)));
+        }
+        return an;
+    }
+
     private static String[] splitMapTypes(String type) {
-        var inner = type.substring(4, type.length() - 1); // strip "map<" and ">"
+        var inner = type.substring(type.indexOf('<') + 1, type.length() - 1);
         int depth = 0;
         for (int i = 0; i < inner.length(); i++) {
             char ch = inner.charAt(i);
@@ -1121,6 +1173,9 @@ public final class WorkerLib {
             case "struct" -> encodeFieldMap((FieldMap) v, sf.fields, mapper);
             default -> {
                 if (type.startsWith("list<")) yield encodeList(sf, type.substring(5, type.length()-1), v, mapper);
+                if (type.startsWith("set<") || type.startsWith("bag<"))
+                    yield encodeList(sf, type.substring(4, type.length() - 1), v, mapper);
+                if (sf.key != null) yield encodeEntries(sf, v, mapper);
                 if (type.startsWith("optional<")) yield encodeOptional(sf, type.substring(9, type.length()-1), v, mapper);
                 if (type.startsWith("array<")) yield encodeList(sf, splitArrayType(type).elem(), v, mapper);
                 if (type.startsWith("enum<")) yield mapper.createObjectNode().putNull((String) v);
