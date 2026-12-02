@@ -21,6 +21,27 @@ import (
 )
 
 func TestSSZ(t *testing.T) {
+	runSuite(t, filepath.Join(testutil.RepoRoot(), "examples", "ssz", "cases"))
+}
+
+// TestSSZImported runs the workers through a suite `serify import ssz` writes
+// from consensus-spec-tests vectors: the bytes the consensus clients are held
+// to, rather than bytes worked out by hand.
+func TestSSZImported(t *testing.T) {
+	fixtures := filepath.Join(testutil.RepoRoot(), "internal", "sszimport", "testdata")
+	cases := filepath.Join(t.TempDir(), "cases")
+	out, code := testutil.RunSerify(t, "import", "ssz",
+		"--specs", filepath.Join(fixtures, "consensus-specs"),
+		"--tests", filepath.Join(fixtures, "consensus-spec-tests", "tests", "minimal", "phase0", "ssz_static"),
+		"--preset", "minimal", "--fork", "phase0", "--reference", lang.Go, "--out", cases)
+	require.Equal(t, 0, code, out)
+	runSuite(t, cases)
+}
+
+// runSuite runs the example's workers through the suite in cases and requires
+// every round of every case to pass.
+func runSuite(t *testing.T, cases string) {
+	t.Helper()
 	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
 	required := strings.Split(os.Getenv("SERIFY_REQUIRE"), ",")
 
@@ -34,11 +55,12 @@ func TestSSZ(t *testing.T) {
 		langs = append(langs, lang.Rust)
 	}
 
-	set, err := conf.LoadSuite(filepath.Join(dir, "cases"))
+	set, err := conf.LoadSuite(cases)
 	require.NoError(t, err)
+	require.NotEmpty(t, set.Types)
 
 	csv := filepath.Join(t.TempDir(), "ssz.csv")
-	args := []string{"run", "--cases", filepath.Join(dir, "cases"), "--csv", csv}
+	args := []string{"run", "--cases", cases, "--csv", csv}
 	for _, l := range langs {
 		args = append(args, filepath.Join(dir, l))
 	}
