@@ -626,11 +626,9 @@ Containers nest freely: `map<string, list<uint32>>`, `option<Address>`,
 finite value: `type Node = { next: Node }` is rejected, `{ next: option<Node> }`
 is not.
 
-The kinds beyond stage 1 (`float16`, `bfloat16`, `set`, `bag`, `omap`,
-recursion, maps keyed by anything but a scalar or an enum) are in the Go and
-Rust libraries; `int` and `bits` are in all nine. A worker whose
-library lacks one answers that it does not, which a suite declares as a `kind`
-gap (see [Testing formats](#testing-formats)).
+Every library carries every kind above. A kind added later arrives one library
+at a time, and a worker whose library lacks it answers that it does not, which a
+suite declares as a `kind` gap (see [Testing formats](#testing-formats)).
 
 ### Refinements
 
