@@ -43,16 +43,21 @@ while read line; do
 done
 `
 
-func writeScript(t *testing.T, script string) string {
+// stubCmd writes script and returns the command that runs it. It runs under
+// sh rather than being exec'd itself: while a parallel test holds a file open
+// for writing, a fork elsewhere inherits that descriptor until its exec, and
+// exec'ing a file some process has open for writing fails with ETXTBSY
+// (golang/go#22315). sh only reads the script.
+func stubCmd(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "worker.sh")
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o755))
-	return path
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o644))
+	return "sh " + path
 }
 
 func startScript(t *testing.T, script string) (*Worker, error) {
 	t.Helper()
-	w, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: writeScript(t, script), Language: "stub"}, 5)
+	w, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: stubCmd(t, script), Language: "stub"}, 5)
 	if err == nil {
 		t.Cleanup(func() { _ = w.Stop() })
 	}

@@ -61,9 +61,12 @@ var (
 
 func startStubWorker(t *testing.T, lang, script string) *worker.Worker {
 	t.Helper()
+	// Run under sh, not exec'd: a parallel test's fork can hold the script
+	// open for writing, and exec'ing it then fails with ETXTBSY
+	// (golang/go#22315). sh only reads it.
 	path := filepath.Join(t.TempDir(), "stub.sh")
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o755))
-	w, err := worker.Start(context.Background(), worker.StartInfo{Dir: t.TempDir(), RunCmd: path, Language: lang}, 5)
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o644))
+	w, err := worker.Start(context.Background(), worker.StartInfo{Dir: t.TempDir(), RunCmd: "sh " + path, Language: lang}, 5)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Stop() })
 	return w
