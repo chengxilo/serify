@@ -170,12 +170,15 @@ type Test struct {
 	Cases   []*Case
 }
 
-// FormatUse is one entry of a test's `formats:` line, `name(oracle[, fault])`.
+// FormatUse is one entry of a test's `formats:` line, `name(oracle[, flag…])`.
 type FormatUse struct {
 	Pos    Pos
 	Name   string
 	Oracle string
 	Fault  bool
+	// OneWay marks a format whose output cannot be read back, such as a hash:
+	// its cases are serialized and never deserialized.
+	OneWay bool
 }
 
 // Case is one case of a test, with the `///` comment above it. Either it has a

@@ -125,7 +125,7 @@ func TestWithoutCaseGaps(t *testing.T) {
 	langs := []string{lang.Go, lang.Elixir}
 
 	valued := conf.TestCase{Name: "telemetry/binary/float_nan", Data: map[string]any{}}
-	assert.Equal(t, []string{lang.Go}, withoutCaseGaps(rep, valued, langs, gaps))
+	assert.Equal(t, []string{lang.Go}, withoutCaseGaps(rep, valued, false, langs, gaps))
 	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
 		res := rep.Results[valued.Name][lang.Elixir][op]
 		assert.Equal(t, report.StatusGap, res.Status)
@@ -133,12 +133,12 @@ func TestWithoutCaseGaps(t *testing.T) {
 	}
 
 	rejecting := conf.TestCase{Name: "telemetry/binary/truncated"}
-	assert.Equal(t, []string{lang.Go}, withoutCaseGaps(rep, rejecting, langs, gaps))
+	assert.Equal(t, []string{lang.Go}, withoutCaseGaps(rep, rejecting, false, langs, gaps))
 	assert.Equal(t, report.StatusGap, rep.Results[rejecting.Name][lang.Elixir][report.OpDeserialize].Status)
 	assert.NotContains(t, rep.Results[rejecting.Name][lang.Elixir], report.OpSerialize, "a case that rejects bytes is never serialized")
 
 	other := conf.TestCase{Name: "telemetry/binary/zero", Data: map[string]any{}}
-	assert.Equal(t, langs, withoutCaseGaps(rep, other, langs, gaps))
+	assert.Equal(t, langs, withoutCaseGaps(rep, other, false, langs, gaps))
 }
 
 // A fault format exists only to inject a fault for --audit; a language that

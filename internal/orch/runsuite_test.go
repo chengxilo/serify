@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +141,32 @@ func TestRunSuite(t *testing.T) {
 			assert.Equal(t, tc.deser, got["other"][report.OpDeserialize].Status, "deserialize: %s", got["other"][report.OpDeserialize].Detail)
 			assert.Equal(t, tc.success, rep.Success())
 		})
+	}
+}
+
+// A one-way format's cases are serialized and judged by their bytes, and never
+// deserialized: a worker that crashes on deserialize is never asked to.
+func TestRunSuite_OneWay(t *testing.T) {
+	crashOnDecode := func(serHex string) string {
+		return stub(fmt.Sprintf(`    bind) echo '{"op":"bind","status":"OK"}' ;;
+    serialize) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"%s\"}" ;;
+    deserialize) exit 1 ;;`, serHex))
+	}
+	workers := map[string]*worker.Worker{
+		"ref":   startStubWorker(t, "ref", crashOnDecode("deadbeef")),
+		"other": startStubWorker(t, "other", crashOnDecode("deadbeee")),
+	}
+	set := testCasesSet()
+	set.Types[0].OneWay = map[string]bool{"binary": true}
+	set.Types[0].Cases[0].Expects = map[string]*idl.CaseBytes{"binary": {Bytes: []byte{0xde, 0xad, 0xbe, 0xef}}}
+	rep := newTestReport(set, []string{"ref", "other"})
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5, FullMatrix: true}))
+
+	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
+	assert.Equal(t, report.StatusPass, got["ref"][report.OpSerialize].Status, got["ref"][report.OpSerialize].Detail)
+	assert.Equal(t, report.StatusFail, got["other"][report.OpSerialize].Status, "judged against the case bytes")
+	for _, lang := range []string{"ref", "other"} {
+		assert.Equal(t, []string{report.OpSerialize}, slices.Sorted(maps.Keys(got[lang])), "%s has a serialize round only", lang)
 	}
 }
 

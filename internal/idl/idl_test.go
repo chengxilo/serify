@@ -301,7 +301,19 @@ test T {
 		{`type T = { x: bool }
 test T {
   formats: b(bytes, slow)
-}`, `unknown format flag "slow"`},
+}`, `unknown format flag "slow" (flags: fault, one_way)`},
+		{`format b
+type T = { x: bool }
+test T {
+  formats: b(semantic, one_way)
+}`, "format b is one_way, so its output cannot be decoded to compare by value: write b(bytes, one_way)"},
+		{`format b
+type T = { x: bool }
+test T {
+  formats: b(bytes, one_way)
+  case c
+    reject b { 00 }
+}`, "case c rejects bytes in format b, which is one_way: nothing decodes it"},
 		{`type T = { x: bool }
 test T {
   formats: b(bytes)
@@ -362,4 +374,19 @@ func TestCheck_LengthBoundBeyondMemory(t *testing.T) {
 	require.NoError(t, err)
 	r := s.Lookup("T").Fields[0].Type.Refine
 	assert.True(t, r.ContainsInt(new(big.Int).Lsh(big.NewInt(1), 40)))
+}
+
+func TestParse_OneWayFormat(t *testing.T) {
+	s, err := Parse("t.serify", []byte(`format b
+format root
+type T = { x: bool }
+test T {
+  formats: b(bytes), root(bytes, one_way)
+  case c = { x: true }
+    expect root { 01 }
+}`))
+	require.NoError(t, err)
+	fs := s.TestOf("T").Formats
+	assert.False(t, fs[0].OneWay)
+	assert.True(t, fs[1].OneWay)
 }

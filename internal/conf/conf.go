@@ -176,6 +176,9 @@ type CasesFile struct {
 	// (`fault: true`). A worker that cannot commit the fault does not register
 	// the format, and that skip is harmless, so it does not need declaring.
 	Faults map[string]bool
+	// OneWay holds the formats whose output cannot be read back (`one_way`), a
+	// hash for one: their cases have a serialize round and no deserialize round.
+	OneWay map[string]bool
 }
 
 // CasesSet is a collection of types tested together in one run, sharing a
@@ -326,6 +329,7 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 		Path:     t.Pos.File,
 		Oracles:  map[string]string{},
 		Faults:   map[string]bool{},
+		OneWay:   map[string]bool{},
 		Root:     root,
 		Cases:    cases,
 	}
@@ -334,6 +338,9 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 		cf.Oracles[f.Name] = f.Oracle
 		if f.Fault {
 			cf.Faults[f.Name] = true
+		}
+		if f.OneWay {
+			cf.OneWay[f.Name] = true
 		}
 	}
 	return cf, nil

@@ -39,6 +39,9 @@ type Options struct {
 	// (conf.OracleBytes or conf.OracleSemantic). RunSuite sets it per format
 	// before calling Run.
 	Oracle string
+	// OneWay is whether that format's output cannot be read back (a hash):
+	// RunSuite sets it per format too, and its cases are only serialized.
+	OneWay bool
 }
 
 // RunSuite tests every type in the set against the workers, across each of the
@@ -64,6 +67,7 @@ func RunSuite(
 			}
 			fmtOpts := opts
 			fmtOpts.Oracle = ty.Oracles[format]
+			fmtOpts.OneWay = ty.OneWay[format]
 			// The error is already recorded as ERROR rows, so the other
 			// (type, format) pairs still run.
 			if err := runTypeFormat(ctx, set, ty, format, workers, rep, fmtOpts); err != nil && firstErr == nil {
@@ -93,7 +97,7 @@ func runTypeFormat(
 			sub[lang] = w
 		case errors.As(err, &unsupported):
 			for _, tc := range namespacedCases(ty, format) {
-				for _, op := range rounds(tc) {
+				for _, op := range rounds(tc, ty.OneWay[format]) {
 					rep.Add(report.Result{TestID: tc.Name, Language: lang, Operation: op,
 						Status: report.StatusSkip, Detail: err.Error(), Kinds: unsupported.Kinds})
 				}
@@ -143,22 +147,25 @@ func namespacedCases(ty *conf.CasesFile, format string) []conf.TestCase {
 // format) for one language.
 func markType(rep *report.Report, lang string, ty *conf.CasesFile, format string, status report.Status, reason string) {
 	for _, tc := range namespacedCases(ty, format) {
-		addRounds(rep, tc, lang, status, reason)
+		addRounds(rep, tc, ty.OneWay[format], lang, status, reason)
 	}
 }
 
 // rounds are the operations a case runs: a case that rejects bytes is only
-// decoded.
-func rounds(tc conf.TestCase) []string {
-	if tc.Rejecting() {
+// decoded, and a case in a one-way format only encoded.
+func rounds(tc conf.TestCase, oneWay bool) []string {
+	switch {
+	case tc.Rejecting():
 		return []string{report.OpDeserialize}
+	case oneWay:
+		return []string{report.OpSerialize}
 	}
 	return []string{report.OpSerialize, report.OpDeserialize}
 }
 
 // addRounds records one status for every round of a namespaced case.
-func addRounds(rep *report.Report, tc conf.TestCase, lang string, status report.Status, detail string) {
-	for _, op := range rounds(tc) {
+func addRounds(rep *report.Report, tc conf.TestCase, oneWay bool, lang string, status report.Status, detail string) {
+	for _, op := range rounds(tc, oneWay) {
 		rep.Add(report.Result{TestID: tc.Name, Language: lang, Operation: op, Status: status, Detail: detail})
 	}
 }
@@ -194,7 +201,7 @@ func Run(
 
 	var firstErr error
 	for _, tc := range cases.Cases {
-		langs := withoutCaseGaps(rep, tc, allLangs, opts.Gaps)
+		langs := withoutCaseGaps(rep, tc, opts.OneWay, allLangs, opts.Gaps)
 		_, format, _ := conf.ParseTestID(tc.Name)
 		if tc.Rejecting() {
 			c := &caseRun{runner: r, testID: tc.Name, langs: langs}
@@ -210,7 +217,7 @@ func Run(
 				firstErr = err
 			}
 			for _, lang := range langs {
-				addRounds(rep, tc, lang, report.StatusError, err.Error())
+				addRounds(rep, tc, opts.OneWay, lang, report.StatusError, err.Error())
 			}
 			continue
 		}
@@ -278,6 +285,9 @@ func (c *caseRun) run(ctx context.Context) error {
 		return err
 	}
 	c.judgeSerialized(ctx, hexes)
+	if c.opts.OneWay {
+		return nil
+	}
 	input, ok := hexes[c.refLang]
 	if c.want != nil {
 		input, ok = hex.EncodeToString(c.want.Bytes), true
@@ -609,7 +619,7 @@ func (c *caseRun) warn(lang, op, detail string) {
 // withoutCaseGaps records GAP for every language that declared this case a gap
 // and returns the languages that run it. The reference can declare no gaps
 // (conf.CheckReference), so it is always among them.
-func withoutCaseGaps(rep *report.Report, tc conf.TestCase, langs []string, gaps map[string]conf.Gaps) []string {
+func withoutCaseGaps(rep *report.Report, tc conf.TestCase, oneWay bool, langs []string, gaps map[string]conf.Gaps) []string {
 	typeName, _, caseName := conf.ParseTestID(tc.Name)
 	active := make([]string, 0, len(langs))
 	for _, lang := range langs {
@@ -618,7 +628,7 @@ func withoutCaseGaps(rep *report.Report, tc conf.TestCase, langs []string, gaps 
 			active = append(active, lang)
 			continue
 		}
-		addRounds(rep, tc, lang, report.StatusGap, reason)
+		addRounds(rep, tc, oneWay, lang, report.StatusGap, reason)
 	}
 	return active
 }
