@@ -203,6 +203,42 @@ static void run_kind_tests() {
     }
 }
 
+// The vectors of kinds only some libraries implement: each whose kinds this one
+// implements round-trips.
+static void run_partial_vector_tests() {
+    std::string here = __FILE__;
+    std::ifstream in(here.substr(0, here.rfind('/')) + "/../../vectors/partial/vectors.json");
+    check(in.good(), "partial vectors.json opens");
+    std::stringstream raw;
+    raw << in.rdbuf();
+    int ran = 0;
+    for (auto& v : parse_json(raw.str()).arr) {
+        auto root = parse_schema_node(*v.get("schema"), "");
+        if (!unsupported_kinds(root).empty()) continue;
+        const Json& data = *v.get("data");
+        std::string what = v.get("name")->as_str() + " (partial) round-trips";
+        check(canonical(detail::encode_root(root, detail::decode_root(root, data))) == canonical(data), what.c_str());
+        ran++;
+    }
+    check(ran > 0, "int and bits are implemented, so their vectors run");
+}
+
+// An Int converts to decimal text and to fixed-width bytes, and fails when a
+// value does not fit.
+static void run_int_tests() {
+    for (const char* s : {"0", "-1", "255", "-128",
+                          "115792089237316195423570985008687907853269984665640564039457584007913129639935"}) {
+        check(Int::parse(s).to_string() == s, (std::string("decimal round-trips ") + s).c_str());
+    }
+    check(Int::parse("-1").to_le_bytes(2, true) == std::vector<uint8_t>{0xff, 0xff}, "-1 as two signed bytes");
+    check(Int::parse("-128").to_le_bytes(1, true) == std::vector<uint8_t>{0x80}, "-128 fits one signed byte");
+    bool threw = false;
+    try { Int::parse("128").to_le_bytes(1, true); } catch (const std::runtime_error&) { threw = true; }
+    check(threw, "128 does not fit one signed byte");
+    check(Int::from_le_bytes({0xff, 0xff}, true) == Int::parse("-1"), "signed bytes read back");
+    check(Int::from_le_bytes({0xff, 0xff}, false) == Int::parse("65535"), "unsigned bytes read back");
+}
+
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
 // bare v3 forms fail.
 static void run_tagged_tests() {
@@ -230,6 +266,8 @@ int main() {
         run_vector_tests();
         run_kind_tests();
         run_tagged_tests();
+        run_partial_vector_tests();
+        run_int_tests();
     } catch (const std::exception& e) {
         std::printf("FAIL threw: %s\n", e.what());
         failures++;

@@ -62,6 +62,106 @@ using ListBytes  = std::vector<Bytes>;
 using u128 = unsigned __int128;
 using i128 = __int128;
 
+// An integer of any size, the value of a schema `int`. serify takes no
+// big-integer dependency (docs/spec/idl.md, Decision 6): a codec needs bytes,
+// not arithmetic, so an Int converts to and from fixed-width two's-complement
+// bytes and decimal text, and nothing more.
+class Int {
+public:
+    Int() = default;
+
+    bool negative() const { return neg_; }
+
+    // Parses decimal text, with an optional leading '-'.
+    static Int parse(const std::string& s) {
+        bool neg = !s.empty() && s[0] == '-';
+        std::string digits = neg ? s.substr(1) : s;
+        if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos)
+            throw std::runtime_error("\"" + s + "\" is not a decimal integer");
+        std::vector<uint8_t> mag;
+        for (char d : digits) {
+            uint32_t carry = (uint32_t)(d - '0');
+            for (auto it = mag.rbegin(); it != mag.rend(); ++it) {
+                uint32_t x = (uint32_t)*it * 10 + carry;
+                *it = (uint8_t)x;
+                carry = x >> 8;
+            }
+            for (; carry; carry >>= 8) mag.insert(mag.begin(), (uint8_t)carry);
+        }
+        return Int(neg, std::move(mag));
+    }
+
+    // Writes decimal text.
+    std::string to_string() const {
+        if (mag_.empty()) return "0";
+        std::vector<uint8_t> rest = mag_;
+        std::string digits;
+        while (!rest.empty()) {
+            uint32_t rem = 0;
+            for (auto& b : rest) {
+                uint32_t x = (rem << 8) | b;
+                b = (uint8_t)(x / 10);
+                rem = x % 10;
+            }
+            digits.push_back((char)('0' + rem));
+            size_t first = 0;
+            while (first < rest.size() && rest[first] == 0) first++;
+            rest.erase(rest.begin(), rest.begin() + (long)first);
+        }
+        if (neg_) digits.push_back('-');
+        return std::string(digits.rbegin(), digits.rend());
+    }
+
+    // Reads little-endian bytes; with is_signed, as two's complement.
+    static Int from_le_bytes(const std::vector<uint8_t>& le, bool is_signed) {
+        std::vector<uint8_t> be(le.rbegin(), le.rend());
+        if (is_signed && !be.empty() && (be[0] & 0x80)) return Int(true, negate(be));
+        return Int(false, std::move(be));
+    }
+
+    // Writes exactly width little-endian bytes; with is_signed, as two's
+    // complement. Throws when the value does not fit.
+    std::vector<uint8_t> to_le_bytes(size_t width, bool is_signed) const {
+        auto too_big = [&] {
+            return std::runtime_error(to_string() + " does not fit in " + std::to_string(width) +
+                                      (is_signed ? " signed" : "") + " bytes");
+        };
+        if (neg_ && !is_signed) throw std::runtime_error(to_string() + " is negative, so it has no unsigned bytes");
+        if (mag_.size() > width) throw too_big();
+        std::vector<uint8_t> be(width - mag_.size(), 0);
+        be.insert(be.end(), mag_.begin(), mag_.end());
+        if (neg_) be = negate(be);
+        bool top_set = !be.empty() && (be[0] & 0x80);
+        if (is_signed && top_set != neg_) throw too_big();
+        return std::vector<uint8_t>(be.rbegin(), be.rend());
+    }
+
+    bool operator==(const Int& o) const { return neg_ == o.neg_ && mag_ == o.mag_; }
+    bool operator!=(const Int& o) const { return !(*this == o); }
+
+private:
+    Int(bool neg, std::vector<uint8_t> mag) : mag_(std::move(mag)) {
+        size_t first = 0;
+        while (first < mag_.size() && mag_[first] == 0) first++;
+        mag_.erase(mag_.begin(), mag_.begin() + (long)first);
+        neg_ = neg && !mag_.empty();
+    }
+
+    // Two's-complement negation of a big-endian byte string, at its own width.
+    static std::vector<uint8_t> negate(std::vector<uint8_t> b) {
+        for (auto& x : b) x = (uint8_t)~x;
+        for (auto it = b.rbegin(); it != b.rend(); ++it)
+            if (++*it != 0) break;
+        return b;
+    }
+
+    bool neg_ = false;
+    std::vector<uint8_t> mag_; // big-endian, no leading zero byte; empty for zero
+};
+
+using ListInt  = std::vector<Int>;
+using ListBits = std::vector<std::vector<bool>>;
+
 // A read-only view of bytes owned elsewhere: std::span<const uint8_t> where the
 // standard has it, a pointer and a length otherwise. A model field of this type
 // (or std::string_view) holds a view rather than a copy, which is what a
@@ -156,7 +256,10 @@ using FieldValue = std::variant<
     // A null optional<T> for every T with no std::optional alternative of its
     // own; otherwise an optional<uint32> has nowhere to put "no value".
     std::monostate,                     // null
-    SomePtr                             // optional<optional<T>>, present
+    SomePtr,                            // optional<optional<T>>, present
+    Int,                                // int
+    ListInt,                            // list<int>
+    ListBits                            // list<bits>; a bits is a ListBool
 >;
 
 struct Some {
@@ -712,7 +815,7 @@ static void serify_collect_unsupported(const std::string& t, std::set<std::strin
     static const std::set<std::string> kKinds = {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum",
+        "enum", "sum", "int", "bits",
     };
     size_t open = t.find('<');
     std::string base = open == std::string::npos ? t : t.substr(0, open);
@@ -772,7 +875,7 @@ static bool serify_is_list_elem(const std::string& e) {
     static const std::set<std::string> kElems = {
         "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128",
-        "float32", "float64", "bool", "string", "bytes",
+        "float32", "float64", "bool", "string", "bytes", "int", "bits",
         "struct",
     };
     return kElems.count(e) > 0;
@@ -799,6 +902,22 @@ inline std::string map_value_type(const std::string& t) {
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema);
 static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>& schema);
+
+// bits travel as a string of 0 and 1, and are held as the ListBool a
+// list<bool> is.
+inline ListBool serify_bits_from_str(const std::string& s) {
+    if (s.find_first_not_of("01") != std::string::npos)
+        throw std::runtime_error("bits must be a string of 0 and 1, got \"" + s + "\"");
+    ListBool out;
+    for (char c : s) out.push_back(c == '1');
+    return out;
+}
+
+inline std::string serify_bits_to_str(const ListBool& b) {
+    std::string out;
+    for (bool bit : b) out.push_back(bit ? '1' : '0');
+    return out;
+}
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema) {
     FieldMap fm;
@@ -827,6 +946,8 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
         else if (t=="bool")   fm.set_bool(n,el->as_bool());
         else if (t=="string") fm.set_string(n,el->as_str());
         else if (t=="bytes")  fm.set_bytes(n,from_hex(el->as_str()));
+        else if (t=="int")    fm.set_raw(n, Int::parse(el->as_str()));
+        else if (t=="bits")   fm.set_raw(n, serify_bits_from_str(el->as_str()));
         else if (t=="struct") {
             fm.set_struct(n, std::make_shared<FieldMap>(decode_field_map(*el, sf.fields)));
         }
@@ -874,6 +995,8 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
                 else if (elem=="bool")    SERIFY_PACK_LIST(ListBool, bool)
                 else if (elem=="string")  SERIFY_PACK_LIST(ListString, std::string)
                 else if (elem=="bytes")   SERIFY_PACK_LIST(ListBytes, Bytes)
+                else if (elem=="int")     SERIFY_PACK_LIST(ListInt, Int)
+                else if (elem=="bits")    SERIFY_PACK_LIST(ListBits, ListBool)
                 #undef SERIFY_PACK_LIST
             }
         }
@@ -977,6 +1100,8 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
                 }
                 else if (valType=="bool") m[kv.first]=kv.second.as_bool();
                 else if (valType=="bytes") m[kv.first]=from_hex(kv.second.as_str());
+                else if (valType=="int") m[kv.first]=Int::parse(kv.second.as_str());
+                else if (valType=="bits") m[kv.first]=serify_bits_from_str(kv.second.as_str());
                 else if (valType=="struct")
                     m[kv.first]=std::make_shared<FieldMap>(decode_field_map(kv.second,sf.fields));
                 else m[kv.first]=kv.second.as_str();
@@ -1040,6 +1165,8 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                     auto& bv=std::get<Bytes>(mv);
                     obj.set(mk,Json::str_(to_hex(bv.data(),bv.size())));
                 }
+                else if (valType=="int") obj.set(mk,Json::str_(std::get<Int>(mv).to_string()));
+                else if (valType=="bits") obj.set(mk,Json::str_(serify_bits_to_str(std::get<ListBool>(mv))));
                 else if (valType=="struct") {
                     auto& sp=std::get<StructPtr>(mv);
                     obj.set(mk, sp ? encode_field_map(*sp, sf.fields) : Json::null_());
@@ -1082,6 +1209,8 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
             auto& bv=std::get<Bytes>(v);
             out.set(n,Json::str_(to_hex(bv.data(),bv.size())));
         }
+        else if (t=="int")  out.set(n,Json::str_(std::get<Int>(v).to_string()));
+        else if (t=="bits") out.set(n,Json::str_(serify_bits_to_str(std::get<ListBool>(v))));
         else if (t=="struct") {
             auto& sp=std::get<StructPtr>(v);
             out.set(n, sp ? encode_field_map(*sp, sf.fields) : Json::null_());
@@ -1129,6 +1258,10 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                     auto& xs = std::get<ListBytes>(v);
                     vals.reserve(xs.size());
                     for (auto& x : xs) vals.push_back(FieldValue(x));
+                } else if (elem=="int") {
+                    for (auto& x : std::get<ListInt>(v)) vals.push_back(FieldValue(x));
+                } else if (elem=="bits") {
+                    for (auto& x : std::get<ListBits>(v)) vals.push_back(FieldValue(ListBool(x)));
                 }
                 for (auto& fv : vals) {
                     FieldMap tmp; tmp.set_raw("e", fv);

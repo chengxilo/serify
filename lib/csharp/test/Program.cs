@@ -46,6 +46,22 @@ foreach (var k in kinds.RootElement.EnumerateArray())
     var want = k.GetProperty("unsupported").EnumerateArray().Select(e => e.GetString()!).ToList();
     failures += Report(got.SequenceEqual(want), k.GetProperty("name").GetString()!, got);
 }
+// The vectors of kinds only some libraries implement: each whose kinds this one
+// implements round-trips.
+using var partial = JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(args[0])!, "partial", "vectors.json")));
+var partialRan = 0;
+foreach (var v in partial.RootElement.EnumerateArray())
+{
+    var schema = SchemaField.ParseNode(v.GetProperty("schema"));
+    if (Worker.UnsupportedKinds(schema).Count > 0) continue;
+    var data = v.GetProperty("data");
+    var got = JsonSerializer.Serialize(Worker.EncodeValue(schema, Worker.DecodeValue(schema, data)));
+    failures += Report(JsonNode.DeepEquals(JsonNode.Parse(got), JsonNode.Parse(data.GetRawText())),
+        $"{v.GetProperty("name").GetString()} (partial) round-trips", new[] { got });
+    partialRan++;
+}
+failures += Report(partialRan > 0, "int and bits are implemented, so their vectors run", new[] { "none ran" });
+
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
 // bare v3 forms fail.
 using var taggedDoc = JsonDocument.Parse(

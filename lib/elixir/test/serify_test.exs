@@ -160,4 +160,19 @@ defmodule WorkerLibTest do
     assert %WorkerLib.Variant{tag: "circle", value: 9} = v
     assert WorkerLib.encode_value(schema, v) == %{"circle" => 9}
   end
+
+  # The vectors of kinds only some libraries implement: each whose kinds this one
+  # implements round-trips.
+  test "the partial vectors round-trip" do
+    path = Path.join([__DIR__, "..", "..", "vectors", "partial", "vectors.json"])
+
+    ran =
+      for v <- path |> File.read!() |> Jason.decode!(),
+          schema = WorkerLib.parse_schema_node(v["schema"], ""),
+          WorkerLib.unsupported_kinds(schema) == [] do
+        assert WorkerLib.encode_value(schema, WorkerLib.decode_value(schema, v["data"])) == v["data"], v["name"]
+      end
+
+    assert ran != [], "int and bits are implemented, so their vectors run"
+  end
 end

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import struct
 import sys
 import time
@@ -107,7 +108,7 @@ class Some:
 _SCALARS: tuple[str, ...] = (
     "uint8", "uint16", "uint32", "uint64", "uint128",
     "int8", "int16", "int32", "int64", "int128",
-    "float32", "float64", "bool", "string", "bytes",
+    "float32", "float64", "bool", "string", "bytes", "int", "bits",
 )
 
 # Element types a list may carry: every scalar, plus a nested struct.
@@ -191,6 +192,16 @@ def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any)
         fm.set_string(name, str(v))
     elif typ == "bytes":
         fm.set_bytes(name, bytes.fromhex(v))
+    # int: a decimal string of any size, held as a Python int.
+    elif typ == "int":
+        if not isinstance(v, str) or not re.fullmatch(r"-?[0-9]+", v):
+            raise ValueError(f"int must be a decimal string, got {v!r}")
+        fm._fields[name] = int(v)
+    # bits: a string of 0 and 1, held as the list[bool] a list<bool> is.
+    elif typ == "bits":
+        if not isinstance(v, str) or not re.fullmatch(r"[01]*", v):
+            raise ValueError(f"bits must be a string of 0 and 1, got {v!r}")
+        fm._fields[name] = [c == "1" for c in v]
     elif typ == "struct":
         fm.set_struct(name, decode_field_map(v, sf.get("fields", [])))
     elif typ.startswith("list<"):
@@ -277,7 +288,7 @@ def _split_map_types(typ: str) -> tuple[str, str]:
 _KINDS = frozenset({
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum",
+    "enum", "sum", "int", "bits",
 })
 """Every kind this library implements: the names a schema type string starts with."""
 
@@ -389,8 +400,10 @@ def encode_field_map(fm: FieldMap, schema: _Schema) -> dict[str, Any]:
 def _encode_field(typ: str, sf: dict[str, Any], v: Any) -> Any:
     if typ in ("uint8", "uint16", "uint32", "int8", "int16", "int32", "bool", "string"):
         return v
-    if typ in ("uint64", "uint128", "int64", "int128"):
+    if typ in ("uint64", "uint128", "int64", "int128", "int"):
         return str(v)
+    if typ == "bits":
+        return "".join("1" if b else "0" for b in v)
     if typ == "float32":
         return struct.pack('<f', v).hex()
     if typ == "float64":

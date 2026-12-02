@@ -102,6 +102,23 @@ foreach (json_decode($kindsJson, true, 512, JSON_THROW_ON_ERROR) as $k) {
     check($unsupportedKinds($k['schema']) === $k['unsupported'], $k['name']);
 }
 
+// The vectors of kinds only some libraries implement: each whose kinds this one
+// implements round-trips.
+$partialRan = 0;
+$partialJson = file_get_contents(__DIR__ . '/../../vectors/partial/vectors.json');
+foreach (json_decode($partialJson, false, 512, JSON_THROW_ON_ERROR) as $v) {
+    $schemaArr = json_decode(json_encode($v->schema), true);
+    if ($unsupportedKinds($schemaArr) !== []) {
+        continue;
+    }
+    $data = json_encode($v->data, JSON_THROW_ON_ERROR);
+    $schema = $parseSchema($schemaArr);
+    $out = Worker::encodeValue($schema, Worker::decodeValue($schema, json_decode($data, true)));
+    check(canonicalJson(json_encode($out)) === canonicalJson($data), "partial vector {$v->name} round-trips");
+    $partialRan++;
+}
+check($partialRan > 0, 'int and bits are implemented, so their vectors run');
+
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
 // bare v3 forms fail.
 $tagged = $parseSchema(['type' => 'struct', 'fields' => [

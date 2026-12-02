@@ -266,7 +266,7 @@ class Worker
     private const KINDS = [
         'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
         'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-        'enum', 'sum',
+        'enum', 'sum', 'int', 'bits',
     ];
 
     /**
@@ -444,6 +444,21 @@ class Worker
             case 'bytes':
                 $fm->setBytes($name, hex2bin($v));
                 break;
+            // int: a decimal string of any size, held as that string, as a
+            // 64-bit integer is: a PHP int holds neither.
+            case 'int':
+                if (!is_string($v) || preg_match('/^-?[0-9]+$/', $v) !== 1) {
+                    throw new \InvalidArgumentException('int must be a decimal string, got ' . json_encode($v));
+                }
+                $fm->setRaw($name, $v);
+                break;
+            // bits: a string of 0 and 1, held as the bool array a list<bool> is.
+            case 'bits':
+                if (!is_string($v) || preg_match('/^[01]*$/', $v) !== 1) {
+                    throw new \InvalidArgumentException('bits must be a string of 0 and 1, got ' . json_encode($v));
+                }
+                $fm->setRaw($name, array_map(fn(string $c): bool => $c === '1', $v === '' ? [] : str_split($v)));
+                break;
             case 'struct':
                 $fm->setStruct($name, self::decodeFieldMap((array) $v, $sf['fields']));
                 break;
@@ -525,7 +540,7 @@ class Worker
     private const LIST_ELEMS = [
         'uint8', 'uint16', 'uint32', 'uint64', 'uint128',
         'int8', 'int16', 'int32', 'int64', 'int128',
-        'float32', 'float64', 'bool', 'string', 'bytes',
+        'float32', 'float64', 'bool', 'string', 'bytes', 'int', 'bits',
         'struct',
     ];
 
@@ -639,7 +654,10 @@ class Worker
             case 'uint128':
             case 'int64':
             case 'int128':
+            case 'int':
                 return (string) $v;
+            case 'bits':
+                return implode('', array_map(fn(bool $b): string => $b ? '1' : '0', $v));
             case 'float32':
                 return bin2hex(pack('g', (float) $v));
             case 'float64':
@@ -740,36 +758,29 @@ class Worker
         return ['', trim($inner)];
     }
 
+    /**
+     * Decodes every value through decodeField, so a map supports exactly the
+     * value types a bare field does.
+     */
     private static function decodeMap(string $valType, array $nestedSchema, array $obj): array
     {
+        $valSf = ['name' => 'v', 'type' => $valType, 'fields' => $nestedSchema, 'variants' => [], 'tags' => []];
         $m = [];
         foreach ($obj as $k => $item) {
-            $m[$k] = match ($valType) {
-                'struct' => self::decodeFieldMap((array) $item, $nestedSchema),
-                'uint64', 'uint128' => (string) $item,
-                'int64', 'int128' => (string) $item,
-                'float32' => unpack('g', hex2bin($item))[1],
-                'float64' => unpack('e', hex2bin($item))[1],
-                'bytes' => hex2bin($item),
-                default => $item,
-            };
+            $tmp = new FieldMap();
+            self::decodeField($tmp, $valSf, $item);
+            $m[$k] = $tmp->raw()['v'];
         }
         return $m;
     }
 
     private static function encodeMap(string $valType, array $nestedSchema, array $m): object
     {
+        $valSf = ['name' => 'v', 'type' => $valType, 'fields' => $nestedSchema, 'variants' => [], 'tags' => []];
         ksort($m);
         $out = [];
         foreach ($m as $k => $item) {
-            $out[$k] = match ($valType) {
-                'struct' => self::encodeFieldMap($item, $nestedSchema),
-                'uint64', 'uint128', 'int64', 'int128' => (string) $item,
-                'float32' => bin2hex(pack('g', (float) $item)),
-                'float64' => bin2hex(pack('e', (float) $item)),
-                'bytes' => bin2hex((string) $item),
-                default => $item,
-            };
+            $out[$k] = self::encodeField($valSf, $item);
         }
         // Cast so an empty map JSON-encodes as {}, not [] (a PHP array cannot
         // tell the two apart).
