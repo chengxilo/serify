@@ -25,6 +25,7 @@ defmodule Worker do
         }
       },
       "ledger" => binary(LedgerEntry),
+      "stake" => binary(Stake),
       "order" => binary(OrderRecord),
       "signals" => binary(SignalCapture),
       "telemetry" => binary(TelemetryFrame),

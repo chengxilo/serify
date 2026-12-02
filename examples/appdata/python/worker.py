@@ -21,6 +21,7 @@ sys.path.insert(0, _lib_dir)
 
 from customer import CustomerRecord  # noqa: E402  (imports serify, so it follows the path setup)
 from ledger import LedgerEntry  # noqa: E402
+from stake import Stake  # noqa: E402
 from notification import NotificationRecord  # noqa: E402
 from order import OrderRecord  # noqa: E402
 from serify import Format, Type, run_suite  # noqa: E402
@@ -41,6 +42,7 @@ if __name__ == '__main__':
             "json": Format(CustomerRecord.to_json, CustomerRecord.from_json),
         }),
         "ledger": _binary(LedgerEntry),
+        "stake": _binary(Stake),
         "order": _binary(OrderRecord),
         "signals": _binary(SignalCapture),
         "notification": _binary(NotificationRecord),

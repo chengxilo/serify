@@ -1,6 +1,6 @@
 # SSZ as the first stage-2 suite (assessment)
 
-**Status: `int` and `bits` are built (Go, Rust, Java and Node), and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer, Snappy and the root format below are not built.** Decision 9 in [idl.md](idl.md) names SSZ,
+**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer, Snappy and the root format below are not built.** Decision 9 in [idl.md](idl.md) names SSZ,
 Ethereum's consensus serialization, as the first suite to drive stage 2. This
 page lists what serify needs before it can run the consensus clients' shared
 `ssz_static` vectors, and what it would add once it can.
@@ -25,11 +25,11 @@ LFS. `ssz_generic` adds invalid encodings, which `ssz_static` leaves out.
 | SSZ | serify | Status |
 |---|---|---|
 | `uint8` … `uint128`, `boolean` | the same scalars | stage 1 |
-| `uint256` | `int[0..2^256-1]` | stage 2c (`int`), in Go, Rust, Java and Node |
+| `uint256` | `int[0..2^256-1]` | stage 2c (`int`) |
 | `Container` | record | stage 1 |
 | `Vector[T, N]`, `List[T, N]` | `list<T>[N]`, `list<T>[..N]` | stage 1 |
 | `ByteVector[N]`, `ByteList[N]` | `bytes[N]`, `bytes[..N]` | stage 1 |
-| `Bitvector[N]`, `Bitlist[N]` | `bits[N]`, `bits[..N]` | stage 2c (`bits`), in Go, Rust, Java and Node |
+| `Bitvector[N]`, `Bitlist[N]` | `bits[N]`, `bits[..N]` | stage 2c (`bits`) |
 | `Union` | sum | stage 1, rarely used by the consensus types |
 
 Nothing in the consensus types is recursive, and no map appears, so stage 2c's
