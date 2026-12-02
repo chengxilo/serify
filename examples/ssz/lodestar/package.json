@@ -1,0 +1,16 @@
+{
+  "name": "ssz-lodestar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@chengxilo/serify": "file:../../../lib/node",
+    "@lodestar/params": "^2.0.0",
+    "@lodestar/types": "^2.0.0",
+    "@chainsafe/ssz": "^1.9.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "@types/node": "^20.0.0"
+  }
+}

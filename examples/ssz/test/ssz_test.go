@@ -38,12 +38,14 @@ func TestSSZImported(t *testing.T) {
 	})
 }
 
-// TestSSZLighthouse runs Lighthouse's own SSZ crates through a vector of every
-// phase0 type, alone: none of the example's hand-written workers has them all.
-func TestSSZLighthouse(t *testing.T) {
+// TestSSZClients runs two consensus clients' own SSZ code, Lighthouse's crates
+// and Lodestar's types, through a vector of every phase0 type. The example's
+// hand-written workers stay out: none has every type.
+func TestSSZClients(t *testing.T) {
+	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
 	cases := importFixtures(t)
 	runSuite(t, cases, lang.Rust, map[string]string{
-		lang.Rust: filepath.Join(testutil.RepoRoot(), "examples", "ssz", "lighthouse"),
+		lang.Rust: filepath.Join(dir, "lighthouse"), lang.Node: filepath.Join(dir, "lodestar"),
 	})
 }
 
