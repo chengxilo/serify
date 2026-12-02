@@ -1767,7 +1767,7 @@ impl Default for Suite {
 #[cfg(feature = "worker")]
 /// The protocol revision this library speaks. The runner requires an exact
 /// match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION: u32 = 5;
+const PROTOCOL_VERSION: u32 = 3;
 
 // --- audit helpers ----------------------------------------------------------
 
@@ -2419,7 +2419,7 @@ mod tests {
         assert!(decode_value(&color, &json!("green")).is_err());
     }
 
-    /// An option travels as the sum none | some(T); the bare v3 forms fail.
+    /// An option travels as the sum none | some(T); the bare forms fail.
     #[test]
     fn option_is_tagged() {
         let schema = vec![sf("o", "optional<uint64>")];

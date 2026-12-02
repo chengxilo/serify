@@ -256,7 +256,7 @@ static void run_int_tests() {
 }
 
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
-// bare v3 forms fail.
+// bare forms fail.
 static void run_tagged_tests() {
     auto root = parse_schema_node(parse_json(
         R"({"type":"struct","fields":[{"name":"o","type":"optional<uint64>"},{"name":"e","type":"enum<red,green>"}]})"), "");

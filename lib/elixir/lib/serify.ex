@@ -21,7 +21,7 @@ defmodule WorkerLib do
 
   # The protocol revision this library speaks. The runner requires an exact
   # match and refuses to start a worker reporting anything else.
-  @protocol_version 5
+  @protocol_version 3
 
   # A BEAM float is always finite: arithmetic that would yield NaN or ±Inf
   # raises, and `<<f::float>>` will not match their bit patterns.

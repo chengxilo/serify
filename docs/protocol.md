@@ -40,7 +40,7 @@ bind at all. Workers must not treat ping as a reason to change bound state.
 {
   "op": "ping",
   "status": "OK",
-  "protocol_version": 5,
+  "protocol_version": 3,
   "domains": { "float64": "[finite]" }
 }
 ```
@@ -66,13 +66,13 @@ so it reports `[finite]` for each float type.
 
 ### Protocol version
 
-`protocol_version` is a single integer, currently **5**, incremented on every
+`protocol_version` is a single integer, currently **3**, incremented on every
 breaking change to the messages in this document. The runner requires an **exact
 match** and refuses to start a worker that reports anything else:
 
 ```
 Error: start rust worker: ping rust worker: protocol version mismatch:
-  worker library speaks 4, this serify needs 5 — rebuild the worker
+  worker library speaks 2, this serify needs 3 — rebuild the worker
   against the current library
 ```
 

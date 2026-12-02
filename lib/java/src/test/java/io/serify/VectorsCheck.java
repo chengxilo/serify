@@ -81,7 +81,7 @@ public final class VectorsCheck {
                 Integer.toHexString(WorkerLib.Half.float16Bits(65520f)));
 
         // An option travels as the sum none | some(T) and an enum as {arm: null};
-        // the bare v3 forms fail.
+        // the bare forms fail.
         var tagged = WorkerLib.parseSchemaNode(mapper.readTree(
                 "{\"type\":\"struct\",\"fields\":[{\"name\":\"o\",\"type\":\"optional<uint64>\"},"
                 + "{\"name\":\"e\",\"type\":\"enum<red,green>\"}]}"), "");

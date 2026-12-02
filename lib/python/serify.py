@@ -116,7 +116,7 @@ _LIST_ELEMS: frozenset[str] = frozenset((*_SCALARS, "struct"))
 
 # The protocol revision this library speaks. The runner requires an exact
 # match and refuses to start a worker reporting anything else.
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 3
 
 
 def _find_schema_variant(sf: dict[str, Any], tag: str) -> dict[str, Any]:

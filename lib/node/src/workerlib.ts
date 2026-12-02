@@ -709,7 +709,7 @@ type ModelProbedDeser = ((data: Buffer) => FieldMap) & {
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION = 5;
+const PROTOCOL_VERSION = 3;
 
 // --- Serify decorators (requires experimentalDecorators, no reflect-metadata) ---
 

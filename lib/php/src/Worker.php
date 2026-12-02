@@ -50,7 +50,7 @@ class Worker
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private const PROTOCOL_VERSION = 5;
+    private const PROTOCOL_VERSION = 3;
 
     /** Single-type worker: handles whatever type/format the runner asks for. */
     public static function run(callable $serialize, callable $deserialize): void

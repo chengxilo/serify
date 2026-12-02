@@ -1533,7 +1533,7 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-static const int PROTOCOL_VERSION = 5;
+static const int PROTOCOL_VERSION = 3;
 
 // Audit helpers. They live in `detail`, not `serify`: detect_zero_copy_cpp
 // mutates its buffer argument in place with no synchronization, which is safe

@@ -64,7 +64,7 @@ foreach (var v in partial.RootElement.EnumerateArray())
 failures += Report(partialRan > 0, "int and bits are implemented, so their vectors run", new[] { "none ran" });
 
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the
-// bare v3 forms fail.
+// bare forms fail.
 using var taggedDoc = JsonDocument.Parse(
     """{"type":"struct","fields":[{"name":"o","type":"optional<uint64>"},{"name":"e","type":"enum<red,green>"}]}""");
 var tagged = SchemaField.ParseNode(taggedDoc.RootElement);

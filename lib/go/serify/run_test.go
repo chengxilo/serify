@@ -323,7 +323,7 @@ func TestRun_SumUnderTest_Converter(t *testing.T) {
 	roundTrip(t, suite, bindLine("shape", shapeSchema), `{"empty":null}`)
 }
 
-// An option and an enum travel tagged; the bare forms of v3 are errors.
+// An option and an enum travel tagged; their bare forms are errors.
 func TestRun_TaggedOptionAndEnum(t *testing.T) {
 	schema := `{"type":"struct","fields":[{"name":"o","type":"optional<uint64>"},{"name":"e","type":"enum<red,green>"}]}`
 	suite := Suite{Types: map[string]Type{"t": {Formats: map[string]Format{"binary": {

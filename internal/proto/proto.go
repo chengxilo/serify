@@ -51,7 +51,7 @@ const (
 // ProtocolVersion is the wire revision this runner speaks. Workers report theirs
 // in the ping response and the two must match exactly; there is no version range
 // to negotiate. Bump it on any breaking change to the messages below.
-const ProtocolVersion = 5
+const ProtocolVersion = 3
 
 // PingRequest is the startup health check. It names no type and carries no
 // schema: it only asks whether the worker is up and which protocol it speaks.

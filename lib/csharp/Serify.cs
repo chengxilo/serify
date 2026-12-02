@@ -355,7 +355,7 @@ public static class Worker
     /// The protocol revision this library speaks. The runner requires an exact
     /// match and refuses to start a worker reporting anything else.
     /// </summary>
-    private const int ProtocolVersion = 5;
+    private const int ProtocolVersion = 3;
 
     /// <summary>
     /// Every kind this library implements: the names a schema type string starts with.

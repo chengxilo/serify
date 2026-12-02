@@ -122,7 +122,7 @@ defmodule WorkerLibTest do
   end
 
   # An option travels as the sum none | some(T) and an enum as {arm: null}; the
-  # bare v3 forms fail.
+  # bare forms fail.
   test "options and enums travel tagged" do
     schema =
       WorkerLib.parse_schema_fields([

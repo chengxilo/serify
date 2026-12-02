@@ -496,8 +496,8 @@ resolve it:
    separately in the summary, never as PASS.
 
 Gaps blocks, domains and the check against them are **implemented**: each
-library reports its domains as refinements of the scalars it cannot hold whole
-(protocol v5), and only Elixir's restricts anything. Converters do not exist
+library reports its domains as refinements of the scalars it cannot hold whole,
+and only Elixir's restricts anything. Converters do not exist
 yet, so neither do their domains. Each
 entry needs a reason and must name a type, format, direction or case the suite
 has, or a kind one of its tested types holds, or the run stops at load. A
@@ -569,17 +569,18 @@ formats:
 |---|---|---|
 | 1 — **implemented** | records, sums, aliases, `option`, `list`, `list<T>[n]`, `map` with text-like keys, fixed-width integers, `float32`/`float64`, `bool`, `string`, `bytes`, every refinement but `nfc` | the runner only; refinements constrain case data |
 | 1, deferred | `{}` (once each library is confirmed to accept an empty schema), `never`, tuples, `nfc` (it needs a Unicode normalization dependency) | the runner only; built when a suite needs one |
-| 2a (protocol v3) — **implemented** | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
-| 2b (protocol v4) — **implemented** | the breaking wire changes: `option` (`{"none": null}`, `{"some": x}`) and payload-free sums (`{"arm": null}`) as tagged values, and the type under test as the bind schema itself, with no `value:` field around a sum | all nine libraries at once, each change small; nested options followed in all nine, each library holding an option of an option's present value in a `Some` wrapper so that some(none) stays apart from none |
-| 2c — **implemented** in all nine, worker domains in `ping` included (protocol v5) | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | a kind needs no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first. Domains in `ping` were a bump (v5), in all nine libraries at once |
+| 2a — **implemented** | a worker answers a bind whose schema holds a kind it does not implement by naming that kind, and the runner reports it as a failure or a declared gap, never as a silent skip | all nine libraries at once, each change small |
+| 2b — **implemented** | the breaking wire changes: `option` (`{"none": null}`, `{"some": x}`) and payload-free sums (`{"arm": null}`) as tagged values, and the type under test as the bind schema itself, with no `value:` field around a sum | all nine libraries at once, each change small; nested options followed in all nine, each library holding an option of an option's present value in a `Some` wrapper so that some(none) stays apart from none |
+| 2c — **implemented** in all nine, worker domains in `ping` included | one kind at a time, each when a suite needs it: `int` and `bits` first (for SSZ), then recursion (named definitions in the bind schema), any map key (pairs on the wire), `set`, `bag`, `omap`, `float16`, `bfloat16`, worker domains in `ping` | a kind needs no version bump after 2a: a library that lags reports the kind it lacks; Go and Rust first. Domains in `ping` changed the wire, in all nine libraries at once |
 | 3 | the [Prelude](#prelude): `Instant`, `Duration`, `Date`, `TimeOfDay`, `LocalDateTime`, `OffsetDateTime`, `Decimal`, `ScaledDecimal`, `Dyn`; their invariants and text forms in the loader; a converter hook in the seven libraries without one | stage 2; then each type's converters, built per library when a suite needs that type |
 | 4 | `open` records and sums, field defaults, generics | designed together with schema evolution |
 
 A construct is built when a suite needs it. Stage 2 is the expensive one, so it
-is split: protocol versions must match exactly, which makes a single v3 that one
-library adopts before the others impossible. 2a lets every later kind arrive
-without a version bump, and 2b takes the breaking wire changes while serify has
-no users to break. Stages 3 and 4 are specified here so that the syntax leaves
+is split: protocol versions must match exactly, so a wire change cannot reach one
+library before the others. 2a lets every later kind arrive without a wire
+change, and 2b takes the breaking wire changes while serify has no users to
+break. All of stage 2 rides one protocol version, 3, the first after the
+released 2. Stages 3 and 4 are specified here so that the syntax leaves
 room for them, not because they are scheduled.
 
 ## Decisions
@@ -600,7 +601,7 @@ room for them, not because they are scheduled.
    where a nested option needs the outer some made explicit (`some(null)` is
    some(none)). Always writing `none` / `some(x)` was rejected: it wraps every
    present value of the common case to serve the rare one. The wire's tagged
-   form (protocol v4: `{"none": null}`, `{"some": x}`) is a separate matter and
+   form (`{"none": null}`, `{"some": x}`) is a separate matter and
    does not change this.
 8. Every map is written `{ key: value }`, its keys read as values of the key
    type, so `{ { x: 0, y: 0 }: "origin" }` needs no other form. (This replaced
