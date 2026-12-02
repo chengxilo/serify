@@ -336,14 +336,15 @@ defmodule WorkerLib do
       type:     Map.fetch!(f, "type"),
       fields:   parse_schema_fields(Map.get(f, "fields", [])),
       variants: parse_schema_variants(Map.get(f, "variants", [])),
-      tags:     Map.get(f, "tags", %{})
+      tags:     Map.get(f, "tags", %{}),
+      key:      if(f["key"], do: parse_schema_node(f["key"], "k"))
     }
   end
 
   # Every kind this library implements: the names a schema type string starts with.
   @kinds MapSet.new(~w(uint8 uint16 uint32 uint64 uint128 int8 int16 int32 int64 int128
                        float32 float64 bool string bytes struct optional list array map enum sum
-                       int bits float16 bfloat16))
+                       int bits float16 bfloat16 set bag omap))
 
   @doc """
   Every kind in the schema this library does not implement, sorted. An unknown
@@ -355,7 +356,8 @@ defmodule WorkerLib do
 
   defp field_kinds(sf) do
     payloads = for %{payload: p} when p != nil <- sf.variants, do: p
-    type_kinds(sf.type) ++ Enum.flat_map(sf.fields ++ payloads, &field_kinds/1)
+    keys = if sf[:key], do: [sf.key], else: []
+    type_kinds(sf.type) ++ Enum.flat_map(sf.fields ++ payloads ++ keys, &field_kinds/1)
   end
 
   defp type_kinds(type) do
@@ -432,6 +434,19 @@ defmodule WorkerLib do
     end)
   end
 
+  # An omap, or a map whose key no JSON object can carry, travels as [key,
+  # value] entries and is held as a list of {key, value} tuples, in order.
+  defp decode_field(%{key: key_sf} = sf, v) when not is_nil(key_sf) do
+    val_sf = entry_value_schema(sf)
+
+    Enum.map(v, fn
+      [k, x] -> {decode_field(key_sf, k), decode_field(val_sf, x)}
+      other -> raise ArgumentError, "an entry is a [key, value] pair, got #{inspect(other)}"
+    end)
+  end
+  # Held as the list it travels as; the order is the runner's to ignore.
+  defp decode_field(%{type: "set<" <> rest} = sf, v), do: decode_field(%{sf | type: "list<" <> rest}, v)
+  defp decode_field(%{type: "bag<" <> rest} = sf, v), do: decode_field(%{sf | type: "list<" <> rest}, v)
   defp decode_field(%{type: "uint8"},  v), do: trunc(v)
   defp decode_field(%{type: "uint16"}, v), do: trunc(v)
   defp decode_field(%{type: "uint32"}, v), do: trunc(v)
@@ -548,8 +563,14 @@ defmodule WorkerLib do
     {elem |> Enum.join(",") |> String.trim(), count |> hd() |> String.trim() |> String.to_integer()}
   end
 
+  defp entry_value_schema(sf) do
+    {_key_type, val_type} = split_map_types(sf.type)
+    %{type: val_type, fields: sf.fields, variants: [], key: nil}
+  end
+
   defp split_map_types(typ) do
-    inner = String.trim_leading(typ, "map<") |> String.trim_trailing(">")
+    [_base, rest] = String.split(typ, "<", parts: 2)
+    inner = String.replace_suffix(rest, ">", "")
     {key_type, val_type} = split_on_comma(inner, 0, 0)
     {String.trim(key_type), String.trim(val_type)}
   end
@@ -590,6 +611,12 @@ defmodule WorkerLib do
     end)
   end
 
+  defp encode_field(%{key: key_sf} = sf, v) when not is_nil(key_sf) do
+    val_sf = entry_value_schema(sf)
+    Enum.map(v, fn {k, x} -> [encode_field(key_sf, k), encode_field(val_sf, x)] end)
+  end
+  defp encode_field(%{type: "set<" <> rest} = sf, v), do: encode_field(%{sf | type: "list<" <> rest}, v)
+  defp encode_field(%{type: "bag<" <> rest} = sf, v), do: encode_field(%{sf | type: "list<" <> rest}, v)
   defp encode_field(%{type: t}, v) when t in ["uint8","uint16","uint32","int8","int16","int32"], do: v
   defp encode_field(%{type: t}, v) when t in ["uint64","uint128","int64","int128"], do: Integer.to_string(v)
   # The wire format is the IEEE bits as little-endian hex; encode the packed

@@ -226,6 +226,11 @@ def _decode_field(fm: FieldMap, name: str, typ: str, sf: dict[str, Any], v: Any)
         fm.set_struct(name, decode_field_map(v, sf.get("fields", [])))
     elif typ.startswith("list<"):
         fm._fields[name] = _decode_list(typ[5:-1], sf.get("fields", []), v)
+    # Held as the list it travels as; the order is the runner's to ignore.
+    elif typ.startswith(("set<", "bag<")):
+        fm._fields[name] = _decode_list(typ[4:-1], sf.get("fields", []), v)
+    elif sf.get("key"):
+        fm._fields[name] = _decode_entries(sf, v)
     elif typ.startswith("optional<"):
         elem_type = typ[9:-1]
         tag, v = _single_tag(v)
@@ -293,9 +298,35 @@ def _split_array_type(typ: str) -> tuple[str, int]:
     return elem.strip(), int(count.strip())
 
 
+def _entry_schemas(sf: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The schemas of an entry's key and value, named "k" and "v"."""
+    _, val_type = _split_map_types(sf["type"])
+    return {**sf["key"], "name": "k"}, {"name": "v", "type": val_type, "fields": sf.get("fields", [])}
+
+
+def _decode_entries(sf: dict[str, Any], v: Any) -> "list[tuple[Any, Any]]":
+    """An omap, or a map whose key no JSON object can carry, travels as
+    [key, value] entries and is held as a list of (key, value) pairs, in order."""
+    key_sf, val_sf = _entry_schemas(sf)
+    out = []
+    for i, pair in enumerate(v):
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError(f"[{i}]: an entry is a [key, value] pair, got {pair!r}")
+        tmp = FieldMap()
+        _decode_field(tmp, "k", key_sf["type"], key_sf, pair[0])
+        _decode_field(tmp, "v", val_sf["type"], val_sf, pair[1])
+        out.append((tmp._fields["k"], tmp._fields["v"]))
+    return out
+
+
+def _encode_entries(sf: dict[str, Any], v: Any) -> "list[list[Any]]":
+    key_sf, val_sf = _entry_schemas(sf)
+    return [[_encode_field(key_sf["type"], key_sf, k), _encode_field(val_sf["type"], val_sf, x)] for k, x in v]
+
+
 def _split_map_types(typ: str) -> tuple[str, str]:
-    """Return (key_type, val_type) from 'map<string,uint32>'."""
-    inner = typ[4:-1]  # strip "map<" and ">"
+    """Return (key_type, val_type) from 'map<string,uint32>' or 'omap<…>'."""
+    inner = typ[typ.index("<") + 1:-1]
     depth = 0
     for i, ch in enumerate(inner):
         if ch in ("<", "["): depth += 1
@@ -308,7 +339,7 @@ def _split_map_types(typ: str) -> tuple[str, str]:
 _KINDS = frozenset({
     "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
     "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-    "enum", "sum", "int", "bits", "float16", "bfloat16",
+    "enum", "sum", "int", "bits", "float16", "bfloat16", "set", "bag", "omap",
 })
 """Every kind this library implements: the names a schema type string starts with."""
 
@@ -352,6 +383,8 @@ def _unsupported_kinds(schema: dict[str, Any]) -> list[str]:
         for v in sf.get("variants") or []:
             if v.get("payload"):
                 field(v["payload"])
+        if sf.get("key"):
+            field(sf["key"])
 
     field(schema)
     return sorted(missing)
@@ -438,6 +471,10 @@ def _encode_field(typ: str, sf: dict[str, Any], v: Any) -> Any:
         return encode_field_map(v, sf.get("fields", []))
     if typ.startswith("list<"):
         return _encode_list(typ[5:-1], sf.get("fields", []), v)
+    if typ.startswith(("set<", "bag<")):
+        return _encode_list(typ[4:-1], sf.get("fields", []), v)
+    if sf.get("key"):
+        return _encode_entries(sf, v)
     if typ.startswith("optional<"):
         elem_type = typ[9:-1]
         if v is None:

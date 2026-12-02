@@ -125,6 +125,8 @@ export interface SchemaField {
   fields?: SchemaField[];
   variants?: SchemaVariant[];
   tags?: Record<string, string>;
+  /** The key's own schema, for a map or an omap that travels as [key, value] entries. */
+  key?: SchemaField;
 }
 
 /** One arm of a sum: a tag and its payload schema (null for a unit variant). */
@@ -146,6 +148,7 @@ export function parseSchemaNode(f: unknown, name = ''): SchemaField {
     fields:   parseSchemaFields((o['fields'] as unknown[]) || []),
     variants: parseSchemaVariants((o['variants'] as unknown[]) || []),
     tags:     (o['tags'] as Record<string, string>) || {},
+    key:      o['key'] ? parseSchemaNode(o['key']) : undefined,
   };
 }
 
@@ -164,7 +167,7 @@ function parseSchemaVariants(arr: unknown[]): SchemaVariant[] {
 const KINDS = new Set([
   'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
   'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-  'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16',
+  'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16', 'set', 'bag', 'omap',
 ]);
 
 /** Splits on every comma not nested inside <> or []. */
@@ -200,6 +203,7 @@ export function unsupportedKinds(schema: SchemaField): string[] {
     typ(sf.type);
     for (const f of sf.fields ?? []) field(f);
     for (const v of sf.variants ?? []) if (v.payload) field(v.payload);
+    if (sf.key) field(sf.key);
   };
   field(schema);
   return [...missing].sort();
@@ -360,6 +364,12 @@ function decodeField(fm: FieldMap, sf: SchemaField, v: unknown): void {
     decodeList(fm, sf, elem, v as unknown[]);
     return;
   }
+  // Held as the list it travels as; the order is the runner's to ignore.
+  if (typ.startsWith('set<') || typ.startsWith('bag<')) {
+    decodeList(fm, sf, typ.slice(4, -1), v as unknown[]);
+    return;
+  }
+  if (sf.key) { fm._fields.set(name, decodeEntries(sf, v)); return; }
   if (typ.startsWith('optional<')) {
     const elem = typ.slice(9, -1);
     decodeOptional(fm, sf, elem, v);
@@ -411,8 +421,36 @@ function decodeSum(fm: FieldMap, sf: SchemaField, v: unknown): void {
   fm.setVariant(sf.name, tag, inner._fields.get(sv.payload.name));
 }
 
+/** The schemas of an entry's key and value, named "k" and "v". */
+function entrySchemas(sf: SchemaField): [SchemaField, SchemaField] {
+  const [, valType] = splitMapTypes(sf.type);
+  return [{ ...sf.key!, name: 'k' }, { name: 'v', type: valType, fields: sf.fields }];
+}
+
+/**
+ * An omap, or a map whose key no JSON object can carry, travels as [key, value]
+ * entries and is held as an array of [key, value] pairs, in order.
+ */
+function decodeEntries(sf: SchemaField, v: unknown): Array<[unknown, unknown]> {
+  const [keySf, valSf] = entrySchemas(sf);
+  return (v as unknown[]).map((pair, i) => {
+    if (!Array.isArray(pair) || pair.length !== 2) {
+      throw new Error(`[${i}]: an entry is a [key, value] pair, got ${JSON.stringify(pair)}`);
+    }
+    const tmp = new FieldMap();
+    decodeField(tmp, keySf, pair[0]);
+    decodeField(tmp, valSf, pair[1]);
+    return [tmp._fields.get('k'), tmp._fields.get('v')];
+  });
+}
+
+function encodeEntries(sf: SchemaField, v: unknown): unknown[] {
+  const [keySf, valSf] = entrySchemas(sf);
+  return (v as Array<[unknown, unknown]>).map(([k, x]) => [encodeField(keySf, k), encodeField(valSf, x)]);
+}
+
 function splitMapTypes(typ: string): [string, string] {
-  const inner = typ.slice(4, -1);
+  const inner = typ.slice(typ.indexOf('<') + 1, -1);
   let depth = 0;
   for (let i = 0; i < inner.length; i++) {
     if (inner[i] === '<' || inner[i] === '[') depth++;
@@ -551,6 +589,8 @@ function encodeField(sf: SchemaField, v: unknown): unknown {
     const elem = typ.slice(5, -1);
     return encodeList(sf, elem, v as unknown[]);
   }
+  if (typ.startsWith('set<') || typ.startsWith('bag<')) return encodeList(sf, typ.slice(4, -1), v as unknown[]);
+  if (sf.key) return encodeEntries(sf, v);
   if (typ.startsWith('optional<')) {
     const elem = typ.slice(9, -1);
     return encodeOptional(sf, elem, v);
