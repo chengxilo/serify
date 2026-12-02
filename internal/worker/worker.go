@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/proto"
 )
 
@@ -58,6 +59,9 @@ func (e *UnsupportedKindsError) Error() string {
 type Worker struct {
 	Language string
 	Dir      string
+	// Domains is what the worker's library reported in ping it can hold of
+	// each scalar type it cannot hold whole.
+	Domains conf.Domains
 
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
@@ -174,6 +178,18 @@ func (w *Worker) ping(ctx context.Context, timeoutSec int) error {
 		return fmt.Errorf("protocol version mismatch: worker library speaks %d, "+
 			"this serify needs %d — rebuild the worker against the appropriate library",
 			*resp.ProtocolVersion, proto.ProtocolVersion)
+	}
+	if resp.Domains == nil {
+		return errors.New("worker reported no domains in its ping response; " +
+			"a library that holds every value of every type reports {}")
+	}
+	w.Domains = make(conf.Domains, len(resp.Domains))
+	for scalar, src := range resp.Domains {
+		r, err := idl.ParseDomain(scalar, src)
+		if err != nil {
+			return fmt.Errorf("ping: domain of %s %q: %w", scalar, src, err)
+		}
+		w.Domains[scalar] = r
 	}
 	return nil
 }

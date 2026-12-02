@@ -115,19 +115,15 @@ func TestCLI_Gaps(t *testing.T) {
 		assert.Contains(t, out, "GAP: 6")
 	})
 
-	// A case gap keeps the case away from the worker entirely, in every format
-	// it would otherwise run.
-	t.Run("case gap is never sent", func(t *testing.T) {
-		out, code, grid := run(t, coverageSuite(t,
-			gapsBlock(coverageSkipper, pythonGaps+"  case Audit.basic: \"not sent\"\n")))
-		require.Equal(t, 0, code, "serify exit = %d\n%s", code, out)
-		for _, format := range []string{"clean", "mutating", "unstable"} {
-			id := "audit/" + format + "/basic"
-			testutil.AssertCell(t, grid, id, coverageSkipper, report.OpSerialize, report.StatusGap, ptr("not sent"))
-			assertNoAuditRow(t, grid, id, coverageSkipper)
-		}
-		testutil.AssertCell(t, grid, "audit_model/clean/basic", coverageSkipper,
-			report.OpSerialize, report.StatusPass, nil)
+	// A case gap is for a value the language cannot hold, so one whose values
+	// python's library holds stops the run before any case is sent. That a case
+	// gap keeps its case away from the worker is covered by appdata, where
+	// Elixir's floats cannot hold NaN or infinity.
+	t.Run("case gap for a held value stops the run", func(t *testing.T) {
+		out, code := testutil.RunSerify(t, c.runArgs(lang.Go, coverageSuite(t,
+			gapsBlock(coverageSkipper, pythonGaps+"  case Audit.basic: \"not sent\"\n")), "--audit")...)
+		require.Equal(t, 1, code, "serify exit = %d, want 1 (the case gap is stale)\n%s", code, out)
+		assert.Contains(t, out, "gaps python: case Audit.basic: python holds every value of this case")
 	})
 
 	// A format that exists only to inject a fault may be skipped by a language

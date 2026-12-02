@@ -1533,7 +1533,7 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-static const int PROTOCOL_VERSION = 4;
+static const int PROTOCOL_VERSION = 5;
 
 // Audit helpers. They live in `detail`, not `serify`: detect_zero_copy_cpp
 // mutates its buffer argument in place with no synchronization, which is safe
@@ -1820,6 +1820,7 @@ inline void run_suite(const SuiteMap& suite) {
             r.set("op", Json::str_("ping"));
             r.set("status", Json::str_("OK"));
             r.set("protocol_version", Json::num_(PROTOCOL_VERSION));
+            r.set("domains", Json::obj_()); // a C++ value holds every value of every type
             emit(r);
         }
         else if (op == "bind") {

@@ -218,7 +218,7 @@ public final class WorkerLib {
      * The protocol revision this library speaks. The runner requires an exact
      * match and refuses to start a worker reporting anything else.
      */
-    private static final int PROTOCOL_VERSION = 4;
+    private static final int PROTOCOL_VERSION = 5;
 
     // Audit helpers. They stay private: detectZeroCopy mutates its buffer
     // argument in place with no synchronization, which is safe only because the
@@ -577,6 +577,7 @@ public final class WorkerLib {
                         resp.put("op", "ping");
                         resp.put("status", "OK");
                         resp.put("protocol_version", PROTOCOL_VERSION);
+                        resp.putObject("domains");
                         out.println(mapper.writeValueAsString(resp));
                         out.flush();
                     }

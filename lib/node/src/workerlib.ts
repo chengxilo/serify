@@ -709,7 +709,7 @@ type ModelProbedDeser = ((data: Buffer) => FieldMap) & {
 
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
-const PROTOCOL_VERSION = 4;
+const PROTOCOL_VERSION = 5;
 
 // --- Serify decorators (requires experimentalDecorators, no reflect-metadata) ---
 
@@ -1158,7 +1158,8 @@ export function runSuite(
       case 'ping':
         // Health check: report liveness and the protocol revision this
         // library speaks. Binds nothing.
-        emit({ op: 'ping', status: 'OK', protocol_version: PROTOCOL_VERSION });
+        // Every 64/128-bit integer is a bigint, so nothing is out of reach.
+        emit({ op: 'ping', status: 'OK', protocol_version: PROTOCOL_VERSION, domains: {} });
         break;
 
       case 'bind': {

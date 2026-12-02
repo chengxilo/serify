@@ -116,7 +116,7 @@ _LIST_ELEMS: frozenset[str] = frozenset((*_SCALARS, "struct"))
 
 # The protocol revision this library speaks. The runner requires an exact
 # match and refuses to start a worker reporting anything else.
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 
 
 def _find_schema_variant(sf: dict[str, Any], tag: str) -> dict[str, Any]:
@@ -1224,7 +1224,7 @@ def _run_loop(
         msg_id: str = msg.get("id", "")
 
         if op == "ping":
-            _emit({"op": "ping", "status": "OK", "protocol_version": PROTOCOL_VERSION})
+            _emit({"op": "ping", "status": "OK", "protocol_version": PROTOCOL_VERSION, "domains": {}})
 
         elif op == "bind":
             schema = msg["schema"]

@@ -782,6 +782,13 @@ A worker's library that lacks a kind says so when it is bound to a type holding
 it, before any case runs, and every case of that type is a skip that a `kind`
 gap (or a gap for the type) must declare.
 
+A `case` gap is for a value the language cannot hold. Each worker's library
+reports, when it starts, its **domain** for each scalar it cannot hold whole (a
+BEAM float: `float64[finite]`), and before any case runs serify checks every
+case value against every worker's domain. A value outside one stops the run,
+naming the case, the field and the language, unless its case is declared a gap
+for that language; a `case` gap whose values the language can hold stops it too.
+
 A worker that is expected to fail some tests lists them in a `known_failures`
 block; each becomes XFAIL, and one that passes after all becomes XPASS:
 

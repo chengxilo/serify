@@ -53,6 +53,9 @@ func RunSuite(
 	rep *report.Report,
 	opts Options,
 ) error {
+	if err := CheckDomains(set, workers, opts.Gaps); err != nil {
+		return err
+	}
 	var firstErr error
 	for _, ty := range set.Types {
 		for _, format := range ty.Formats {
