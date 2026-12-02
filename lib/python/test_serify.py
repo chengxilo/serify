@@ -159,6 +159,25 @@ def test_vectors():
         assert encode_value(v["schema"], root) == v["data"], f"{v['name']} did not round-trip"
 
 
+def test_partial_vectors():
+    """The vectors of kinds only some libraries implement: each whose kinds this
+    one implements round-trips."""
+    import json
+    import pathlib
+
+    from serify import _unsupported_kinds
+
+    path = pathlib.Path(__file__).parent.parent / "vectors" / "partial" / "vectors.json"
+    ran = 0
+    for v in json.loads(path.read_text(encoding="utf-8")):
+        if _unsupported_kinds(v["schema"]):
+            continue
+        root = decode_value(v["schema"], v["data"])
+        assert encode_value(v["schema"], root) == v["data"], f"{v['name']} did not round-trip"
+        ran += 1
+    assert ran > 0, "int and bits are implemented, so their vectors run"
+
+
 def test_unsupported_kinds():
     """Each vector's schema is one the library implements, and kinds.json names
     what it must report missing."""

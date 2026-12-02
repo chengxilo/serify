@@ -342,7 +342,8 @@ defmodule WorkerLib do
 
   # Every kind this library implements: the names a schema type string starts with.
   @kinds MapSet.new(~w(uint8 uint16 uint32 uint64 uint128 int8 int16 int32 int64 int128
-                       float32 float64 bool string bytes struct optional list array map enum sum))
+                       float32 float64 bool string bytes struct optional list array map enum sum
+                       int bits))
 
   @doc """
   Every kind in the schema this library does not implement, sorted. An unknown
@@ -450,6 +451,18 @@ defmodule WorkerLib do
   defp decode_field(%{type: "bool"},   v), do: v
   defp decode_field(%{type: "string"}, v), do: v
   defp decode_field(%{type: "bytes"},  v), do: Base.decode16!(v, case: :mixed)
+  # int: a decimal string of any size, held as a BEAM integer.
+  defp decode_field(%{type: "int"}, v) do
+    if is_binary(v) and Regex.match?(~r/\A-?[0-9]+\z/, v),
+      do: String.to_integer(v),
+      else: raise(ArgumentError, "int must be a decimal string, got #{inspect(v)}")
+  end
+  # bits: a string of 0 and 1, held as the list of booleans a list<bool> is.
+  defp decode_field(%{type: "bits"}, v) do
+    if is_binary(v) and Regex.match?(~r/\A[01]*\z/, v),
+      do: for(<<c <- v>>, do: c == ?1),
+      else: raise(ArgumentError, "bits must be a string of 0 and 1, got #{inspect(v)}")
+  end
   defp decode_field(%{type: "struct", fields: nested_schema}, v) do
     decode_field_map(v, nested_schema)
   end
@@ -510,26 +523,12 @@ defmodule WorkerLib do
     end
   end
 
+  # Every value goes through decode_field, so a map supports exactly the value
+  # types a bare field does.
   defp decode_field(%{type: "map<" <> rest} = sf, v) do
     {_key_type, val_type} = split_map_types("map<#{rest}")
-    nested = Map.get(sf, :fields, [])
-    Map.new(v, fn {k, item} ->
-      {k,
-        cond do
-          val_type == "struct" -> decode_field_map(item, nested)
-          val_type in ["uint64", "uint128"] -> String.to_integer(item)
-          val_type in ["int64", "int128"] -> String.to_integer(item)
-          val_type == "float32" ->
-            <<f::little-float-32>> = Base.decode16!(item, case: :mixed); f
-          val_type == "float64" ->
-            <<d::little-float-64>> = Base.decode16!(item, case: :mixed); d
-          val_type == "bytes" -> Base.decode16!(item, case: :mixed)
-          val_type == "bool" -> item
-          val_type == "string" -> item
-          true -> item
-        end
-      }
-    end)
+    val_sf = %{type: val_type, fields: Map.get(sf, :fields, []), variants: []}
+    Map.new(v, fn {k, item} -> {k, decode_field(val_sf, item)} end)
   end
   defp decode_field(_sf, v), do: v
 
@@ -577,6 +576,8 @@ defmodule WorkerLib do
   defp encode_field(%{type: "bool"},   v), do: v
   defp encode_field(%{type: "string"}, v), do: v
   defp encode_field(%{type: "bytes"},  v), do: Base.encode16(v, case: :lower)
+  defp encode_field(%{type: "int"},    v), do: Integer.to_string(v)
+  defp encode_field(%{type: "bits"},   v), do: for(b <- v, into: "", do: if(b, do: "1", else: "0"))
   defp encode_field(%{type: "struct", fields: nested_schema}, v) do
     encode_field_map(v, nested_schema)
   end
@@ -612,22 +613,8 @@ defmodule WorkerLib do
 
   defp encode_field(%{type: "map<" <> rest} = sf, v) do
     {_key_type, val_type} = split_map_types("map<#{rest}")
-    nested = Map.get(sf, :fields, [])
-    v
-    |> Enum.sort_by(fn {k, _} -> k end)
-    |> Map.new(fn {k, item} ->
-      encoded = cond do
-        val_type == "struct" -> encode_field_map(item, nested)
-        val_type in ["uint64", "uint128", "int64", "int128"] -> Integer.to_string(item)
-        val_type == "float32" ->
-          Base.encode16(<<item::little-float-32>>, case: :lower)
-        val_type == "float64" ->
-          Base.encode16(<<item::little-float-64>>, case: :lower)
-        val_type == "bytes" -> Base.encode16(item, case: :lower)
-        true -> item
-      end
-      {k, encoded}
-    end)
+    val_sf = %{type: val_type, fields: Map.get(sf, :fields, []), variants: []}
+    v |> Enum.sort_by(fn {k, _} -> k end) |> Map.new(fn {k, item} -> {k, encode_field(val_sf, item)} end)
   end
   defp encode_field(_sf, v), do: v
 

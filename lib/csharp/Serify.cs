@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
@@ -353,7 +354,7 @@ public static class Worker
     {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum",
+        "enum", "sum", "int", "bits",
     };
 
     /// <summary>
@@ -881,6 +882,24 @@ public static class Worker
             case "bool":   fm.SetBool(name, el.GetBoolean()); break;
             case "string": fm.SetString(name, el.GetString()!); break;
             case "bytes":  fm.SetBytes(name, Convert.FromHexString(el.GetString()!)); break;
+            // int: a decimal string of any size, held as a BigInteger.
+            case "int":
+            {
+                var text = el.ValueKind == JsonValueKind.String ? el.GetString()! : "";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(text, "^-?[0-9]+$"))
+                    throw new InvalidOperationException($"int must be a decimal string, got {el.GetRawText()}");
+                fm.Fields[name] = BigInteger.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+                break;
+            }
+            // bits: a string of 0 and 1, held as the bool[] a list<bool> is.
+            case "bits":
+            {
+                var text = el.ValueKind == JsonValueKind.String ? el.GetString()! : "-";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(text, "^[01]*$"))
+                    throw new InvalidOperationException($"bits must be a string of 0 and 1, got {el.GetRawText()}");
+                fm.Fields[name] = text.Select(c => c == '1').ToArray();
+                break;
+            }
             case "struct":
                 fm.SetStruct(name, DecodeFieldMap(el, sf.Fields));
                 break;
@@ -957,7 +976,7 @@ public static class Worker
     {
         "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128",
-        "float32", "float64", "bool", "string", "bytes",
+        "float32", "float64", "bool", "string", "bytes", "int", "bits",
         "struct",
     };
 
@@ -1001,6 +1020,8 @@ public static class Worker
             "string"  => vals.Cast<string>().ToArray(),
             "bytes"   => vals.Cast<byte[]>().ToArray(),
             "struct"  => vals.Cast<FieldMap>().ToArray(),
+            "int"     => vals.Cast<BigInteger>().ToArray(),
+            "bits"    => vals.Cast<bool[]>().ToArray(),
             _ => throw new InvalidOperationException($"unsupported list element type \"{elem}\""),
         };
     }
@@ -1074,6 +1095,8 @@ public static class Worker
             "bool" => v,
             "string" => v,
             "bytes" => Convert.ToHexString((byte[])v!).ToLowerInvariant(),
+            "int" => ((BigInteger)v!).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "bits" => new string(((bool[])v!).Select(b => b ? '1' : '0').ToArray()),
             "struct" => EncodeFieldMap((FieldMap)v!, sf.Fields),
             _ when type.StartsWith("list<")    => EncodeList(sf, type[5..^1], v),
             _ when type.StartsWith("optional<") => EncodeOptional(sf, type[9..^1], v),
@@ -1166,59 +1189,33 @@ public static class Worker
         return ("", inner.Trim());
     }
 
+    /// <summary>
+    /// Decodes every value through DecodeField, so a map supports exactly the
+    /// value types a bare field does.
+    /// </summary>
     private static Dictionary<string, object?> DecodeMap(string valType,
         IReadOnlyList<SchemaField> nestedSchema, JsonElement el)
     {
+        var valSf = new SchemaField("v", valType, nestedSchema);
         var m = new Dictionary<string, object?>();
         foreach (var kv in el.EnumerateObject())
         {
-            m[kv.Name] = valType switch
-            {
-                "struct" => DecodeFieldMap(kv.Value, nestedSchema),
-                "uint8"  => kv.Value.GetByte(),
-                "uint16" => kv.Value.GetUInt16(),
-                "uint32" => kv.Value.GetUInt32(),
-                "uint64"  => ulong.Parse(kv.Value.GetString()!),
-                "uint128" => UInt128.Parse(kv.Value.GetString()!),
-                "int8"  => kv.Value.GetSByte(),
-                "int16" => kv.Value.GetInt16(),
-                "int32" => kv.Value.GetInt32(),
-                "int64"  => long.Parse(kv.Value.GetString()!),
-                "int128" => Int128.Parse(kv.Value.GetString()!),
-                "float32" => BinaryPrimitives.ReadSingleLittleEndian(
-                    Convert.FromHexString(kv.Value.GetString()!)),
-                "float64" => BinaryPrimitives.ReadDoubleLittleEndian(
-                    Convert.FromHexString(kv.Value.GetString()!)),
-                "bytes" => Convert.FromHexString(kv.Value.GetString()!),
-                "bool" => kv.Value.GetBoolean(),
-                "string" => kv.Value.GetString(),
-                _ => (object?)kv.Value,
-            };
+            var tmp = new FieldMap();
+            DecodeField(tmp, valSf, kv.Value);
+            m[kv.Name] = tmp.Fields["v"];
         }
         return m;
     }
 
+    /// <summary>Inverse of DecodeMap: every value goes back out through EncodeField.</summary>
     private static Dictionary<string, object?> EncodeMap(string valType,
         IReadOnlyList<SchemaField> nestedSchema, object? v)
     {
+        var valSf = new SchemaField("v", valType, nestedSchema);
         var src = (Dictionary<string, object?>)v!;
         var out_ = new Dictionary<string, object?>();
-        foreach (var k in src.Keys.OrderBy(k => k))
-        {
-            var item = src[k];
-            out_[k] = valType switch
-            {
-                "struct" => EncodeFieldMap((FieldMap)item!, nestedSchema),
-                "uint64"  => ((ulong)item!).ToString(),
-                "uint128" => ((UInt128)item!).ToString(),
-                "int64"  => ((long)item!).ToString(),
-                "int128" => ((Int128)item!).ToString(),
-                "float32" => EncodeF32((float)item!),
-                "float64" => EncodeF64((double)item!),
-                "bytes" => Convert.ToHexString((byte[])item!).ToLowerInvariant(),
-                _ => item,
-            };
-        }
+        foreach (var k in src.Keys.OrderBy(k => k, StringComparer.Ordinal))
+            out_[k] = EncodeField(valSf, src[k]);
         return out_;
     }
 
