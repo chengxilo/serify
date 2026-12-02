@@ -485,9 +485,9 @@ The canonical type names used in the `type` field of schema entries:
 | Compound | `optional<T>`, `list<T>`, `array<T,N>`, `map<K,V>`, `struct`, `set<T>`, `bag<T>`, `omap<K,V>` |
 | Recursion | `ref<Name>`: a recursive type's use inside its own definition, which the bind message's `definitions` hold |
 
-Go and Rust implement every kind above. Java and Node implement `int` and
-`bits` beyond the stage-1 kinds, and the other libraries the stage-1 kinds
-alone; each answers a bind holding any other kind `UNSUPPORTED`.
+Go and Rust implement every kind above. The other libraries implement `int` and
+`bits` beyond the stage-1 kinds, and answer a bind holding any other kind
+`UNSUPPORTED`.
 | Enum | `enum<a,b,c>` — self-describing variant list; the variant name travels as a string, and a worker can derive an ordinal for its byte layout from the declared order |
 | Sum | `sum<a, b: T, c: U>` — a tagged union: a value is *exactly one* variant, its tag plus a typed payload |
 

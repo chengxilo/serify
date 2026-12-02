@@ -14,6 +14,7 @@
 
 #include "customer.hpp"
 #include "ledger.hpp"
+#include "stake.hpp"
 #include "notification.hpp"
 #include "order.hpp"
 #include "signals.hpp"
@@ -26,6 +27,7 @@ int main() {
     // unmarshal below are the model's own functions, unwrapped.
     SuiteMap suite;
     suite["ledger"]["binary"] = model_format<LedgerEntry>(ledger_marshal, ledger_unmarshal);
+    suite["stake"]["binary"] = model_format<Stake>(stake_marshal, stake_unmarshal);
     suite["customer"]["binary"] =
         model_format<CustomerRecord>(customer_marshal, customer_unmarshal);
     suite["customer"]["json"] =

@@ -26,6 +26,7 @@ require_once __DIR__ . '/../../../lib/php/src/SerifyModelHelper.php';
 require_once __DIR__ . '/wire.php';
 require_once __DIR__ . '/customer.php';
 require_once __DIR__ . '/ledger.php';
+require_once __DIR__ . '/stake.php';
 require_once __DIR__ . '/notification.php';
 require_once __DIR__ . '/order.php';
 require_once __DIR__ . '/signals.php';
@@ -55,6 +56,7 @@ Worker::runSuite([
         'json'   => [fn(CustomerRecord $c): string => $c->toJson(), CustomerRecord::fromJson(...)],
     ]),
     'ledger'       => binary(LedgerEntry::class),
+    'stake'        => binary(Stake::class),
     'order'        => binary(OrderRecord::class),
     'signals'      => binary(SignalCapture::class),
     'notification' => binary(NotificationRecord::class),

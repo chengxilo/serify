@@ -33,6 +33,10 @@ internal static class Program
             {
                 ["binary"] = (e => e.Marshal(), LedgerEntry.Unmarshal),
             }),
+            ["stake"] = TypeEntry.Model<Stake>(new()
+            {
+                ["binary"] = (s => s.Marshal(), Stake.Unmarshal),
+            }),
             ["signals"] = TypeEntry.Model<SignalCapture>(new()
             {
                 ["binary"] = (c => c.Marshal(), SignalCapture.Unmarshal),

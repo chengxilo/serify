@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A validator's stake, shaped like an SSZ container. Exists to cover `int` and
-// `bits`, which only the Go, Rust, Java and Node libraries implement so far: the other
-// workers do not register Stake, and declare that in their gaps blocks in
-// .serify.
+// `bits`: a uint256 and a signed 256-bit integer, a Bitlist and a Bitvector.
 //
 // Binary layout, little-endian:
 //
