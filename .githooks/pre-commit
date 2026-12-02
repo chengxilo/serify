@@ -7,7 +7,7 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-addlicense -c "Chengxi Luo" .
+addlicense -c "Chengxi Luo" -ignore 'internal/sszimport/testdata/**' .
 
 if ! git diff --quiet; then
 	echo "pre-commit: unstaged changes; git add or git stash them first" >&2

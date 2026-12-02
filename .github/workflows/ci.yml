@@ -65,7 +65,7 @@ jobs:
         with:
           version: v2.15.0
       - name: License headers
-        run: go run github.com/google/addlicense@v1.2.0 -check -c "Chengxi Luo" .
+        run: go run github.com/google/addlicense@v1.2.0 -check -c "Chengxi Luo" -ignore 'internal/sszimport/testdata/**' .
 
   test-python:
     runs-on: ubuntu-latest
