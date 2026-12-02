@@ -67,6 +67,7 @@ agreement by hand.
 - [Audit mode](#audit-mode)
   - [A worked example](#a-worked-example)
 - [`serify validate`](#serify-validate)
+- [`serify import ssz`](#serify-import-ssz)
 - [Protocol](#protocol)
 - [Local CI](#local-ci)
 
@@ -918,6 +919,25 @@ serify validate --cases examples/appdata/cases examples/appdata/go   # also dete
 Checks a suite without running workers: its `.serify` declarations (names, refinements, what the protocol can carry), every test's formats, every case's value against its type and refinements, and its gaps and known failures. Useful as a pre-commit check.
 
 Positional arguments are **worker directories**, exactly as in `serify run`; the case directory is named with `--cases`. Passing a case directory positionally is rejected with a message pointing at the flag.
+
+## `serify import ssz`
+
+Writes a suite from Ethereum's consensus specs and the `ssz_static` vectors of
+[consensus-spec-tests](https://github.com/ethereum/consensus-spec-tests), for one
+preset and fork:
+
+```bash
+serify import ssz --specs consensus-specs \
+  --tests consensus-spec-tests/tests/minimal/phase0/ssz_static \
+  --preset minimal --fork phase0 --reference go --out cases
+```
+
+The types come from the specs' `class X(Container)` definitions, with each custom
+type and preset constant resolved (`List[Validator, VALIDATOR_REGISTRY_LIMIT]` →
+`list<Validator>[..1099511627776]`). Each vector becomes a case: its
+`value.yaml` the value, its `serialized.ssz_snappy`, decompressed, the bytes the
+`ssz` format must produce. `--type` (repeatable) imports only the types named and
+what they use. All of phase0 under the minimal preset is 27 types and 3,321 cases.
 
 ## Protocol
 

@@ -1,6 +1,6 @@
 # SSZ as the first stage-2 suite (assessment)
 
-**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer, Snappy and the root format below are not built.** Decision 9 in [idl.md](idl.md) names SSZ,
+**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement. The root format below is not built.** Decision 9 in [idl.md](idl.md) names SSZ,
 Ethereum's consensus serialization, as the first suite to drive stage 2. This
 page lists what serify needs before it can run the consensus clients' shared
 `ssz_static` vectors, and what it would add once it can.
@@ -39,11 +39,12 @@ pair.
 
 ## What else is missing
 
-1. **Expected bytes** ([expected-bytes.md](expected-bytes.md)). The vectors are
-   ground truth, not a reference worker's output: every client is checked
-   against `serialized.ssz_snappy`. The runner also needs Snappy block
-   decompression, one Go dependency.
-2. **An importer**, in two halves:
+1. **Expected bytes** ([expected-bytes.md](expected-bytes.md)), built. The
+   vectors are ground truth, not a reference worker's output: every client is
+   checked against `serialized.ssz_snappy`. The importer decompresses it (a
+   Snappy block decoder of its own, no dependency) and writes the bytes as hex,
+   so the runner never sees Snappy.
+2. **An importer**, built, in two halves:
    - the types, from the consensus specs' Python class definitions
      (`class Checkpoint(Container): epoch: Epoch …`) to `.serify`, with each
      alias (`Epoch = uint64`) and preset constant resolved;
@@ -53,9 +54,12 @@ pair.
      does not yet accept, and a bitlist is hex with its delimiter bit, where
      serify writes `bits` as a string of `0` and `1`.
 
-   The cases run to thousands per fork. Reading the vector directory directly,
-   rather than generating `.serify` text from it, is worth weighing when the importer is
-   built.
+   The cases run to thousands per fork. The importer writes `.serify` text
+   rather than having the runner read the vector directory: a suite stays
+   `.serify` files only, and phase0's 3,321 cases (29 MB, most of it
+   `BeaconState`) load in under two seconds. A List limit is part of the type
+   (it fixes the Merkle depth), so a length bound may now be as large as
+   2^64-1: the validator registry is limited to 2^40.
 3. **The root as a format.** `hash_tree_root` is not an encoding to round-trip,
    but serify treats a format as an opaque function, so a serialize-only format
    `ssz_root`, whose output is the 32-byte root and whose expected bytes come
@@ -87,9 +91,9 @@ pass.
 1. Stage 2a, so a library that lacks `int` or `bits` says so (implemented).
 2. `int` and `bits` in the runner, the IDL and the Go library, then Rust, Java,
    Node.
-3. Expected bytes, with Snappy.
+3. Expected bytes, with Snappy (built).
 4. The type importer, then the case importer, for the `minimal` preset of one
-   fork.
+   fork (built: phase0; a later fork reads its earlier forks' specs too, untried).
 5. `ssz_root` as a serialize-only format.
 
 Sources: the `ssz_static` format description in `ethereum/consensus-specs`
