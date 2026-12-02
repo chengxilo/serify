@@ -4,6 +4,7 @@
 package sszimport
 
 import (
+	"encoding/hex"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -189,6 +190,8 @@ func TestImport(t *testing.T) {
 	want, err := unsnappy(raw)
 	require.NoError(t, err)
 	assert.Equal(t, want, maxCase.Expects["ssz"].Bytes)
+	assert.Equal(t, "48a7484da13b8377a85a90380b898c9891c709fcb8a6b1704d25c9dc47c9caa6", hex.EncodeToString(maxCase.Expects["ssz_root"].Bytes))
+	assert.True(t, att.OneWay["ssz_root"])
 
 	text, err := os.ReadFile(filepath.Join(out, ".serify"))
 	require.NoError(t, err)

@@ -763,6 +763,11 @@ value. That is mandatory too, and for
 the same reason: it decides whether a disagreement between two workers is a
 failure or is allowed wire freedom, which is not something to leave implicit.
 
+A format whose output cannot be read back, such as a hash, is marked
+`one_way`: `ssz_root(bytes, one_way)`. Its cases are only serialized, against
+the reference's bytes or the case's `expect` block, so a worker registers only a
+serializer for it.
+
 Each worker is re-bound once per format and its cases run again under that
 format, so a single run compares every language for each format. A worker that
 doesn't implement a type or format reports it as skipped, and that **fails the
@@ -936,8 +941,10 @@ The types come from the specs' `class X(Container)` definitions, with each custo
 type and preset constant resolved (`List[Validator, VALIDATOR_REGISTRY_LIMIT]` →
 `list<Validator>[..1099511627776]`). Each vector becomes a case: its
 `value.yaml` the value, its `serialized.ssz_snappy`, decompressed, the bytes the
-`ssz` format must produce. `--type` (repeatable) imports only the types named and
-what they use. All of phase0 under the minimal preset is 27 types and 3,321 cases.
+`ssz` format must produce, and its `roots.yaml` the bytes of the one-way
+`ssz_root` format, its `hash_tree_root`. `--type` (repeatable) imports only the
+types named and what they use. All of phase0 under the minimal preset is 27
+types and 3,321 cases.
 
 ## Protocol
 

@@ -16,3 +16,4 @@ path = "src/main.rs"
 
 [dependencies]
 serify = { path = "../../../lib/rust/serify" }
+sha2 = "0.10"

@@ -18,9 +18,11 @@ also has bytes every decoder must reject.
 go run ./cmd/serify run --cases examples/ssz/cases examples/ssz/go examples/ssz/rust
 ```
 
-The Go and Rust workers implement the types. They also pass the consensus
-clients' own `ssz_static` vectors for `Checkpoint` and `Attestation`, which
-[`serify import ssz`](../../README.md#serify-import-ssz) turns into a suite:
+The Go and Rust workers implement the types, and `hash_tree_root` for
+`Checkpoint` and `Attestation` as the one-way `ssz_root` format. They pass the
+consensus clients' own `ssz_static` vectors for those two, encoding, decoding
+and root, which [`serify import ssz`](../../README.md#serify-import-ssz) turns
+into a suite:
 
 ```bash
 go run ./cmd/serify import ssz --specs <consensus-specs> \
@@ -29,6 +31,3 @@ go run ./cmd/serify import ssz --specs <consensus-specs> \
   --reference go --out /tmp/ssz-cases
 go run ./cmd/serify run --cases /tmp/ssz-cases examples/ssz/go examples/ssz/rust
 ```
-
-`hash_tree_root` as a format is the next step
-([docs/spec/ssz.md](../../docs/spec/ssz.md)).

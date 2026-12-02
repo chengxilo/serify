@@ -32,7 +32,8 @@ type Options struct {
 
 // Import writes a suite to o.Out: its .serify declares the types under test and
 // every type they use, and one file per type holds its cases, each a vector's
-// value and, as the bytes the ssz format must produce, its serialization.
+// value with, as the bytes the ssz format must produce, its serialization and,
+// as those the one-way ssz_root format must, its hash_tree_root.
 func Import(o Options) error {
 	spec, err := LoadSpec(o.SpecsDir, o.Preset, o.Fork)
 	if err != nil {
@@ -65,7 +66,7 @@ func Import(o Options) error {
 	if o.Reference != "" {
 		fmt.Fprintf(&suite, "suite { reference: %s }\n", o.Reference)
 	}
-	suite.WriteString("format ssz\n\n" + decls)
+	suite.WriteString("format ssz\nformat ssz_root\n\n" + decls)
 	if err := os.WriteFile(filepath.Join(o.Out, idl.SuiteFile), []byte(suite.String()), 0o644); err != nil {
 		return err
 	}
@@ -169,7 +170,7 @@ func (s *Spec) testBlock(dir, typeName string) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "test %s {\n  formats: ssz(bytes)\n", typeName)
+	fmt.Fprintf(&b, "test %s {\n  formats: ssz(bytes), ssz_root(bytes, one_way)\n", typeName)
 	for _, h := range handlers {
 		cases, err := subdirs(filepath.Join(dir, h))
 		if err != nil {
@@ -205,19 +206,49 @@ func (s *Spec) writeCase(b *strings.Builder, dir, typeName, caseName string) err
 	if err != nil {
 		return fmt.Errorf("serialized.ssz_snappy: %w", err)
 	}
+	root, err := readRoot(filepath.Join(dir, "roots.yaml"))
+	if err != nil {
+		return err
+	}
 	var value strings.Builder
 	if err := s.writeContainer(&value, typeName, doc.Content[0]); err != nil {
 		return fmt.Errorf("value.yaml: %w", err)
 	}
-	fmt.Fprintf(b, "\n  case %s = %s\n    expect ssz {\n", caseName, value.String())
-	digits := hex.EncodeToString(serialized)
+	fmt.Fprintf(b, "\n  case %s = %s\n", caseName, value.String())
+	writeExpect(b, "ssz", serialized)
+	writeExpect(b, "ssz_root", root)
+	return nil
+}
+
+func writeExpect(b *strings.Builder, format string, bytes []byte) {
+	b.WriteString("    expect " + format + " {\n")
+	digits := hex.EncodeToString(bytes)
 	for len(digits) > 0 {
 		line := digits[:min(64, len(digits))]
 		digits = digits[len(line):]
 		b.WriteString("      " + line + "\n")
 	}
 	b.WriteString("    }\n")
-	return nil
+}
+
+// readRoot reads a vector's hash_tree_root, a 32-byte hex string.
+func readRoot(path string) ([]byte, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var roots struct {
+		Root string `yaml:"root"`
+	}
+	if err := yaml.Unmarshal(text, &roots); err != nil {
+		return nil, fmt.Errorf("roots.yaml: %w", err)
+	}
+	digits, ok := strings.CutPrefix(roots.Root, "0x")
+	root, err := hex.DecodeString(digits)
+	if !ok || err != nil || len(root) != 32 {
+		return nil, fmt.Errorf("roots.yaml: root %q is not 32 bytes of 0x-prefixed hex", roots.Root)
+	}
+	return root, nil
 }
 
 // subdirs lists dir's subdirectories in natural order: case_2 before case_10.
