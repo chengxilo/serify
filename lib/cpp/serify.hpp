@@ -357,6 +357,9 @@ public:
     ListF32     get_list_f32(const std::string& k) const { return get<ListF32>(k); }
     ListF64     get_list_f64(const std::string& k) const { return get<ListF64>(k); }
     ListBool    get_list_bool(const std::string& k) const { return get<ListBool>(k); }
+    Int         get_int(const std::string& k) const { return get<Int>(k); }
+    // A bits is held as the ListBool a list<bool> is.
+    ListBool    get_bits(const std::string& k) const { return get<ListBool>(k); }
     ListBytes   get_list_bytes(const std::string& k) const { return get<ListBytes>(k); }
     std::optional<std::string> get_optional_string(const std::string& k) const {
         return get<std::optional<std::string>>(k);
@@ -402,6 +405,8 @@ public:
     void set_list_f32(const std::string& k, ListF32 v) { _f[k] = std::move(v); }
     void set_list_f64(const std::string& k, ListF64 v) { _f[k] = std::move(v); }
     void set_list_bool(const std::string& k, ListBool v) { _f[k] = std::move(v); }
+    void set_int(const std::string& k, Int v) { _f[k] = std::move(v); }
+    void set_bits(const std::string& k, ListBool v) { _f[k] = std::move(v); }
     void set_list_bytes(const std::string& k, ListBytes v) { _f[k] = std::move(v); }
     void set_optional_string(const std::string& k, std::optional<std::string> v) { _f[k] = std::move(v); }
     void set_struct(const std::string& k, StructPtr v) { _f[k] = std::move(v); }
