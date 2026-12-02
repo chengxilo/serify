@@ -266,7 +266,7 @@ class Worker
     private const KINDS = [
         'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'int8', 'int16', 'int32', 'int64', 'int128',
         'float32', 'float64', 'bool', 'string', 'bytes', 'struct', 'optional', 'list', 'array', 'map',
-        'enum', 'sum', 'int', 'bits',
+        'enum', 'sum', 'int', 'bits', 'float16', 'bfloat16',
     ];
 
     /**
@@ -356,6 +356,81 @@ class Worker
         throw new \RuntimeException("unknown variant \"$tag\"");
     }
 
+    // ── 16-bit floats ────────────────────────────────────────────────────
+    //
+    // A float16 is rounded by hand, the way the Go and Rust libraries do it; a
+    // bfloat16 is a float32's top 16 bits.
+
+    private static function halfBits($v): int
+    {
+        $b = is_string($v) ? hex2bin($v) : false;
+        if ($b === false || strlen($b) !== 2) {
+            throw new \InvalidArgumentException('expected 2 bytes of hex, got ' . json_encode($v));
+        }
+        return unpack('v', $b)[1];
+    }
+
+    /** $x rounded to the nearest float16, ties to even; a NaN is made quiet. */
+    public static function float16Bits(float $x): int
+    {
+        $b = unpack('P', pack('e', $x))[1];
+        $sign = (($b >> 63) & 1) << 15;
+        $exp = ($b >> 52) & 0x7ff;
+        $mant = $b & 0xFFFFFFFFFFFFF;
+        $inf = $sign | 0x7c00;
+        if ($exp === 0x7ff) {
+            return $mant === 0 ? $inf : $inf | ($mant >> 42) | 0x200;
+        }
+        if ($exp === 0) {
+            return $sign;
+        }
+        $m = $mant | (1 << 52);
+        $e = $exp - 1023 + 15;
+        if ($e <= 0) {
+            return $sign | self::roundShift($m, 42 + (1 - $e));
+        }
+        $r = self::roundShift($m, 42);
+        if ($r === 1 << 11) {
+            $r >>= 1;
+            $e++;
+        }
+        return $e >= 31 ? $inf : $sign | ($e << 10) | ($r & 0x3ff);
+    }
+
+    /** The value a float16 holds, exactly. */
+    public static function float16Value(int $bits): float
+    {
+        $e = ($bits >> 10) & 0x1f;
+        $m = $bits & 0x3ff;
+        if ($e === 31) {
+            $x = $m === 0 ? INF : unpack('e', pack('P', (0x7ff << 52) | ($m << 42)))[1];
+        } else {
+            $x = $e === 0 ? $m * 2 ** -24 : ($m | 0x400) * 2.0 ** ($e - 25);
+        }
+        return ($bits & 0x8000) !== 0 ? -$x : $x;
+    }
+
+    /** $x rounded to the nearest bfloat16, ties to even; a NaN is made quiet. */
+    public static function bfloat16Bits(float $x): int
+    {
+        $bits = unpack('V', pack('g', $x))[1];
+        if (($bits & 0x7fffffff) > 0x7f800000) {
+            return ($bits >> 16) | 0x0040;
+        }
+        return (($bits + 0x7fff + (($bits >> 16) & 1)) >> 16) & 0xffff;
+    }
+
+    private static function roundShift(int $m, int $s): int
+    {
+        if ($s > 62) {
+            return 0;
+        }
+        $q = $m >> $s;
+        $rem = $m & ((1 << $s) - 1);
+        $half = 1 << ($s - 1);
+        return $rem > $half || ($rem === $half && ($q & 1) === 1) ? $q + 1 : $q;
+    }
+
     // ── Decode ────────────────────────────────────────────────────────────
 
     /**
@@ -434,6 +509,14 @@ class Worker
             case 'float64':
                 $b = hex2bin($v);
                 $fm->setF64($name, unpack('e', $b)[1]);
+                break;
+            // float16 and bfloat16 are held as the float that holds every value
+            // of either exactly.
+            case 'float16':
+                $fm->setF32($name, self::float16Value(self::halfBits($v)));
+                break;
+            case 'bfloat16':
+                $fm->setF32($name, unpack('g', pack('V', self::halfBits($v) << 16))[1]);
                 break;
             case 'bool':
                 $fm->setBool($name, (bool) $v);
@@ -540,7 +623,7 @@ class Worker
     private const LIST_ELEMS = [
         'uint8', 'uint16', 'uint32', 'uint64', 'uint128',
         'int8', 'int16', 'int32', 'int64', 'int128',
-        'float32', 'float64', 'bool', 'string', 'bytes', 'int', 'bits',
+        'float32', 'float64', 'bool', 'string', 'bytes', 'int', 'bits', 'float16', 'bfloat16',
         'struct',
     ];
 
@@ -662,6 +745,10 @@ class Worker
                 return bin2hex(pack('g', (float) $v));
             case 'float64':
                 return bin2hex(pack('e', (float) $v));
+            case 'float16':
+                return bin2hex(pack('v', self::float16Bits((float) $v)));
+            case 'bfloat16':
+                return bin2hex(pack('v', self::bfloat16Bits((float) $v)));
             case 'bytes':
                 return bin2hex((string) $v);
             case 'struct':

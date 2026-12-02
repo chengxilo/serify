@@ -354,7 +354,7 @@ public static class Worker
     {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits",
+        "enum", "sum", "int", "bits", "float16", "bfloat16",
     };
 
     /// <summary>
@@ -879,6 +879,20 @@ public static class Worker
                 fm.SetF64(name, BinaryPrimitives.ReadDoubleLittleEndian(b));
                 break;
             }
+            // float16 and bfloat16 are held as the float that holds every value
+            // of either exactly.
+            case "float16":
+            {
+                var b = HalfBytes(el);
+                fm.SetF32(name, (float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(b)));
+                break;
+            }
+            case "bfloat16":
+            {
+                var b = HalfBytes(el);
+                fm.SetF32(name, BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(b) << 16));
+                break;
+            }
             case "bool":   fm.SetBool(name, el.GetBoolean()); break;
             case "string": fm.SetString(name, el.GetString()!); break;
             case "bytes":  fm.SetBytes(name, Convert.FromHexString(el.GetString()!)); break;
@@ -976,7 +990,7 @@ public static class Worker
     {
         "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128",
-        "float32", "float64", "bool", "string", "bytes", "int", "bits",
+        "float32", "float64", "bool", "string", "bytes", "int", "bits", "float16", "bfloat16",
         "struct",
     };
 
@@ -1014,7 +1028,7 @@ public static class Worker
             "int64"   => vals.Cast<long>().ToArray(),
             "uint128" => vals.Cast<UInt128>().ToArray(),
             "int128"  => vals.Cast<Int128>().ToArray(),
-            "float32" => vals.Cast<float>().ToArray(),
+            "float32" or "float16" or "bfloat16" => vals.Cast<float>().ToArray(),
             "float64" => vals.Cast<double>().ToArray(),
             "bool"    => vals.Cast<bool>().ToArray(),
             "string"  => vals.Cast<string>().ToArray(),
@@ -1092,6 +1106,8 @@ public static class Worker
             "int128" => ((Int128)v!).ToString(),
             "float32" => EncodeF32((float)v!),
             "float64" => EncodeF64((double)v!),
+            "float16" => EncodeU16(BitConverter.HalfToUInt16Bits((Half)(float)v!)),
+            "bfloat16" => EncodeU16(BFloat16Bits((float)v!)),
             "bool" => v,
             "string" => v,
             "bytes" => Convert.ToHexString((byte[])v!).ToLowerInvariant(),
@@ -1159,6 +1175,31 @@ public static class Worker
                 _ => EncodeField(new SchemaField(sf.Name, elem, sf.Fields, sf.Tags), v),
             },
         };
+    }
+
+    private static byte[] HalfBytes(JsonElement el)
+    {
+        var b = Convert.FromHexString(el.GetString()!);
+        if (b.Length != 2) throw new InvalidOperationException($"expected 2 bytes of hex, got {el.GetRawText()}");
+        return b;
+    }
+
+    private static string EncodeU16(ushort bits)
+    {
+        var b = new byte[2];
+        BinaryPrimitives.WriteUInt16LittleEndian(b, bits);
+        return Convert.ToHexString(b).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// f rounded to a bfloat16, ties to even: a bfloat16 is a float32's top 16
+    /// bits. A NaN keeps the top of its payload and is made quiet.
+    /// </summary>
+    private static ushort BFloat16Bits(float f)
+    {
+        var bits = (uint)BitConverter.SingleToInt32Bits(f);
+        if ((bits & 0x7FFFFFFF) > 0x7F800000) return (ushort)((bits >> 16) | 0x0040);
+        return (ushort)((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16);
     }
 
     private static string EncodeF32(float f)

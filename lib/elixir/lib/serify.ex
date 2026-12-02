@@ -343,7 +343,7 @@ defmodule WorkerLib do
   # Every kind this library implements: the names a schema type string starts with.
   @kinds MapSet.new(~w(uint8 uint16 uint32 uint64 uint128 int8 int16 int32 int64 int128
                        float32 float64 bool string bytes struct optional list array map enum sum
-                       int bits))
+                       int bits float16 bfloat16))
 
   @doc """
   Every kind in the schema this library does not implement, sorted. An unknown
@@ -442,6 +442,15 @@ defmodule WorkerLib do
   defp decode_field(%{type: t}, v) when t in ["int64", "int128"], do: String.to_integer(v)
   defp decode_field(%{type: "float32"}, v) do
     <<f::little-float-32>> = Base.decode16!(v, case: :mixed)
+    f
+  end
+  # float16 natively; bfloat16 as the float32 whose top 16 bits it is.
+  defp decode_field(%{type: "float16"}, v) do
+    <<f::float-little-16>> = half_bytes(v)
+    f
+  end
+  defp decode_field(%{type: "bfloat16"}, v) do
+    <<f::float-little-32>> = <<0, 0>> <> half_bytes(v)
     f
   end
   defp decode_field(%{type: "float64"}, v) do
@@ -556,6 +565,20 @@ defmodule WorkerLib do
     end
   end
 
+  defp half_bytes(v) do
+    case Base.decode16!(v, case: :mixed) do
+      <<_::binary-size(2)>> = b -> b
+      _ -> raise ArgumentError, "expected 2 bytes of hex, got #{inspect(v)}"
+    end
+  end
+
+  # v rounded to a bfloat16, ties to even: a bfloat16 is a float32's top 16
+  # bits. A BEAM float is never a NaN, so no NaN arrives here.
+  defp bfloat16_bits(v) do
+    <<bits::little-32>> = <<v::float-little-32>>
+    Bitwise.bsr(bits + 0x7FFF + Bitwise.band(Bitwise.bsr(bits, 16), 1), 16) |> Bitwise.band(0xFFFF)
+  end
+
   # Encode
 
   def encode_field_map(fm, schema) do
@@ -573,6 +596,8 @@ defmodule WorkerLib do
   # little-endian binary directly (re-packing the bits big-endian reverses it).
   defp encode_field(%{type: "float32"}, v), do: Base.encode16(<<v::little-float-32>>, case: :lower)
   defp encode_field(%{type: "float64"}, v), do: Base.encode16(<<v::little-float-64>>, case: :lower)
+  defp encode_field(%{type: "float16"}, v), do: Base.encode16(<<v::little-float-16>>, case: :lower)
+  defp encode_field(%{type: "bfloat16"}, v), do: Base.encode16(<<bfloat16_bits(v)::little-16>>, case: :lower)
   defp encode_field(%{type: "bool"},   v), do: v
   defp encode_field(%{type: "string"}, v), do: v
   defp encode_field(%{type: "bytes"},  v), do: Base.encode16(v, case: :lower)

@@ -811,6 +811,10 @@ public final class WorkerLib {
                 byte[] b = hexToBytes(el.asText());
                 fm.setF64(name, ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getDouble());
             }
+            // float16 and bfloat16 are held as the Float that holds every value
+            // of either exactly.
+            case "float16" -> fm.setF32(name, Half.float16Value(halfBits(el)));
+            case "bfloat16" -> fm.setF32(name, Float.intBitsToFloat(halfBits(el) << 16));
             case "bool"   -> fm.setBool(name, el.booleanValue());
             case "string" -> fm.setString(name, el.asText());
             case "bytes"  -> fm.setBytes(name, hexToBytes(el.asText()));
@@ -901,7 +905,7 @@ public final class WorkerLib {
     private static final Set<String> LIST_ELEMS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128",
-        "float32", "float64", "bool", "string", "bytes", "int", "bits",
+        "float32", "float64", "bool", "string", "bytes", "int", "bits", "float16", "bfloat16",
         "struct");
 
     /**
@@ -968,7 +972,7 @@ public final class WorkerLib {
     private static final Set<String> KINDS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits");
+        "enum", "sum", "int", "bits", "float16", "bfloat16");
 
     /** Splits on every comma not nested inside {@code <>} or {@code []}. */
     private static List<String> splitTopLevel(String s) {
@@ -1109,6 +1113,8 @@ public final class WorkerLib {
                 var bb = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
                 bb.putDouble((Double) v); yield new TextNode(bytesToHex(bb.array()));
             }
+            case "float16" -> halfHex(Half.float16Bits((Float) v));
+            case "bfloat16" -> halfHex(Half.bfloat16Bits((Float) v));
             case "bool"   -> BooleanNode.valueOf((Boolean) v);
             case "string" -> new TextNode((String) v);
             case "bytes"  -> new TextNode(bytesToHex((byte[]) v));
@@ -1165,6 +1171,67 @@ public final class WorkerLib {
     // ─────────────────────────────────────────────────────────────────────────
     // Hex utilities
     // ─────────────────────────────────────────────────────────────────────────
+
+    private static int halfBits(JsonNode el) {
+        byte[] b = hexToBytes(el.asText());
+        if (b.length != 2) throw new IllegalArgumentException("expected 2 bytes of hex, got " + el);
+        return (b[0] & 0xff) | (b[1] & 0xff) << 8;
+    }
+
+    private static TextNode halfHex(int bits) {
+        return new TextNode(bytesToHex(new byte[] {(byte) bits, (byte) (bits >> 8)}));
+    }
+
+    /**
+     * Conversions between float and the 16-bit float formats. Java 17 has no
+     * binary16 type, so float16 is rounded by hand, the way the Go and Rust
+     * libraries do it; a bfloat16 is a float32's top 16 bits.
+     */
+    static final class Half {
+        private Half() {}
+
+        /** f rounded to the nearest float16, ties to even; a NaN is made quiet. */
+        static int float16Bits(float f) {
+            long b = Double.doubleToRawLongBits(f);
+            int sign = (int) (b >>> 63) << 15;
+            int exp = (int) (b >>> 52) & 0x7ff;
+            long mant = b & ((1L << 52) - 1);
+            int inf = sign | 0x7c00;
+            if (exp == 0x7ff) return mant == 0 ? inf : inf | (int) (mant >>> 42) | 0x200;
+            if (exp == 0) return sign;
+            long m = mant | 1L << 52;
+            int e = exp - 1023 + 15;
+            if (e <= 0) return sign | (int) roundShift(m, 42 + (1 - e));
+            long r = roundShift(m, 42);
+            if (r == 1L << 11) {
+                r >>= 1;
+                e++;
+            }
+            return e >= 31 ? inf : sign | e << 10 | (int) (r & 0x3ff);
+        }
+
+        /** The value a float16 holds, exactly. */
+        static float float16Value(int bits) {
+            int e = (bits >> 10) & 0x1f;
+            int m = bits & 0x3ff;
+            double x = e == 31 ? (m == 0 ? Double.POSITIVE_INFINITY : Double.longBitsToDouble(0x7ffL << 52 | (long) m << 42))
+                    : e == 0 ? Math.scalb((double) m, -24) : Math.scalb((double) (m | 0x400), e - 25);
+            return (float) ((bits & 0x8000) != 0 ? -x : x);
+        }
+
+        /** f rounded to the nearest bfloat16, ties to even; a NaN is made quiet. */
+        static int bfloat16Bits(float f) {
+            int bits = Float.floatToRawIntBits(f);
+            if ((bits & 0x7fffffff) > 0x7f800000) return (bits >>> 16) | 0x0040;
+            return ((bits + 0x7fff + ((bits >>> 16) & 1)) >>> 16) & 0xffff;
+        }
+
+        private static long roundShift(long m, int s) {
+            if (s > 63) return 0;
+            long q = m >>> s, rem = m & ((1L << s) - 1), half = 1L << (s - 1);
+            return rem > half || (rem == half && (q & 1) == 1) ? q + 1 : q;
+        }
+    }
 
     public static String bytesToHex(byte[] b) {
         var sb = new StringBuilder(b.length * 2);

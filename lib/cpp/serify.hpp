@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -820,7 +821,7 @@ static void serify_collect_unsupported(const std::string& t, std::set<std::strin
     static const std::set<std::string> kKinds = {
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
         "float32", "float64", "bool", "string", "bytes", "struct", "optional", "list", "array", "map",
-        "enum", "sum", "int", "bits",
+        "enum", "sum", "int", "bits", "float16", "bfloat16",
     };
     size_t open = t.find('<');
     std::string base = open == std::string::npos ? t : t.substr(0, open);
@@ -880,7 +881,7 @@ static bool serify_is_list_elem(const std::string& e) {
     static const std::set<std::string> kElems = {
         "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128",
-        "float32", "float64", "bool", "string", "bytes", "int", "bits",
+        "float32", "float64", "bool", "string", "bytes", "int", "bits", "float16", "bfloat16",
         "struct",
     };
     return kElems.count(e) > 0;
@@ -907,6 +908,68 @@ inline std::string map_value_type(const std::string& t) {
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema);
 static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>& schema);
+
+// 16-bit floats. A float16 is rounded by hand, the way the Go and Rust libraries
+// do it; a bfloat16 is a float32's top 16 bits.
+
+inline uint16_t serify_half_bits(const std::string& hex) {
+    auto b = from_hex(hex);
+    if (b.size() != 2) throw std::runtime_error("expected 2 bytes of hex, got \"" + hex + "\"");
+    return (uint16_t)(b[0] | b[1] << 8);
+}
+
+inline std::string serify_half_hex(uint16_t bits) {
+    uint8_t b[2] = {(uint8_t)bits, (uint8_t)(bits >> 8)};
+    return to_hex(b, 2);
+}
+
+inline uint64_t serify_round_shift(uint64_t m, unsigned s) {
+    if (s > 63) return 0;
+    uint64_t q = m >> s, rem = m & ((uint64_t(1) << s) - 1), half = uint64_t(1) << (s - 1);
+    return rem > half || (rem == half && (q & 1)) ? q + 1 : q;
+}
+
+// f rounded to the nearest float16, ties to even; a NaN is made quiet.
+inline uint16_t serify_float16_bits(float f) {
+    double d = f;
+    uint64_t b; memcpy(&b, &d, 8);
+    uint16_t sign = (uint16_t)((b >> 63) << 15);
+    int exp = (int)((b >> 52) & 0x7ff);
+    uint64_t mant = b & ((uint64_t(1) << 52) - 1);
+    uint16_t inf = sign | 0x7c00;
+    if (exp == 0x7ff) return mant == 0 ? inf : (uint16_t)(inf | (mant >> 42) | 0x200);
+    if (exp == 0) return sign;
+    uint64_t m = mant | uint64_t(1) << 52;
+    int e = exp - 1023 + 15;
+    if (e <= 0) return (uint16_t)(sign | serify_round_shift(m, (unsigned)(42 + 1 - e)));
+    uint64_t r = serify_round_shift(m, 42);
+    if (r == uint64_t(1) << 11) { r >>= 1; e++; }
+    return e >= 31 ? inf : (uint16_t)(sign | e << 10 | (r & 0x3ff));
+}
+
+// The value a float16 holds, exactly.
+inline float serify_float16_value(uint16_t bits) {
+    int e = (bits >> 10) & 0x1f, m = bits & 0x3ff;
+    double x;
+    if (e == 31 && m == 0) x = INFINITY;
+    else if (e == 31) { uint64_t b = uint64_t(0x7ff) << 52 | uint64_t(m) << 42; memcpy(&x, &b, 8); }
+    else x = e == 0 ? std::ldexp((double)m, -24) : std::ldexp((double)(m | 0x400), e - 25);
+    return (float)((bits & 0x8000) ? -x : x);
+}
+
+// f rounded to the nearest bfloat16, ties to even; a NaN is made quiet.
+inline uint16_t serify_bfloat16_bits(float f) {
+    uint32_t bits; memcpy(&bits, &f, 4);
+    if ((bits & 0x7fffffff) > 0x7f800000) return (uint16_t)((bits >> 16) | 0x0040);
+    return (uint16_t)((bits + 0x7fff + ((bits >> 16) & 1)) >> 16);
+}
+
+// The value a bfloat16 holds, exactly.
+inline float serify_bfloat16_value(uint16_t bits) {
+    uint32_t b = uint32_t(bits) << 16;
+    float f; memcpy(&f, &b, 4);
+    return f;
+}
 
 // bits travel as a string of 0 and 1, and are held as the ListBool a
 // list<bool> is.
@@ -948,6 +1011,10 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
             auto b=from_hex(el->as_str()); uint64_t bits; memcpy(&bits,b.data(),8);
             double d; memcpy(&d,&bits,8); fm.set_f64(n,d);
         }
+        // float16 and bfloat16 are held as the float that holds every value of
+        // either exactly.
+        else if (t=="float16")  fm.set_f32(n, serify_float16_value(serify_half_bits(el->as_str())));
+        else if (t=="bfloat16") fm.set_f32(n, serify_bfloat16_value(serify_half_bits(el->as_str())));
         else if (t=="bool")   fm.set_bool(n,el->as_bool());
         else if (t=="string") fm.set_string(n,el->as_str());
         else if (t=="bytes")  fm.set_bytes(n,from_hex(el->as_str()));
@@ -995,7 +1062,7 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
                 else if (elem=="int32")   SERIFY_PACK_LIST(ListI32,  int32_t)
                 else if (elem=="int64")   SERIFY_PACK_LIST(ListI64,  int64_t)
                 else if (elem=="int128")  SERIFY_PACK_LIST(ListI128, i128)
-                else if (elem=="float32") SERIFY_PACK_LIST(ListF32,  float)
+                else if (elem=="float32" || elem=="float16" || elem=="bfloat16") SERIFY_PACK_LIST(ListF32, float)
                 else if (elem=="float64") SERIFY_PACK_LIST(ListF64,  double)
                 else if (elem=="bool")    SERIFY_PACK_LIST(ListBool, bool)
                 else if (elem=="string")  SERIFY_PACK_LIST(ListString, std::string)
@@ -1103,6 +1170,8 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
                     auto b=from_hex(kv.second.as_str()); uint64_t bits; memcpy(&bits,b.data(),8);
                     double d; memcpy(&d,&bits,8); m[kv.first]=d;
                 }
+                else if (valType=="float16") m[kv.first]=serify_float16_value(serify_half_bits(kv.second.as_str()));
+                else if (valType=="bfloat16") m[kv.first]=serify_bfloat16_value(serify_half_bits(kv.second.as_str()));
                 else if (valType=="bool") m[kv.first]=kv.second.as_bool();
                 else if (valType=="bytes") m[kv.first]=from_hex(kv.second.as_str());
                 else if (valType=="int") m[kv.first]=Int::parse(kv.second.as_str());
@@ -1165,6 +1234,8 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                     uint8_t b[8]; for(int i=0;i<8;i++) b[i]=(bits>>(i*8))&0xff;
                     obj.set(mk,Json::str_(to_hex(b,8)));
                 }
+                else if (valType=="float16") obj.set(mk,Json::str_(serify_half_hex(serify_float16_bits(std::get<float>(mv)))));
+                else if (valType=="bfloat16") obj.set(mk,Json::str_(serify_half_hex(serify_bfloat16_bits(std::get<float>(mv)))));
                 else if (valType=="bool") obj.set(mk,Json::bool_(std::get<bool>(mv)));
                 else if (valType=="bytes") {
                     auto& bv=std::get<Bytes>(mv);
@@ -1208,6 +1279,8 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
             uint8_t b[8]; for(int i=0;i<8;i++) b[i]=(bits>>(i*8))&0xff;
             out.set(n,Json::str_(to_hex(b,8)));
         }
+        else if (t=="float16")  out.set(n,Json::str_(serify_half_hex(serify_float16_bits(std::get<float>(v)))));
+        else if (t=="bfloat16") out.set(n,Json::str_(serify_half_hex(serify_bfloat16_bits(std::get<float>(v)))));
         else if (t=="bool")   out.set(n,Json::bool_(std::get<bool>(v)));
         else if (t=="string") out.set(n,Json::str_(std::get<std::string>(v)));
         else if (t=="bytes") {
@@ -1251,7 +1324,7 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
                 else if (elem=="int32")   SERIFY_UNPACK_LIST(ListI32)
                 else if (elem=="int64")   SERIFY_UNPACK_LIST(ListI64)
                 else if (elem=="int128")  SERIFY_UNPACK_LIST(ListI128)
-                else if (elem=="float32") SERIFY_UNPACK_LIST(ListF32)
+                else if (elem=="float32" || elem=="float16" || elem=="bfloat16") SERIFY_UNPACK_LIST(ListF32)
                 else if (elem=="float64") SERIFY_UNPACK_LIST(ListF64)
                 else if (elem=="bool")    SERIFY_UNPACK_LIST(ListBool)
                 #undef SERIFY_UNPACK_LIST
