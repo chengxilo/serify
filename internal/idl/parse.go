@@ -290,7 +290,7 @@ func (p *parser) test(kw token) (*Test, error) {
 	return tb, nil
 }
 
-// formatUse reads `name(oracle[, fault])`.
+// formatUse reads `name(oracle[, fault][, one_way])`.
 func (p *parser) formatUse() (*FormatUse, error) {
 	pos := p.peek().pos
 	name, err := p.formatName()
@@ -312,10 +312,14 @@ func (p *parser) formatUse() (*FormatUse, error) {
 		if err != nil {
 			return nil, err
 		}
-		if flag.text != "fault" {
-			return nil, errorf(flag.pos, "unknown format flag %q (flags: fault)", flag.text)
+		switch flag.text {
+		case "fault":
+			fu.Fault = true
+		case "one_way":
+			fu.OneWay = true
+		default:
+			return nil, errorf(flag.pos, "unknown format flag %q (flags: fault, one_way)", flag.text)
 		}
-		fu.Fault = true
 	}
 	if _, err := p.expect(")"); err != nil {
 		return nil, err

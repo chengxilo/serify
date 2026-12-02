@@ -151,7 +151,7 @@ suite    = "suite" "{" { ident ":" ident [ "," ] } "}" ;   (* in .serify only; s
 format   = "format" fname ;
 fname    = ident { "-" ident } ;                   (* no space around "-": zero-copy *)
 test     = "test" TypeName "{" [ "formats" ":" use { "," use } ] { case } "}" ;
-use      = fname "(" ( "bytes" | "semantic" ) [ "," "fault" ] ")" ;
+use      = fname "(" ( "bytes" | "semantic" ) { "," ( "fault" | "one_way" ) } ")" ;
 case     = { DOC } "case" ident ( "=" ( value | ident "with" value ) { expect } | reject { reject } ) ;
 expect   = "expect" fname "{" BYTES "}" ;          (* expected-bytes.md § Notation *)
 reject   = "reject" fname "{" BYTES "}" ;          (* bytes every decoder must reject *)
@@ -378,6 +378,12 @@ test Order {
 `fault` marks a format that exists only to inject a fault for `--audit`, as
 serify's own audit fixtures do: a language that cannot commit the fault skips
 it, and that skip needs no gap.
+
+`one_way` marks a format whose output cannot be read back, a hash such as
+SSZ's `hash_tree_root`: its cases are serialized and judged by their bytes, and
+never deserialized, so a worker registers only a serializer for it. It needs
+the `bytes` oracle (the `semantic` one decodes the output) and admits no
+`reject` block.
 
 ## Prelude
 

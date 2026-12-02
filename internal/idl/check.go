@@ -124,6 +124,10 @@ func (s *Schema) checkTests() error {
 			if f.Oracle != "bytes" && f.Oracle != "semantic" {
 				return errorf(f.Pos, "format %s has unknown oracle %q (oracles: bytes, semantic)", f.Name, f.Oracle)
 			}
+			if f.OneWay && f.Oracle != "bytes" {
+				return errorf(f.Pos, "format %s is one_way, so its output cannot be decoded to compare by value: "+
+					"write %s(bytes, one_way)", f.Name, f.Name)
+			}
 		}
 		if len(t.Cases) > 0 && len(t.Formats) == 0 {
 			return errorf(t.Pos, "test %s has cases but no formats: add a line such as `formats: binary(bytes)`", t.Type)
@@ -143,6 +147,9 @@ func (s *Schema) checkTests() error {
 				if !t.testedIn(r.Format) {
 					return errorf(r.Pos, "case %s rejects bytes in format %s, which test %s is not tested in", c.Name, r.Format, t.Type)
 				}
+				if t.oneWay(r.Format) {
+					return errorf(r.Pos, "case %s rejects bytes in format %s, which is one_way: nothing decodes it", c.Name, r.Format)
+				}
 			}
 		}
 	}
@@ -151,6 +158,10 @@ func (s *Schema) checkTests() error {
 
 func (t *Test) testedIn(format string) bool {
 	return slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == format })
+}
+
+func (t *Test) oneWay(format string) bool {
+	return slices.ContainsFunc(t.Formats, func(f *FormatUse) bool { return f.Name == format && f.OneWay })
 }
 
 // member finds the test of typeName and checks that it has the format or case
