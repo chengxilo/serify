@@ -7,7 +7,7 @@ serify is a cross-language serialization conformance harness: a suite declares t
 ## Conventions
 
 - **License headers:** every source file starts with `Copyright 2026 Chengxi Luo` and `SPDX-License-Identifier: Apache-2.0` in its comment syntax — not the full boilerplate.
-- **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path), except for stage-2c kinds, which arrive one library at a time: Go and Rust have them all (`int`, `bits`, `float16`/`bfloat16`, `set`/`bag`/`omap`, non-scalar map keys, recursion as `ref<Name>` plus the bind's `definitions`), and every library `int` and `bits`. `lib/vectors/partial/` holds their vectors; a library round-trips those whose kinds it lists.
+- **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path), and every library carries every stage-2c kind (`int`, `bits`, `float16`/`bfloat16`, `set`/`bag`/`omap`, non-scalar map keys, recursion as `ref<Name>` plus the bind's `definitions`). A kind added later arrives one library at a time: `lib/vectors/partial/` holds vectors of kinds not every library has, and a library round-trips those whose kinds it lists. Model bindings for the 2c kinds beyond `int` and `bits` are tested in Rust only; elsewhere they are carried at the FieldMap level.
 - **Published 0.x API.** Breaking changes are allowed but must ride a release. No compatibility shims.
 - **No fallback code. Fail fast** to prevent hiding broken functionality.
 - Go code follows the [Google Go Style Guide](https://google.github.io/styleguide/go/).
