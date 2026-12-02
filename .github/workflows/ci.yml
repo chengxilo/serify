@@ -293,7 +293,8 @@ jobs:
         run: go test -count=1 -v ./examples/audit/test/
 
   # The SSZ example: Ethereum consensus types held to bytes computed by hand
-  # from the SSZ spec. Go and Rust, the libraries with int and bits in full.
+  # and to consensus-spec-tests vectors, by hand-written Go and Rust workers and
+  # by two clients' own code, Lighthouse (Rust) and Lodestar (Node).
   ssz-example:
     runs-on: ubuntu-latest
     steps:
@@ -302,9 +303,12 @@ jobs:
         with:
           go-version: "1.25"
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: ssz example
         env:
-          SERIFY_REQUIRE: go,rust
+          SERIFY_REQUIRE: go,rust,node
         run: go test -count=1 -v ./examples/ssz/test/
 
   # The taskstore example: a small CRUD server whose wire codec *is* the
