@@ -18,7 +18,17 @@ also has bytes every decoder must reject.
 go run ./cmd/serify run --cases examples/ssz/cases examples/ssz/go examples/ssz/rust
 ```
 
-The Go and Rust workers implement the types; their libraries are the ones with
-`int` and `bits` in full. Running the consensus clients' own `ssz_static`
-vectors, with `hash_tree_root` as a format, is the next step
+The Go and Rust workers implement the types. They also pass the consensus
+clients' own `ssz_static` vectors for `Checkpoint` and `Attestation`, which
+[`serify import ssz`](../../README.md#serify-import-ssz) turns into a suite:
+
+```bash
+go run ./cmd/serify import ssz --specs <consensus-specs> \
+  --tests <consensus-spec-tests>/tests/minimal/phase0/ssz_static \
+  --preset minimal --fork phase0 --type Checkpoint --type Attestation \
+  --reference go --out /tmp/ssz-cases
+go run ./cmd/serify run --cases /tmp/ssz-cases examples/ssz/go examples/ssz/rust
+```
+
+`hash_tree_root` as a format is the next step
 ([docs/spec/ssz.md](../../docs/spec/ssz.md)).

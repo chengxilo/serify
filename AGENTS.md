@@ -72,6 +72,8 @@ Go module `github.com/chengxilo/serify` (Go 1.25); there is no package at the re
 ```bash
 go build -o serify ./cmd/serify
 go run ./cmd/serify run --ref rust --cases examples/appdata/cases examples/appdata/go examples/appdata/rust
+go run ./cmd/serify import ssz --specs <consensus-specs> --tests <…>/tests/minimal/phase0/ssz_static \
+   --preset minimal --fork phase0 --out <dir>     # fixtures: internal/sszimport/testdata (not ours: no headers)
 #   --no-build  --audit  --full-matrix  --output table|json|junit  --csv <path>  --startup-timeout <s>
 
 go test ./lib/go/serify ./internal/...
