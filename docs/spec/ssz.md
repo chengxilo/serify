@@ -1,6 +1,6 @@
 # SSZ as the first stage-2 suite (assessment)
 
-**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement. The root format below is not built.** Decision 9 in [idl.md](idl.md) names SSZ,
+**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement, roots included. The root format below is built, as a `one_way` format.** Decision 9 in [idl.md](idl.md) names SSZ,
 Ethereum's consensus serialization, as the first suite to drive stage 2. This
 page lists what serify needs before it can run the consensus clients' shared
 `ssz_static` vectors, and what it would add once it can.
@@ -60,12 +60,14 @@ pair.
    `BeaconState`) load in under two seconds. A List limit is part of the type
    (it fixes the Merkle depth), so a length bound may now be as large as
    2^64-1: the validator registry is limited to 2^40.
-3. **The root as a format.** `hash_tree_root` is not an encoding to round-trip,
-   but serify treats a format as an opaque function, so a serialize-only format
-   `ssz_root`, whose output is the 32-byte root and whose expected bytes come
-   from `roots.yaml`, fits without new concepts. Its missing direction is
-   declared as a gap, `deserialize SszRoot: "…"`, in each language's gaps
-   block.
+3. **The root as a format**, built. `hash_tree_root` is not an encoding to
+   round-trip, but serify treats a format as an opaque function, so a
+   serialize-only format `ssz_root`, whose output is the 32-byte root and whose
+   expected bytes come from `roots.yaml`, fits with one new flag:
+   `ssz_root(bytes, one_way)` gives its cases a serialize round and no
+   deserialize round. Declaring the missing direction as a gap in every
+   language was the first idea; a direction gap covers every format of a type,
+   so it would have excused `ssz` decoding too.
 4. **Libraries.** `int` and `bits` land in Go, Rust, Java and Node first: those
    are the languages of Prysm, Lighthouse, Teku and Lodestar. Nimbus is written
    in Nim, which serify does not support.
@@ -94,7 +96,7 @@ pass.
 3. Expected bytes, with Snappy (built).
 4. The type importer, then the case importer, for the `minimal` preset of one
    fork (built: phase0; a later fork reads its earlier forks' specs too, untried).
-5. `ssz_root` as a serialize-only format.
+5. `ssz_root` as a serialize-only format (built: `one_way`).
 
 Sources: the `ssz_static` format description in `ethereum/consensus-specs`
 (`tests/formats/ssz_static/core.md`) and the `consensus-spec-tests` README;

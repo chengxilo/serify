@@ -6,6 +6,8 @@
 
 use serify::{Int, SerifyModel};
 
+mod root;
+
 const ROOT_SIZE: usize = 32;
 const SIGNATURE_SIZE: usize = 96;
 const UINT256_SIZE: usize = 32;
