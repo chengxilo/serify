@@ -321,7 +321,7 @@ defmodule CustomerRecord do
   end
 
   def from_json(data) do
-    o = :json.decode(data)
+    o = :json.decode(negative_zero_as_float(data))
 
     %__MODULE__{
       customer_id: field!(o, "customer_id"),
@@ -348,6 +348,13 @@ defmodule CustomerRecord do
   # The other half: :json.decode hands back :null, which is not Elixir's nil.
   defp unnull(:null), do: nil
   defp unnull(v), do: v
+
+  # Go writes a float32 negative zero as -0, which :json reads as the integer 0,
+  # dropping the sign that is part of the float's value; written -0.0 it stays a
+  # float. An :integer decoder cannot help: :json hands it "0" for -0.
+  defp negative_zero_as_float(data) do
+    Regex.replace(~r/"fraud_score"\s*:\s*-0(?=\s*[,}])/, data, ~S("fraud_score":-0.0))
+  end
 
   # `:json` hands back an integer for a whole number, and 0 is one of
   # fraud_score's cases.

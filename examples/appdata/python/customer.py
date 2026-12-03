@@ -238,7 +238,7 @@ class CustomerRecord:
 
     @classmethod
     def from_json(cls, data: bytes) -> "CustomerRecord":
-        o = json.loads(data.decode('utf-8'))
+        o = json.loads(data.decode('utf-8'), parse_int=_int_or_negative_zero)
         return cls(
             customer_id=o["customer_id"],
             email=o["email"],
@@ -259,6 +259,13 @@ class CustomerRecord:
             wishlist_skus=list(o["wishlist_skus"] or []),
             preferences=dict(o["preferences"] or {}),
         )
+
+
+def _int_or_negative_zero(token: str) -> int | float:
+    """json reads the token -0 as the integer 0, dropping the sign a float's -0.0
+    carries; Go writes a float32 negative zero as -0. No encoder writes an
+    integer zero with a sign, so the token only ever means the float."""
+    return -0.0 if token == '-0' else int(token)
 
 
 def _addr_json(a: Address) -> dict:
