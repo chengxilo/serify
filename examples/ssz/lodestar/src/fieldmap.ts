@@ -47,7 +47,7 @@ function readField(type: Type<unknown>, fm: FieldMap, key: string): unknown {
 function writeField(type: Type<unknown>, fm: FieldMap, key: string, v: unknown): void {
   if (type instanceof UintBigintType && type.byteLength === 8) return fm.setU64(key, v as bigint);
   if (type instanceof BooleanType) return fm.setBool(key, v as boolean);
-  if (type instanceof ByteVectorType || type instanceof ByteListType) return fm.setBytes(key, Buffer.from(v as Uint8Array));
+  if (type instanceof ByteVectorType || type instanceof ByteListType) return fm.setBytes(key, view(v as Uint8Array));
   if (type instanceof BitVectorType || type instanceof BitListType) return fm.setListBool(key, (v as BitArray).toBoolArray());
   if (type instanceof ContainerType) return fm.setStruct(key, toFieldMap(type, v as Value));
   if (type instanceof ListBasicType || type instanceof VectorBasicType) {
@@ -57,9 +57,17 @@ function writeField(type: Type<unknown>, fm: FieldMap, key: string, v: unknown):
   if (type instanceof ListCompositeType || type instanceof VectorCompositeType) {
     const elem = type.elementType as Type<unknown>;
     if (elem instanceof ContainerType) return fm.setListStruct(key, (v as Value[]).map(item => toFieldMap(elem, item)));
-    if (elem instanceof ByteVectorType) return fm.setListBytes(key, (v as Uint8Array[]).map(b => Buffer.from(b)));
+    if (elem instanceof ByteVectorType) return fm.setListBytes(key, (v as Uint8Array[]).map(view));
   }
   throw new Error(`${key}: no FieldMap mapping for ${type.typeName}`);
+}
+
+/**
+ * The bytes as a Buffer over the same memory: a copy here would hide from
+ * `--audit` a decoder that hands back views into its input.
+ */
+function view(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 function readUint64s(elem: Type<unknown>, fm: FieldMap, key: string): bigint[] {
