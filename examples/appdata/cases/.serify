@@ -57,7 +57,7 @@ type Customer = {
   display_name:       string,
   age:                uint8,
   email_verified:     bool,
-  fraud_score:        float32,               // 0.0 (clean) .. 1.0 (block)
+  fraud_score:        float32[finite],       // 0.0 (clean) .. 1.0 (block); JSON has no NaN or infinity
   loyalty_points:     uint32,
   signup_ts:          int64,                 // unix seconds
   avatar_sha256:      bytes,
