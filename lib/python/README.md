@@ -53,8 +53,9 @@ Field names map to schema keys as written; `metadata={"serify": "key"}` renames
 one. Nested structs work by decorating the nested dataclass, and `dict[str, X]`
 maps to `map<string,X>`.
 
-`run_suite` takes over stdin/stdout to speak the NDJSON protocol the CLI drives,
-so a worker's own output must go to stderr.
+`run_suite` speaks the NDJSON protocol the CLI drives over a TCP connection the CLI
+sets up, so a worker may print freely: its stdout and stderr are only shown
+when it fails to start.
 
 ## Documentation
 
