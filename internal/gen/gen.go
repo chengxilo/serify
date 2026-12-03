@@ -40,6 +40,10 @@ type Options struct {
 	// MaxLen bounds the length of every string, bytes, bits, list, set, bag and
 	// map whose type allows a shorter one.
 	MaxLen int
+	// Domains are the values each worker's library can hold, by scalar: every
+	// value drawn lies in all of them, so no worker is handed a case it cannot
+	// run. Values outside a domain are a case gap to declare, never a draw.
+	Domains []conf.Domains
 }
 
 // CasePrefix starts the name of every generated case.
@@ -123,7 +127,7 @@ func chosenTests(s *idl.Schema, names []string) ([]*idl.Test, error) {
 func casesFor(s *idl.Schema, t *idl.Test, o Options) (string, error) {
 	h := fnv.New64a()
 	h.Write([]byte(t.Type))
-	g := &generator{schema: s, rand: rand.New(rand.NewPCG(o.Seed, h.Sum64())), maxLen: o.MaxLen}
+	g := &generator{schema: s, rand: rand.New(rand.NewPCG(o.Seed, h.Sum64())), maxLen: o.MaxLen, domains: o.Domains}
 	named := &idl.Type{Kind: idl.Named, Name: t.Type}
 	var b strings.Builder
 	for i := 1; i <= o.Count; i++ {

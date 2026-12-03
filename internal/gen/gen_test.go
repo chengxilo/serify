@@ -6,6 +6,8 @@ package gen
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 )
 
 // everyKind declares a type of every kind the generator draws, with the
@@ -124,4 +127,27 @@ func TestGenerate_BraceAfterCase(t *testing.T) {
 	out := generate(t, Options{Cases: cases, Count: 2, Seed: 1})
 	assert.Contains(t, out, "case one = { x: 1 } \n  case random_1 = ")
 	assert.Regexp(t, `case random_2 = \{ x: \d+ \}\n}\n$`, out)
+}
+
+// Every value lies in each worker's domain: a library without NaN or infinity
+// is never handed one, and a narrower integer domain bounds every draw.
+func TestGenerate_Domains(t *testing.T) {
+	finite, err := idl.ParseDomain("float32", "[finite]")
+	require.NoError(t, err)
+	safe, err := idl.ParseDomain("uint64", "[..2^53-1]")
+	require.NoError(t, err)
+	out := generate(t, Options{
+		Cases: writeSuite(t, everyKind), Count: 300, Seed: 4, MaxLen: 4,
+		Domains: []conf.Domains{{"float32": finite}, {"uint64": safe}},
+	})
+
+	assert.NotRegexp(t, `f32: (nan|inf|-inf),`, out)
+	u64s := regexp.MustCompile(`u64: (\d+),`).FindAllStringSubmatch(out, -1)
+	require.Len(t, u64s, 300)
+	for _, m := range u64s {
+		n, err := strconv.ParseUint(m[1], 10, 64)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, n, uint64(1)<<53-1)
+	}
+	assert.Regexp(t, `f16: (nan|inf|-inf),`, out, "a scalar outside every domain keeps its specials")
 }
