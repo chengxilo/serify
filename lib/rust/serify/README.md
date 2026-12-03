@@ -53,8 +53,9 @@ work by deriving on the nested type.
 The `worker` feature (on by default) pulls in the NDJSON runtime. Turn it off
 with `default-features = false` to use the model-binding types alone.
 
-`run_suite` takes over stdin/stdout to speak the NDJSON protocol the CLI
-drives, so a worker's own output must go to stderr.
+`run_suite` speaks the NDJSON protocol the CLI drives over a TCP connection the CLI
+sets up, so a worker may print freely: its stdout and stderr are only shown
+when it fails to start.
 
 ## Documentation
 
