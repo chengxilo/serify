@@ -5,10 +5,12 @@
 // workerlib.hpp - C++ single-header workerlib for the cross-language serialization framework.
 // Usage: #include "workerlib.hpp"  then implement serialize/deserialize and call serify::run().
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -21,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <variant>
 #if __cplusplus >= 202002L
 #include <span>
