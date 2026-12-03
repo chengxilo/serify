@@ -164,7 +164,9 @@ type FormatDecl struct {
 // Test is one `test Type { … }` block: the formats the type is tested in and
 // its cases.
 type Test struct {
-	Pos     Pos
+	Pos Pos
+	// End is the position of the block's closing brace.
+	End     Pos
 	Type    string
 	Formats []*FormatUse
 	Cases   []*Case

@@ -22,6 +22,7 @@ func newRootCmd(version string) *cobra.Command {
 	root.AddCommand(newTableCmd())
 	root.AddCommand(newValidateCmd())
 	root.AddCommand(newImportCmd())
+	root.AddCommand(newGenCmd())
 
 	return root
 }
