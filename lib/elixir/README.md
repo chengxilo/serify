@@ -52,8 +52,9 @@ end
 `key:` renames a field's schema key. The macro generates `to_field_map/1` and
 `from_field_map/1` at compile time.
 
-`run_suite` takes over stdin/stdout to speak the NDJSON protocol the CLI drives,
-so a worker's own output must go to stderr.
+`run_suite` speaks the NDJSON protocol the CLI drives over a TCP connection the CLI
+sets up, so a worker may print freely: its stdout and stderr are only shown
+when it fails to start.
 
 ## Documentation
 
