@@ -53,6 +53,14 @@ const (
 // to negotiate. Bump it on any breaking change to the messages below.
 const ProtocolVersion = 3
 
+// The environment through which a worker finds the runner: it connects to the
+// TCP address in AddrEnv and sends the token in TokenEnv as its first line.
+// Its stdout and stderr carry no protocol.
+const (
+	AddrEnv  = "SERIFY_ADDR"
+	TokenEnv = "SERIFY_TOKEN"
+)
+
 // PingRequest is the startup health check. It names no type and carries no
 // schema: it only asks whether the worker is up and which protocol it speaks.
 type PingRequest struct {
@@ -203,7 +211,7 @@ type AuditReport struct {
 	DeserStableError     string   `json:"deser_stable_error,omitempty"`
 }
 
-// Writer writes NDJSON messages to a writer (worker stdin).
+// Writer writes NDJSON messages to a writer (the worker connection).
 type Writer struct{ w io.Writer }
 
 // NewWriter returns a Writer that writes to w.
@@ -224,7 +232,7 @@ func (w *Writer) Write(v any) error {
 	return err
 }
 
-// Reader reads NDJSON responses from a reader (worker stdout).
+// Reader reads NDJSON responses from a reader (the worker connection).
 type Reader struct{ s *bufio.Scanner }
 
 // NewReader returns a Reader that reads from r.
@@ -234,7 +242,7 @@ func NewReader(r io.Reader) *Reader {
 	return &Reader{s: s}
 }
 
-// Read returns the next response, or io.EOF once the worker closed its stdout.
+// Read returns the next response, or io.EOF once the worker closed the connection.
 func (r *Reader) Read() (*Response, error) {
 	if !r.s.Scan() {
 		if err := r.s.Err(); err != nil {

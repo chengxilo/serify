@@ -74,7 +74,7 @@ agreement by hand.
 
 ## How it works
 
-1. You write `worker` for your target languages — a small program that reads an NDJSON protocol on stdin and answers serialize/deserialize requests.
+1. You write `worker` for your target languages — a small program that connects back to the runner and answers its serialize/deserialize requests.
 2. `serify` CLI drives all workers through the same test cases and compares their outputs byte-for-byte.
 
 <div align="center">
