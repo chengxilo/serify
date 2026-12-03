@@ -74,6 +74,11 @@ class Worker
         $deserialize = null;
         $auditEnabled = false;
 
+        // stdout carries only protocol lines. Without a php.ini (Docker's php
+        // images, some CI runners) PHP prints warnings to stdout, and one there
+        // breaks the stream the runner reads.
+        ini_set('display_errors', 'stderr');
+
         $stdin = fopen('php://stdin', 'r');
         if ($stdin === false) {
             throw new \RuntimeException('cannot open php://stdin');
