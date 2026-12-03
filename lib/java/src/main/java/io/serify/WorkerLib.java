@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.*;
 
 import java.io.*;
 import java.math.BigInteger;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.lang.reflect.RecordComponent;
@@ -549,6 +550,32 @@ public final class WorkerLib {
         runLoop((t, f) -> resolveRegistered(suite, t, f));
     }
 
+    private static final String ADDR_ENV = "SERIFY_ADDR";
+    private static final String TOKEN_ENV = "SERIFY_TOKEN";
+
+    /**
+     * Connects to the runner and sends it the token: the protocol has a stream
+     * of its own because anything the worker prints to stdout would corrupt it
+     * there.
+     */
+    private static Socket connectToRunner() throws IOException {
+        String addr = System.getenv(ADDR_ENV);
+        String token = System.getenv(TOKEN_ENV);
+        if (addr == null || addr.isEmpty() || token == null || token.isEmpty()) {
+            throw new IllegalStateException(ADDR_ENV + " and " + TOKEN_ENV
+                + " are not set: a worker runs under the serify runner, which sets them");
+        }
+        int sep = addr.lastIndexOf(':');
+        var socket = new Socket(addr.substring(0, sep), Integer.parseInt(addr.substring(sep + 1)));
+        // One small message per round trip: Nagle's algorithm would hold each
+        // behind the ACK of the last.
+        socket.setTcpNoDelay(true);
+        OutputStream w = socket.getOutputStream();
+        w.write((token + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        w.flush();
+        return socket;
+    }
+
     private static void runLoop(
             java.util.function.BiFunction<String, String, FormatPair> resolve) {
 
@@ -558,10 +585,11 @@ public final class WorkerLib {
 
         var mapper = new ObjectMapper();
         SchemaField schema = null;
-        var out    = new PrintStream(new BufferedOutputStream(System.out), false, java.nio.charset.StandardCharsets.UTF_8);
         boolean auditEnabled = false;
 
-        try (var br = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8))) {
+        try (var runner = connectToRunner();
+             var br = new BufferedReader(new InputStreamReader(runner.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+            var out = new PrintStream(new BufferedOutputStream(runner.getOutputStream()), false, java.nio.charset.StandardCharsets.UTF_8);
             String line;
             while ((line = br.readLine()) != null) {
                 line = line.strip();
