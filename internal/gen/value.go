@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/half"
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
@@ -31,9 +32,10 @@ const (
 )
 
 type generator struct {
-	schema *idl.Schema
-	rand   *rand.Rand
-	maxLen int
+	schema  *idl.Schema
+	rand    *rand.Rand
+	maxLen  int
+	domains []conf.Domains
 }
 
 // value writes a random value of t as a case literal. refines are the
@@ -227,6 +229,11 @@ func describeRefines(refines []*idl.Refinement) string {
 }
 
 func (g *generator) scalar(base string, refines []*idl.Refinement, depth int) (string, error) {
+	for _, d := range g.domains {
+		if r := d[base]; r != nil {
+			refines = append(refines, r)
+		}
+	}
 	switch base {
 	case kind.Bool:
 		return strconv.FormatBool(g.rand.IntN(2) == 0), nil
