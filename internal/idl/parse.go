@@ -286,7 +286,7 @@ func (p *parser) test(kw token) (*Test, error) {
 			return nil, errorf(t.pos, "expected `formats:` or `case` in test %s, got %s", tb.Type, t)
 		}
 	}
-	p.next()
+	tb.End = p.next().pos
 	return tb, nil
 }
 
