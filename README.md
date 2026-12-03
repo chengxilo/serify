@@ -953,7 +953,7 @@ Copies a suite, adding random cases to the test of each type, so workers are
 compared on values no one wrote down:
 
 ```bash
-serify gen --cases cases --count 200 --seed 7 --out random
+serify gen --cases cases --count 200 --seed 7 --out random workers/rust workers/node
 serify run --ref rust --cases random workers/rust workers/node
 ```
 
@@ -970,6 +970,12 @@ reference worker's output is what every other worker is held to. The suite's
 own cases, gaps and known failures are kept. `--type` (repeatable) adds cases
 to the types named only, and the same `--seed` writes the same cases. A string
 with a pattern cannot be generated yet.
+
+The workers named after the flags are built (unless `--no-build`) and started
+once, to read the values each one's library can hold: Elixir's floats have no
+NaN or infinity, for one. Every value is drawn inside all of them, so the run
+needs no case gaps for the generated cases. With no workers named, values span
+their types.
 
 ## Protocol
 
