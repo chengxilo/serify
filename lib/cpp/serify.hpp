@@ -504,9 +504,10 @@ static void json_write(std::ostream& o, const Json& j) {
             // A whole number prints as an integer so it does not come out as
             // "1e+06", but only when it actually fits: converting a double
             // outside long long's range is undefined, and customer's max
-            // float32 (3.4e38) is outside it.
+            // float32 (3.4e38) is outside it. Negative zero compares equal to
+            // 0 but would print without its sign, so it takes the float path.
             constexpr double kLLMax = 9223372036854775808.0; // 2^63, exclusive
-            if (j.num > -kLLMax && j.num < kLLMax && j.num == (double)(long long)j.num) {
+            if (j.num > -kLLMax && j.num < kLLMax && j.num == (double)(long long)j.num && !std::signbit(j.num)) {
                 o << (long long)j.num;
                 break;
             }
