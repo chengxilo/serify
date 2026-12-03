@@ -45,6 +45,7 @@ function instead. Limit such refactors to code you're already changing.
 - **Model-less registration is not legacy** (the audit fixtures need it). Python, Node, Elixir and PHP tell the two registration shapes apart at run time, so each unit-tests its resolver: one that misreads both yields an all-SKIP "green" run. In Elixir a struct is a map, so clause order in `resolve_registered/3` is load-bearing.
 - **Report output is one data layer.** `Report.Records()` is the source of truth; CSV and the lipgloss table are views of it.
 - **A case with no value only rejects bytes:** it has a test id only in the formats it has a `reject` block for, and there only a deserialize round. A case in a `one_way` format (a hash: `ssz_root(bytes, one_way)`) has only a serialize round. Code that walks cases × formats × rounds asks `conf.TestCase` (`RunsIn`, `Rejecting`); the report views use the rounds a test id holds.
+- `serify gen` (`internal/gen`) inserts its cases before each test block's closing brace (`idl.Test.End`) in a copy of the suite, and loads the copy before returning: a value the loader rejects is a generator bug, never something to skip.
 - JSON byte parity needs care (`[]byte`→base64, trailing `.0` on floats); see `examples/appdata/rust/src/customer.rs`.
 
 ## Audit mode (`--audit`)
@@ -73,6 +74,7 @@ Go module `github.com/chengxilo/serify` (Go 1.25); there is no package at the re
 ```bash
 go build -o serify ./cmd/serify
 go run ./cmd/serify run --ref rust --cases examples/appdata/cases examples/appdata/go examples/appdata/rust
+go run ./cmd/serify gen --cases <suite> --count 100 --seed 1 --out <dir>   # random cases, judged by the reference
 go run ./cmd/serify import ssz --specs <consensus-specs> --tests <…>/tests/minimal/phase0/ssz_static \
    --preset minimal --fork phase0 --out <dir>     # fixtures: internal/sszimport/testdata (not ours: no headers)
 #   --no-build  --audit  --full-matrix  --output table|json|junit  --csv <path>  --startup-timeout <s>
