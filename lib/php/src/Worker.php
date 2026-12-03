@@ -26,7 +26,7 @@ class Worker
      * array. Null means the worker does not implement it. '*' matches any
      * type/format and backs the single-type run() below.
      *
-     * Public, and separate from runSuite, so it can be tested without stdin: a
+     * Public, and separate from runSuite, so it can be tested without a runner: a
      * registration shape this fails to understand is reported SKIPPED, which
      * reads exactly like a worker that does not implement the type.
      *
@@ -74,17 +74,9 @@ class Worker
         $deserialize = null;
         $auditEnabled = false;
 
-        // stdout carries only protocol lines. Without a php.ini (Docker's php
-        // images, some CI runners) PHP prints warnings to stdout, and one there
-        // breaks the stream the runner reads.
-        ini_set('display_errors', 'stderr');
+        $runner = self::connectToRunner();
 
-        $stdin = fopen('php://stdin', 'r');
-        if ($stdin === false) {
-            throw new \RuntimeException('cannot open php://stdin');
-        }
-
-        while (($line = fgets($stdin)) !== false) {
+        while (($line = fgets($runner)) !== false) {
             $line = trim($line);
             if ($line === '') {
                 continue;
@@ -94,7 +86,7 @@ class Worker
             if (!is_array($msg)) {
                 // Answered rather than dropped: the runner would otherwise wait
                 // out its timeout.
-                self::emit(['op' => '', 'status' => 'ERROR', 'error' => 'malformed request: ' . json_last_error_msg()]);
+                self::emit($runner, ['op' => '', 'status' => 'ERROR', 'error' => 'malformed request: ' . json_last_error_msg()]);
                 continue;
             }
 
@@ -103,7 +95,7 @@ class Worker
 
             switch ($op) {
                 case 'ping':
-                    self::emit([
+                    self::emit($runner, [
                         'op' => 'ping',
                         'status' => 'OK',
                         'protocol_version' => self::PROTOCOL_VERSION,
@@ -118,18 +110,18 @@ class Worker
                     if ($pair === null) {
                         $serialize = null;
                         $deserialize = null;
-                        self::emit(['op' => 'bind', 'status' => 'SKIPPED']);
+                        self::emit($runner, ['op' => 'bind', 'status' => 'SKIPPED']);
                         break;
                     }
                     $kinds = self::unsupportedKinds($schema);
                     if ($kinds !== []) {
                         $serialize = null;
                         $deserialize = null;
-                        self::emit(['op' => 'bind', 'status' => 'UNSUPPORTED', 'kinds' => $kinds]);
+                        self::emit($runner, ['op' => 'bind', 'status' => 'UNSUPPORTED', 'kinds' => $kinds]);
                         break;
                     }
                     [$serialize, $deserialize] = $pair;
-                    self::emit(['op' => 'bind', 'status' => 'OK']);
+                    self::emit($runner, ['op' => 'bind', 'status' => 'OK']);
                     break;
 
                 case 'serialize':
@@ -181,9 +173,9 @@ class Worker
                         if (!empty($audit)) {
                             $resp['audit'] = $audit;
                         }
-                        self::emit($resp);
+                        self::emit($runner, $resp);
                     } catch (\Throwable $e) {
-                        self::emit(['id' => $id, 'op' => 'serialize', 'status' => 'ERROR', 'error' => $e->getMessage()]);
+                        self::emit($runner, ['id' => $id, 'op' => 'serialize', 'status' => 'ERROR', 'error' => $e->getMessage()]);
                     }
                     break;
 
@@ -226,9 +218,9 @@ class Worker
                         if (!empty($audit)) {
                             $resp['audit'] = $audit;
                         }
-                        self::emit($resp);
+                        self::emit($runner, $resp);
                     } catch (\Throwable $e) {
-                        self::emit(['id' => $id, 'op' => 'deserialize', 'status' => 'ERROR', 'error' => $e->getMessage()]);
+                        self::emit($runner, ['id' => $id, 'op' => 'deserialize', 'status' => 'ERROR', 'error' => $e->getMessage()]);
                     }
                     break;
 
@@ -236,10 +228,10 @@ class Worker
                     exit(0);
 
                 default:
-                    self::emit(['id' => $id, 'op' => $op, 'status' => 'ERROR', 'error' => "unknown op \"$op\""]);
+                    self::emit($runner, ['id' => $id, 'op' => $op, 'status' => 'ERROR', 'error' => "unknown op \"$op\""]);
             }
         }
-        fclose($stdin);
+        fclose($runner);
     }
 
     // ── Schema parsing ────────────────────────────────────────────────────
@@ -1054,8 +1046,53 @@ class Worker
 
     // ── Emit ──────────────────────────────────────────────────────────────
 
-    private static function emit(array $obj): void
+    private const ADDR_ENV = 'SERIFY_ADDR';
+    private const TOKEN_ENV = 'SERIFY_TOKEN';
+
+    /**
+     * Connects to the runner and sends it the token: the protocol has a stream
+     * of its own because anything the worker prints to stdout, PHP's own
+     * warnings included, would corrupt it there.
+     *
+     * @return resource
+     */
+    private static function connectToRunner()
     {
-        fwrite(STDOUT, json_encode($obj) . "\n");
+        $addr = getenv(self::ADDR_ENV);
+        $token = getenv(self::TOKEN_ENV);
+        if ($addr === false || $addr === '' || $token === false || $token === '') {
+            throw new \RuntimeException(self::ADDR_ENV . ' and ' . self::TOKEN_ENV
+                . ' are not set: a worker runs under the serify runner, which sets them');
+        }
+        // One small message per round trip: Nagle's algorithm would hold each
+        // behind the ACK of the last.
+        $context = stream_context_create(['socket' => ['tcp_nodelay' => true]]);
+        $runner = stream_socket_client("tcp://$addr", $errno, $errstr, 30, STREAM_CLIENT_CONNECT, $context);
+        if ($runner === false) {
+            throw new \RuntimeException("connect to the runner at $addr: $errstr");
+        }
+        // The runner can be quiet for longer than default_socket_timeout, after
+        // which a read would fail as though the runner had gone; -1 waits forever.
+        stream_set_timeout($runner, -1);
+        self::send($runner, $token . "\n");
+        return $runner;
+    }
+
+    /** @param resource $runner */
+    private static function emit($runner, array $obj): void
+    {
+        self::send($runner, json_encode($obj) . "\n");
+    }
+
+    /** @param resource $runner */
+    private static function send($runner, string $text): void
+    {
+        while ($text !== '') {
+            $n = fwrite($runner, $text);
+            if ($n === false || $n === 0) {
+                throw new \RuntimeException('write to the runner failed');
+            }
+            $text = substr($text, $n);
+        }
     }
 }
