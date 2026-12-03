@@ -288,6 +288,10 @@ class CustomerRecord
 
     public static function fromJson(string $data): self
     {
+        // Go writes a float32 negative zero as -0, which json_decode reads as the
+        // integer 0, dropping the sign that is part of the float's value; written
+        // -0.0 it stays a float.
+        $data = preg_replace('/"fraud_score"\s*:\s*-0(?=\s*[,}])/', '"fraud_score":-0.0', $data);
         $o = json_decode($data, true, 512, JSON_BIGINT_AS_STRING | JSON_THROW_ON_ERROR);
         requireKeys($o, [
             'customer_id', 'email', 'display_name', 'age', 'email_verified', 'fraud_score',

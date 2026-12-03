@@ -187,7 +187,7 @@ export class CustomerRecord {
       display_name: this.display_name,
       age: this.age,
       email_verified: this.email_verified,
-      fraud_score: this.fraud_score,
+      fraud_score: Object.is(this.fraud_score, -0) ? '-0' : this.fraud_score,
       loyalty_points: this.loyalty_points,
       signup_ts: this.signup_ts.toString(),
       avatar_sha256: this.avatar_sha256.toString('base64'),
@@ -202,7 +202,7 @@ export class CustomerRecord {
       wishlist_skus: this.wishlist_skus,
       preferences: Object.fromEntries(this.preferences),
     };
-    return Buffer.from(unquoteBigints(JSON.stringify(obj)), 'utf8');
+    return Buffer.from(unquoteNegativeZero(unquoteBigints(JSON.stringify(obj))), 'utf8');
   }
 
   static fromJSON(data: Buffer): CustomerRecord {
@@ -252,6 +252,13 @@ const BIG_KEYS = 'customer_id|signup_ts|amount_minor';
 
 function unquoteBigints(text: string): string {
   return text.replace(new RegExp(`"(${BIG_KEYS})":"(-?\\d+)"`, 'g'), '"$1":$2');
+}
+
+// JSON.stringify writes -0 as 0, but the sign is part of a float's value, so a
+// negative zero crosses as the string "-0" and is unquoted here, as the 64-bit
+// fields are. JSON.parse reads -0 back unaided.
+function unquoteNegativeZero(text: string): string {
+  return text.replace('"fraud_score":"-0"', '"fraud_score":-0');
 }
 
 function quoteBigints(text: string): string {

@@ -233,6 +233,10 @@ test Customer {
     preferences: { "": "" },
   }
 
+  /// A float's sign survives zero: JSON.stringify writes -0 as 0, and Python's
+  /// json reads the -0 Go writes as the integer 0.
+  case negative_zero_score = typical with { fraud_score: -0.0 }
+
   // A small customer written out by hand. Every field of the json format is
   // required, and the cases after it each leave something out of this document.
   case complete = {

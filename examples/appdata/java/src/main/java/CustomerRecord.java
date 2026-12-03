@@ -5,10 +5,12 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -216,8 +218,20 @@ public final class CustomerRecord {
         }
     }
 
+    // Go writes a float32 negative zero as -0, which Jackson reads as the integer
+    // 0, dropping the sign that is part of the float's value; written -0.0 it
+    // stays a float.
+    private static final Pattern NEGATIVE_ZERO_SCORE =
+        Pattern.compile("\"fraud_score\"\\s*:\\s*-0(?=\\s*[,}])");
+
+    private static byte[] negativeZeroAsFloat(byte[] data) {
+        String text = new String(data, StandardCharsets.UTF_8);
+        return NEGATIVE_ZERO_SCORE.matcher(text).replaceAll("\"fraud_score\":-0.0")
+            .getBytes(StandardCharsets.UTF_8);
+    }
+
     private static CustomerRecord parseJson(byte[] data) throws Exception {
-        JsonNode o = JSON.readTree(data);
+        JsonNode o = JSON.readTree(negativeZeroAsFloat(data));
         var c = new CustomerRecord();
 
         // bigIntegerValue(), not asLong(): Jackson clamps an out-of-range long,
