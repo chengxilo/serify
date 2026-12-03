@@ -94,7 +94,9 @@ import of the clients' fuzzing corpora.
 default decoding copies; with `deserialize(bytes, {reuseBytes: true})`,
 `@chainsafe/ssz` 1.9.1 hands back views into the input and, decoding a Bitlist,
 clears the delimiter bit in the caller's buffer, which then encodes a shorter
-Bitlist. The Lodestar worker keeps the default.
+Bitlist: a known bug ([ChainSafe/ssz#559](https://github.com/ChainSafe/ssz/issues/559)),
+whose fix ([#563](https://github.com/ChainSafe/ssz/pull/563)) is not merged. The
+Lodestar worker keeps the default.
 
 ## Order
 
