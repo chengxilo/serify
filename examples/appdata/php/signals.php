@@ -104,12 +104,10 @@ class SignalCapture
     /** Read a u32 count, then that many fixed-width elements of $size bytes. */
     private static function unpackEach(string $data, int &$off, int $size, callable $f): array
     {
-        $n = unpack('V', substr($data, $off, 4))[1];
-        $off += 4;
+        $n = unpack('V', readBytes($data, $off, 4))[1];
         $out = [];
         for ($i = 0; $i < $n; $i++) {
-            $out[] = $f(substr($data, $off, $size));
-            $off += $size;
+            $out[] = $f(readBytes($data, $off, $size));
         }
         return $out;
     }
@@ -119,8 +117,7 @@ class SignalCapture
         $s = new self();
         $off = 0;
 
-        $s->captureId = decodeUnsigned(substr($data, $off, 8));
-        $off += 8;
+        $s->captureId = decodeUnsigned(readBytes($data, $off, 8));
 
         $s->flags = self::unpackEach($data, $off, 1, fn($b) => unpack('C', $b)[1] !== 0);
         $s->rawFrame = self::unpackEach($data, $off, 1, fn($b) => unpack('C', $b)[1]);
@@ -136,15 +133,13 @@ class SignalCapture
         $s->gains = self::unpackEach($data, $off, 4, fn($b) => unpack('g', $b)[1]);
         $s->voltages = self::unpackEach($data, $off, 8, fn($b) => unpack('e', $b)[1]);
 
-        $nameCount = unpack('V', substr($data, $off, 4))[1];
-        $off += 4;
+        $nameCount = unpack('V', readBytes($data, $off, 4))[1];
         $s->channelNames = [];
         for ($i = 0; $i < $nameCount; $i++) {
             $s->channelNames[] = readLenPrefixed($data, $off);
         }
 
-        $payloadCount = unpack('V', substr($data, $off, 4))[1];
-        $off += 4;
+        $payloadCount = unpack('V', readBytes($data, $off, 4))[1];
         $s->payloads = [];
         for ($i = 0; $i < $payloadCount; $i++) {
             $s->payloads[] = readLenPrefixed($data, $off);
@@ -152,25 +147,21 @@ class SignalCapture
 
         $s->checksum = [];
         for ($i = 0; $i < 4; $i++) {
-            $s->checksum[] = unpack('C', substr($data, $off, 1))[1];
-            $off += 1;
+            $s->checksum[] = unpack('C', readBytes($data, $off, 1))[1];
         }
         $s->window = [];
         for ($i = 0; $i < 3; $i++) {
-            $s->window[] = (int) decodeSigned(substr($data, $off, 2));
-            $off += 2;
+            $s->window[] = (int) decodeSigned(readBytes($data, $off, 2));
         }
 
-        if (unpack('C', substr($data, $off, 1))[1] === 0) {
+        if (unpack('C', readBytes($data, $off, 1))[1] === 0) {
             $s->droppedFrames = null;
-            $off += 1;
         } else {
-            $s->droppedFrames = unpack('V', substr($data, $off + 1, 4))[1];
-            $off += 5;
+            $s->droppedFrames = unpack('V', readBytes($data, $off, 4))[1];
         }
 
-        $s->mode = self::MODES[unpack('C', substr($data, $off, 1))[1]];
-        $off += 1;
+        $ordinal = unpack('C', readBytes($data, $off, 1))[1];
+        $s->mode = self::MODES[$ordinal] ?? throw new RuntimeException("unknown mode ordinal $ordinal");
 
         return $s;
     }
