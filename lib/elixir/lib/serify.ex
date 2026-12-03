@@ -14,9 +14,7 @@ defmodule WorkerLib do
 
       escript: [main_module: MyWorker]
 
-  Requires OTP 27 or newer. Older releases read stdin through a device that
-  silently drops control characters, corrupting case data before a worker sees
-  it.
+  Requires OTP 27 or newer.
   """
 
   # The protocol revision this library speaks. The runner requires an exact
@@ -82,7 +80,8 @@ defmodule WorkerLib do
   the runner as SKIPPED rather than failing the run.
   """
   def run_suite(suite) do
-    loop(suite, nil, nil, nil, false)
+    Process.put(:serify_runner, connect_to_runner())
+    loop(suite, nil, nil, nil, false, "")
   end
 
   @doc """
@@ -90,7 +89,7 @@ defmodule WorkerLib do
   field-map-level `{serialize, deserialize}` the run loop calls, or nil. `"*"`
   matches any type/format and backs the single-type `run/2` above.
 
-  Public, and separate from the run loop, so it can be tested without stdin: an
+  Public, and separate from the run loop, so it can be tested without a runner: an
   unresolved (type, format) is reported SKIPPED, so a registration shape this
   silently fails to understand produces a *green* conformance run made entirely
   of SKIPs — indistinguishable from a worker that honestly does not implement
@@ -130,11 +129,54 @@ defmodule WorkerLib do
     end
   end
 
-  defp loop(suite, ser, deser, schema, audit_enabled) do
-    case IO.read(:line) do
+  @addr_env "SERIFY_ADDR"
+  @token_env "SERIFY_TOKEN"
+
+  # The protocol has a stream of its own because anything the worker prints to
+  # stdout would corrupt it there.
+  defp connect_to_runner do
+    addr = System.get_env(@addr_env)
+    token = System.get_env(@token_env)
+
+    if addr in [nil, ""] or token in [nil, ""] do
+      raise "#{@addr_env} and #{@token_env} are not set: a worker runs under the serify runner, which sets them"
+    end
+
+    [_, host, port] = Regex.run(~r/^(.*):(\d+)$/, addr)
+
+    # nodelay: one small message per round trip, and Nagle's algorithm would
+    # hold each behind the ACK of the last.
+    case :gen_tcp.connect(String.to_charlist(host), String.to_integer(port),
+           [:binary, packet: :raw, active: false, nodelay: true]) do
+      {:ok, socket} ->
+        :ok = :gen_tcp.send(socket, [token, "\n"])
+        socket
+
+      {:error, reason} ->
+        raise "connect to the runner at #{addr}: #{inspect(reason)}"
+    end
+  end
+
+  # Raw packets, split here: :gen_tcp's line mode truncates a line longer than
+  # its receive buffer.
+  defp read_line(buffer) do
+    case :binary.split(buffer, "\n") do
+      [line, rest] ->
+        {line, rest}
+
+      [_] ->
+        case :gen_tcp.recv(Process.get(:serify_runner), 0) do
+          {:ok, data} -> read_line(buffer <> data)
+          {:error, :closed} -> :eof
+          {:error, reason} -> raise "read a request from the runner: #{inspect(reason)}"
+        end
+    end
+  end
+
+  defp loop(suite, ser, deser, schema, audit_enabled, buffer) do
+    case read_line(buffer) do
       :eof -> :ok
-      {:error, reason} -> raise "read request from stdin: #{inspect(reason)}"
-      line ->
+      {line, buffer} ->
         line = String.trim(line)
 
         {ser, deser, schema, audit_enabled} =
@@ -162,7 +204,7 @@ defmodule WorkerLib do
             end
           end
 
-        loop(suite, ser, deser, schema, audit_enabled)
+        loop(suite, ser, deser, schema, audit_enabled, buffer)
     end
   end
 
@@ -700,7 +742,7 @@ defmodule WorkerLib do
   # Emit
 
   defp emit(obj) do
-    IO.puts(Jason.encode!(obj))
+    :ok = :gen_tcp.send(Process.get(:serify_runner), [Jason.encode!(obj), "\n"])
   end
 
 end
