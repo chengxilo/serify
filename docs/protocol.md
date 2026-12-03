@@ -6,10 +6,33 @@ implement a worker in any language without referencing the Go source.
 
 ## Transport
 
-The runner starts a worker subprocess and communicates over **stdin** (requests)
-and **stdout** (responses). Each message is a single **JSON object terminated by
-a newline (`\n`)** — i.e. [NDJSON](https://github.com/ndjson/ndjson-spec).
-Stderr is reserved for diagnostic output and is never parsed by the runner.
+The runner listens on a loopback TCP port, then starts the worker subprocess
+with two environment variables:
+
+| Variable | Value |
+|----------|-------|
+| `SERIFY_ADDR` | The `host:port` to connect to, e.g. `127.0.0.1:41233` |
+| `SERIFY_TOKEN` | A random token that proves the connection is the worker's |
+
+The worker connects to `SERIFY_ADDR` and sends `SERIFY_TOKEN` followed by a
+newline as its first line. From then on the connection carries the protocol:
+requests from the runner, responses from the worker, each a single **JSON object
+terminated by a newline (`\n`)** — i.e.
+[NDJSON](https://github.com/ndjson/ndjson-spec), in UTF-8. A worker started
+without both variables set must fail at once rather than fall back to anything.
+
+The protocol has a connection of its own so that nothing else the worker prints
+can corrupt it. The worker's **stdout and stderr** are diagnostic output: the
+runner collects both and quotes their last lines when a worker fails to start,
+but never parses them. Stdin carries nothing.
+
+Each request waits for its response, so every message is one small write:
+workers should set `TCP_NODELAY`, or Nagle's algorithm holds each response back
+until the previous one is acknowledged.
+
+The runner waits `--startup-timeout` seconds for the connection. A worker that
+exits before connecting, never connects, or sends the wrong token fails to
+start.
 
 ## Messages
 
@@ -298,8 +321,9 @@ anything about itself.
 {"op": "exit"}
 ```
 
-The worker should terminate cleanly. The runner closes stdin after sending this
-message. No response is expected.
+The worker should terminate cleanly. The runner closes the connection after
+sending this message, so a worker that reads end-of-stream should exit too. No
+response is expected.
 
 ## Status codes
 

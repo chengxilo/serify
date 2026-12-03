@@ -14,6 +14,7 @@ import (
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/proto"
+	"github.com/chengxilo/serify/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,21 +44,9 @@ while read line; do
 done
 `
 
-// stubCmd writes script and returns the command that runs it. It runs under
-// sh rather than being exec'd itself: while a parallel test holds a file open
-// for writing, a fork elsewhere inherits that descriptor until its exec, and
-// exec'ing a file some process has open for writing fails with ETXTBSY
-// (golang/go#22315). sh only reads the script.
-func stubCmd(t *testing.T, script string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "worker.sh")
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o644))
-	return "sh " + path
-}
-
 func startScript(t *testing.T, script string) (*Worker, error) {
 	t.Helper()
-	w, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: stubCmd(t, script), Language: "stub"}, 5)
+	w, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: testutil.StubCommand(t, script), Language: "stub"}, 5)
 	if err == nil {
 		t.Cleanup(func() { _ = w.Stop() })
 	}
@@ -81,13 +70,15 @@ func rawWorker(t *testing.T, cmd *exec.Cmd) *Worker {
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	return &Worker{
+	w := &Worker{
 		Language: "test",
 		cmd:      cmd,
-		stdin:    stdin,
+		conn:     stdin,
 		writer:   proto.NewWriter(stdin),
 		reader:   proto.NewReader(stdout),
 	}
+	w.watch()
+	return w
 }
 
 var fieldY = conf.FieldType{Base: "struct", Fields: []conf.Field{{Name: "y", Type: conf.FieldType{Base: "string"}}}}
@@ -95,7 +86,6 @@ var fieldY = conf.FieldType{Base: "struct", Fields: []conf.Field{{Name: "y", Typ
 func TestStart_Handshake(t *testing.T) {
 	w := startStub(t)
 	assert.Equal(t, "stub", w.Language)
-	assert.NotNil(t, w.Stderr(), "Stderr() should return a slice, not nil")
 }
 
 func TestStart_BadCommand(t *testing.T) {
@@ -280,4 +270,75 @@ cat >/dev/null
 			assert.Equal(t, tc.want, unsupported.Kinds)
 		})
 	}
+}
+
+// startRaw runs script with no prelude, for tests of a worker that never
+// connects or connects wrongly.
+func startRaw(t *testing.T, script string, timeoutSec int) error {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "worker.sh")
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o644))
+	w, err := Start(context.Background(), StartInfo{Dir: t.TempDir(), RunCmd: "bash " + path, Language: "raw"}, timeoutSec)
+	if err == nil {
+		_ = w.Stop()
+	}
+	return err
+}
+
+// A worker that dies before it connects fails at once, quoting what it printed
+// on either stream.
+func TestStart_ExitsBeforeConnecting(t *testing.T) {
+	start := time.Now()
+	err := startRaw(t, "echo 'on stdout'\necho 'on stderr' >&2\nexit 3\n", 30)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 10*time.Second, "an exit must not wait out the startup timeout")
+	assert.ErrorContains(t, err, "exited during startup (exit status 3)")
+	assert.ErrorContains(t, err, "on stdout\n  on stderr")
+}
+
+func TestStart_ExitsCleanlyBeforeConnecting(t *testing.T) {
+	assert.ErrorContains(t, startRaw(t, "exit 0\n", 30), "exited during startup (exit status 0)")
+}
+
+func TestStart_NeverConnects(t *testing.T) {
+	err := startRaw(t, "echo waiting\nsleep 30\n", 1)
+	assert.ErrorIs(t, err, ErrTimeout)
+	assert.ErrorContains(t, err, "did not connect to "+proto.AddrEnv)
+	assert.ErrorContains(t, err, "waiting")
+}
+
+func TestStart_WrongToken(t *testing.T) {
+	err := startRaw(t, `exec 3<>"/dev/tcp/${SERIFY_ADDR%:*}/${SERIFY_ADDR##*:}"
+echo not-the-token >&3
+sleep 30
+`, 5)
+	assert.ErrorContains(t, err, `sent "not-the-token", not the token in `+proto.TokenEnv)
+}
+
+// A worker that connects and then dies says so with its output, like one that
+// never connected.
+func TestStart_ExitsAfterConnecting(t *testing.T) {
+	_, err := startScript(t, "echo 'panic: boom' >&2\nexit 2\n")
+	assert.ErrorIs(t, err, ErrExited)
+	assert.ErrorContains(t, err, "panic: boom")
+}
+
+// Output collection must not wait on the lock a request holds: a worker that
+// prints more than a pipe buffer while answering would block on the write and
+// never answer.
+func TestSend_LoudWorker(t *testing.T) {
+	w, err := startScript(t, `while read line; do
+  case "$line" in
+    *'"op":"ping"'*) `+pingOK+` ;;
+    *'"op":"serialize"'*)
+      { head -c 1000000 /dev/zero | tr '\0' 'x' | fold -w 100; echo; } >&2
+      echo '{"id":"t1","op":"serialize","status":"OK","hex":"aa"}' ;;
+  esac
+done
+`)
+	require.NoError(t, err)
+	resp, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 5)
+	require.NoError(t, err)
+	assert.Equal(t, "aa", resp.Hex)
+	assert.Eventually(t, func() bool { return len(w.Output()) == 10000 }, 5*time.Second, 10*time.Millisecond)
 }

@@ -104,7 +104,7 @@ func NewConverter[T, Carrier any](from func(Carrier) (T, error), to func(T) Carr
 }
 
 // Suite is the top-level worker configuration.
-// In and Out default to os.Stdin / os.Stdout when nil.
+// In and Out replace the connection to the runner when both are set (tests).
 type Suite struct {
 	In    io.Reader
 	Out   io.Writer

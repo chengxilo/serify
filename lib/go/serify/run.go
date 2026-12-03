@@ -12,6 +12,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 
 	"github.com/chengxilo/serify/internal/proto"
@@ -134,19 +136,22 @@ func deserializeAudit(
 	return fromAuditView(view, root), audit
 }
 
-// Run executes the NDJSON worker protocol. Suite.In and Suite.Out default to
-// os.Stdin and os.Stdout. All serializer/deserializer functions are validated
-// and wrapped at startup; a signature mismatch causes an immediate panic.
+// Run executes the NDJSON worker protocol over a TCP connection to the runner,
+// found through the environment the runner sets, or over Suite.In and
+// Suite.Out when both are set. All serializer/deserializer functions are
+// validated and wrapped at startup; a signature mismatch causes an immediate
+// panic.
 //
 //nolint:gocognit,gocyclo,cyclop,funlen // NDJSON protocol loop: one branch per wire op, each with its own error paths
 func Run(suite Suite) {
-	in := suite.In
-	if in == nil {
-		in = os.Stdin
+	in, out := suite.In, suite.Out
+	if (in == nil) != (out == nil) {
+		panic("serify: set both Suite.In and Suite.Out, or neither to talk to the runner")
 	}
-	out := suite.Out
-	if out == nil {
-		out = os.Stdout
+	if in == nil {
+		conn := connectToRunner()
+		defer func() { _ = conn.Close() }()
+		in, out = conn, conn
 	}
 
 	types := parseTypes(suite)
@@ -410,4 +415,23 @@ func Run(suite Suite) {
 	if err := scanner.Err(); err != nil {
 		panic(fmt.Sprintf("serify: read request: %v", err))
 	}
+}
+
+// connectToRunner dials the runner and sends its token: the protocol needs a
+// stream of its own, since anything the worker prints to stdout would corrupt
+// it there.
+func connectToRunner() net.Conn {
+	addr, token := os.Getenv(proto.AddrEnv), os.Getenv(proto.TokenEnv)
+	if addr == "" || token == "" {
+		panic(fmt.Sprintf("serify: %s and %s are not set: a worker runs under the serify runner, which sets them",
+			proto.AddrEnv, proto.TokenEnv))
+	}
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		panic(fmt.Sprintf("serify: connect to the runner at %s: %v", addr, err))
+	}
+	if _, err := io.WriteString(conn, token+"\n"); err != nil {
+		panic(fmt.Sprintf("serify: send the token to the runner: %v", err))
+	}
+	return conn
 }

@@ -7,9 +7,12 @@ package worker
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,17 +27,25 @@ import (
 	"github.com/chengxilo/serify/internal/proto"
 )
 
-// shutdownGrace is how long Close waits for a worker to exit after the "exit"
-// request before killing the process.
-const shutdownGrace = 5 * time.Second
+const (
+	// shutdownGrace is how long Close waits for a worker to exit after the "exit"
+	// request before killing the process.
+	shutdownGrace = 5 * time.Second
+	// outputTailLines is how much of a worker's own output an error that ends
+	// its startup quotes.
+	outputTailLines = 20
+	// outputDrainWait bounds the wait for a dead worker's last output: a child
+	// it left running can hold the pipe open.
+	outputDrainWait = time.Second
+)
 
 // Fatal transport errors: after any of these the worker process is gone or out
 // of sync with the runner, and is killed (see markFatal).
 var (
 	// ErrTimeout means the worker did not answer in time.
 	ErrTimeout = errors.New("timeout")
-	// ErrExited means the worker's stdout closed before it answered: the process
-	// exited or crashed.
+	// ErrExited means the worker's connection closed before it answered: the
+	// process exited or crashed.
 	ErrExited     = errors.New("worker exited")
 	errIDMismatch = errors.New("response id mismatch")
 	errOpMismatch = errors.New("response op mismatch")
@@ -63,16 +74,25 @@ type Worker struct {
 	// each scalar type it cannot hold whole.
 	Domains conf.Domains
 
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
+	cmd *exec.Cmd
+	// exited is closed once the process has exited, with exitErr set.
+	exited  chan struct{}
+	exitErr error
 
+	// conn carries the protocol; closing it unblocks a reader parked on it.
+	conn   io.Closer
 	writer *proto.Writer
 	reader *proto.Reader
 
-	mu          sync.Mutex
-	stderrLines []string
-	dead        bool
-	deadReason  string
+	mu         sync.Mutex
+	dead       bool
+	deadReason string
+
+	// A lock of its own: mu is held while a request waits for its answer, and
+	// a worker blocked writing its output could then never answer.
+	outputMu   sync.Mutex
+	output     []string
+	outputDone chan struct{}
 }
 
 // StartInfo describes the worker process to launch.
@@ -106,50 +126,165 @@ func Start(ctx context.Context, info StartInfo, timeoutSec int) (*Worker, error)
 		}
 	}
 
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("listen for the %s worker: %w", lang, err)
+	}
+	defer func() { _ = ln.Close() }()
+	token, err := newToken()
+	if err != nil {
+		return nil, err
+	}
+
 	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
 	cmd.Dir = dir
-
-	stdin, err := cmd.StdinPipe()
+	cmd.Env = append(os.Environ(), proto.AddrEnv+"="+ln.Addr().String(), proto.TokenEnv+"="+token)
+	// One pipe for both streams keeps what the worker printed in order. The
+	// runner owns its read end, so Wait never closes it under the reader.
+	outR, outW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	cmd.Stdout, cmd.Stderr = outW, outW
+	err = cmd.Start()
+	_ = outW.Close()
 	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-
-	if err := cmd.Start(); err != nil {
+		_ = outR.Close()
 		return nil, fmt.Errorf("start %s worker: %w", lang, err)
 	}
 
-	w := &Worker{
-		Language: lang,
-		Dir:      dir,
-		cmd:      cmd,
-		stdin:    stdin,
-		writer:   proto.NewWriter(stdin),
-		reader:   proto.NewReader(stdout),
-	}
+	w := &Worker{Language: lang, Dir: dir, cmd: cmd}
+	w.watch()
+	w.outputDone = make(chan struct{})
+	go w.collectOutput(outR)
 
-	go func() {
-		s := bufio.NewScanner(stderr)
-		for s.Scan() {
-			w.mu.Lock()
-			w.stderrLines = append(w.stderrLines, s.Text())
-			w.mu.Unlock()
-		}
-	}()
+	conn, br, err := w.accept(ctx, ln, token, timeoutSec)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("start %s worker: %w", lang, err)
+	}
+	w.conn = conn
+	w.writer = proto.NewWriter(conn)
+	w.reader = proto.NewReader(br)
 
 	if err := w.ping(ctx, timeoutSec); err != nil {
 		_ = w.Stop()
+		if errors.Is(err, ErrExited) {
+			err = fmt.Errorf("%w%s", err, w.outputTail())
+		}
 		return nil, fmt.Errorf("failed to ping %s worker: %w", lang, err)
 	}
 
 	return w, nil
+}
+
+func newToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("make a worker token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// watch reaps the process once it exits and closes w.exited.
+func (w *Worker) watch() {
+	w.exited = make(chan struct{})
+	go func() {
+		w.exitErr = w.cmd.Wait()
+		close(w.exited)
+	}()
+}
+
+func (w *Worker) collectOutput(r io.ReadCloser) {
+	defer close(w.outputDone)
+	defer func() { _ = r.Close() }()
+	s := bufio.NewScanner(r)
+	for s.Scan() {
+		w.outputMu.Lock()
+		w.output = append(w.output, s.Text())
+		w.outputMu.Unlock()
+	}
+}
+
+// accept waits for the worker to connect and send its token, and returns the
+// connection with a reader that holds whatever followed the token.
+func (w *Worker) accept(
+	ctx context.Context, ln net.Listener, token string, timeoutSec int,
+) (net.Conn, *bufio.Reader, error) {
+	timeout := time.Duration(timeoutSec) * time.Second
+	type result struct {
+		conn net.Conn
+		br   *bufio.Reader
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			ch <- result{err: err}
+			return
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(timeout))
+		br := bufio.NewReader(conn)
+		line, err := br.ReadString('\n')
+		_ = conn.SetReadDeadline(time.Time{})
+		switch {
+		case err != nil:
+			err = fmt.Errorf("read the worker's token: %w", err)
+		case strings.TrimRight(line, "\r\n") != token:
+			err = fmt.Errorf("a connection to the worker's port sent %q, not the token in %s", strings.TrimSpace(line), proto.TokenEnv)
+		}
+		if err != nil {
+			_ = conn.Close()
+			ch <- result{err: err}
+			return
+		}
+		ch <- result{conn: conn, br: br}
+	}()
+
+	// Closing the listener ends a pending Accept; a connection the goroutine
+	// still delivers is closed unused.
+	abandon := func() {
+		_ = ln.Close()
+		go func() {
+			if r := <-ch; r.conn != nil {
+				_ = r.conn.Close()
+			}
+		}()
+	}
+	select {
+	case r := <-ch:
+		return r.conn, r.br, r.err
+	case <-w.exited:
+		abandon()
+		status := "exit status 0"
+		if w.exitErr != nil {
+			status = w.exitErr.Error()
+		}
+		return nil, nil, fmt.Errorf("worker exited during startup (%s)%s", status, w.outputTail())
+	case <-time.After(timeout):
+		abandon()
+		return nil, nil, fmt.Errorf("%w: the worker did not connect to %s within %ds%s",
+			ErrTimeout, proto.AddrEnv, timeoutSec, w.outputTail())
+	case <-ctx.Done():
+		abandon()
+		return nil, nil, fmt.Errorf("context cancelled: %w", ctx.Err())
+	}
+}
+
+// outputTail quotes the last lines the worker printed, for an error that ends
+// its startup.
+func (w *Worker) outputTail() string {
+	select {
+	case <-w.outputDone:
+	case <-time.After(outputDrainWait):
+	}
+	out := w.Output()
+	if len(out) == 0 {
+		return ""
+	}
+	out = out[max(0, len(out)-outputTailLines):]
+	return "; its last output:\n  " + strings.Join(out, "\n  ")
 }
 
 // ping is the startup handshake: it confirms the process came up and speaks the
@@ -347,9 +482,9 @@ func (w *Worker) killAndMark(reason string) {
 	w.dead = true
 	w.deadReason = reason
 	_ = w.cmd.Process.Kill()
-	// Reap asynchronously: Wait also closes the stdout pipe, which unblocks any
-	// reader goroutine still parked on it.
-	go func() { _ = w.cmd.Wait() }()
+	// A child the worker left running could hold the socket open, so closing
+	// it here is what unblocks a reader still parked on it.
+	_ = w.conn.Close()
 }
 
 // Stop sends exit and waits for the process to finish. If the worker does not
@@ -367,27 +502,22 @@ func (w *Worker) Stop() error {
 	// A worker that already exited cannot take the request; Wait reports how
 	// it ended.
 	_ = w.writer.Write(proto.NewExitRequest())
-	_ = w.stdin.Close()
-
-	done := make(chan error, 1)
-	go func() {
-		done <- w.cmd.Wait()
-	}()
+	_ = w.conn.Close()
 
 	select {
-	case err := <-done:
-		return err
+	case <-w.exited:
+		return w.exitErr
 	case <-time.After(shutdownGrace):
 		_ = w.cmd.Process.Kill()
-		return fmt.Errorf("worker %s did not exit within %s; killed: %w", w.Language, shutdownGrace, <-done)
+		<-w.exited
+		return fmt.Errorf("worker %s did not exit within %s; killed: %w", w.Language, shutdownGrace, w.exitErr)
 	}
 }
 
-// Stderr returns collected stderr output.
-func (w *Worker) Stderr() []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	out := make([]string, len(w.stderrLines))
-	copy(out, w.stderrLines)
-	return out
+// Output returns what the worker printed to stdout and stderr so far, in order.
+// The protocol has a connection of its own, so none of it is parsed.
+func (w *Worker) Output() []string {
+	w.outputMu.Lock()
+	defer w.outputMu.Unlock()
+	return slices.Clone(w.output)
 }

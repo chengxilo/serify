@@ -9,8 +9,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +17,7 @@ import (
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/report"
+	"github.com/chengxilo/serify/internal/testutil"
 	"github.com/chengxilo/serify/internal/worker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,12 +62,8 @@ var (
 
 func startStubWorker(t *testing.T, lang, script string) *worker.Worker {
 	t.Helper()
-	// Run under sh, not exec'd: a parallel test's fork can hold the script
-	// open for writing, and exec'ing it then fails with ETXTBSY
-	// (golang/go#22315). sh only reads it.
-	path := filepath.Join(t.TempDir(), "stub.sh")
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o644))
-	w, err := worker.Start(context.Background(), worker.StartInfo{Dir: t.TempDir(), RunCmd: "sh " + path, Language: lang}, 5)
+	w, err := worker.Start(context.Background(),
+		worker.StartInfo{Dir: t.TempDir(), RunCmd: testutil.StubCommand(t, script), Language: lang}, 5)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Stop() })
 	return w
