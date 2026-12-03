@@ -68,6 +68,7 @@ agreement by hand.
   - [A worked example](#a-worked-example)
 - [`serify validate`](#serify-validate)
 - [`serify import ssz`](#serify-import-ssz)
+- [`serify gen`](#serify-gen)
 - [Protocol](#protocol)
 - [Local CI](#local-ci)
 
@@ -945,6 +946,30 @@ type and preset constant resolved (`List[Validator, VALIDATOR_REGISTRY_LIMIT]` â
 `ssz_root` format, its `hash_tree_root`. `--type` (repeatable) imports only the
 types named and what they use. All of phase0 under the minimal preset is 27
 types and 3,321 cases.
+
+## `serify gen`
+
+Copies a suite, adding random cases to the test of each type, so workers are
+compared on values no one wrote down:
+
+```bash
+serify gen --cases cases --count 200 --seed 7 --out random
+serify run --ref rust --cases random workers/rust workers/node
+```
+
+Each value is drawn from its type and every refinement on it. Integers favour
+the edges of their range and come in every magnitude, not only uniform ones
+(a uniform `uint64` is almost never below 2^53). Floats include Â±0, NaN, the
+infinities, subnormals and the largest finite value, unless a refinement says
+`[finite]`. A string, bytes, bits, list, set, bag or map is at most
+`--max-len` long (16 by default) where its type allows; a fixed length is kept.
+A recursive type stops growing past a few levels.
+
+The cases, `random_1`, `random_2` and so on, carry no expected bytes, so the
+reference worker's output is what every other worker is held to. The suite's
+own cases, gaps and known failures are kept. `--type` (repeatable) adds cases
+to the types named only, and the same `--seed` writes the same cases. A string
+with a pattern cannot be generated yet.
 
 ## Protocol
 

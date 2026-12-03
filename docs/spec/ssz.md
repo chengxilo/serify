@@ -1,6 +1,6 @@
 # SSZ as the first stage-2 suite (assessment)
 
-**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement, roots included. Workers on two clients' own code, Lighthouse's SSZ crates (`examples/ssz/lighthouse`) and Lodestar's types (`examples/ssz/lodestar`), agree with each other and with every phase0 vector, all 3,321. The root format below is built, as a `one_way` format.** Decision 9 in [idl.md](idl.md) names SSZ,
+**Status: `int` and `bits` are built in all nine libraries, and a hand-written suite in [examples/ssz](../../examples/ssz) holds Go and Rust workers to SSZ bytes computed from the spec. The importer is built (`serify import ssz`, `internal/sszimport`): all of phase0 under the minimal preset imports as 27 types and 3,321 cases, and the example's workers pass every vector of the two types they implement, roots included. Workers on two clients' own code, Lighthouse's SSZ crates (`examples/ssz/lighthouse`) and Lodestar's types (`examples/ssz/lodestar`), agree with each other and with every phase0 vector, all 3,321, and on random values of every phase0 type that `serify gen` draws. The root format below is built, as a `one_way` format.** Decision 9 in [idl.md](idl.md) names SSZ,
 Ethereum's consensus serialization, as the first suite to drive stage 2. This
 page lists what serify needs before it can run the consensus clients' shared
 `ssz_static` vectors, and what it would add once it can.
@@ -83,11 +83,18 @@ those runners with one, and adds what a per-client runner does not do:
   implementations do for speed;
 - a declared, reasoned list of what each client cannot cover.
 
-The case for adoption rests on the first two. serify only runs the values it is
-given, so comparing clients on values beyond the vectors needs either a case
-generator or importing the clients' fuzzing corpora. Neither is planned yet,
-and an SSZ suite without one is a second runner for vectors the clients already
-pass.
+The case for adoption rests on the first two. `serify gen` draws the values
+beyond the vectors: 300 random values of each phase0 type, lists up to 64 long,
+found Lighthouse and Lodestar in agreement on every encoding, decoding and root,
+and `--audit` quiet. Both answers hold only for well-formed values: a generator
+of malformed bytes, which decoders must reject alike, is not built, nor is an
+import of the clients' fuzzing corpora.
+
+`--audit` does catch what its zero-copy and input probes are for. Lodestar's
+default decoding copies; with `deserialize(bytes, {reuseBytes: true})`,
+`@chainsafe/ssz` 1.9.1 hands back views into the input and, decoding a Bitlist,
+clears the delimiter bit in the caller's buffer, which then encodes a shorter
+Bitlist. The Lodestar worker keeps the default.
 
 ## Order
 
