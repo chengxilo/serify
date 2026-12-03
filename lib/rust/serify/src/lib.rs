@@ -1842,21 +1842,49 @@ pub(crate) fn detect_zero_copy(v: &mut FieldValue, buf: &mut [u8]) -> Vec<String
     aliased
 }
 
-/// Run the NDJSON worker protocol with a Suite.
+/// The environment through which the runner tells a worker where to connect,
+/// and the token to send first.
+#[cfg(feature = "worker")]
+const ADDR_ENV: &str = "SERIFY_ADDR";
+#[cfg(feature = "worker")]
+const TOKEN_ENV: &str = "SERIFY_TOKEN";
+
+/// Connect to the runner and send it the token. The protocol has a stream of
+/// its own because anything the worker prints to stdout would corrupt it there.
+#[cfg(feature = "worker")]
+fn connect_to_runner() -> (
+    std::io::BufReader<std::net::TcpStream>,
+    std::io::BufWriter<std::net::TcpStream>,
+) {
+    let (Ok(addr), Ok(token)) = (std::env::var(ADDR_ENV), std::env::var(TOKEN_ENV)) else {
+        panic!("{ADDR_ENV} and {TOKEN_ENV} are not set: a worker runs under the serify runner, which sets them");
+    };
+    let stream = std::net::TcpStream::connect(&addr)
+        .unwrap_or_else(|e| panic!("connect to the runner at {addr}: {e}"));
+    // One small message per round trip: Nagle's algorithm would hold each
+    // behind the ACK of the last.
+    stream.set_nodelay(true).expect("set TCP_NODELAY");
+    let mut out = std::io::BufWriter::new(stream.try_clone().expect("clone the runner connection"));
+    writeln!(out, "{token}")
+        .and_then(|()| out.flush())
+        .expect("send the token to the runner");
+    (std::io::BufReader::new(stream), out)
+}
+
+/// Run the NDJSON worker protocol with a Suite, over a TCP connection to the
+/// runner.
 /// Supports multi-type and multi-format via the `type` and `format` fields
 /// in the `bind` message.
 #[cfg(feature = "worker")]
 pub fn run_suite(suite: Suite) {
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
+    let (input, mut out) = connect_to_runner();
     let mut schema = SchemaField::default();
 
     let mut active: Option<&Format> = None;
     let mut audit_enabled = false;
 
-    for line in stdin.lock().lines() {
-        let line = line.expect("read request from stdin");
+    for line in input.lines() {
+        let line = line.expect("read request from the runner");
         if line.is_empty() {
             continue;
         }
