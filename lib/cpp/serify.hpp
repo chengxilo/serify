@@ -31,6 +31,29 @@
 #include <type_traits>
 #include <vector>
 
+// The protocol travels over TCP. MinGW does not read the pragma: link with
+// -lws2_32 there.
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#else
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 namespace serify {
 
 // Forward declarations for recursive types
@@ -558,11 +581,104 @@ static void json_write(std::ostream& o, const Json& j) {
     }
 }
 
-static void emit(const Json& j) {
-    json_write(std::cout, j);
-    std::cout << '\n';
-    std::cout.flush();
+static void emit(std::ostream& out, const Json& j) {
+    json_write(out, j);
+    out << '\n';
+    out.flush();
 }
+
+namespace detail {
+
+#ifdef _WIN32
+using socket_t = SOCKET;
+constexpr socket_t invalid_socket = INVALID_SOCKET;
+inline void close_socket(socket_t s) { closesocket(s); }
+#else
+using socket_t = int;
+constexpr socket_t invalid_socket = -1;
+inline void close_socket(socket_t s) { ::close(s); }
+#endif
+
+// A stream buffer over the connection to the runner, so the run loop reads and
+// writes it as it would std::cin and std::cout.
+class SocketBuf : public std::streambuf {
+public:
+    explicit SocketBuf(socket_t s) : s_(s) {
+        setg(in_, in_, in_);
+        setp(out_, out_ + sizeof out_);
+    }
+    SocketBuf(const SocketBuf&) = delete;
+    SocketBuf& operator=(const SocketBuf&) = delete;
+    ~SocketBuf() override {
+        sync();
+        close_socket(s_);
+    }
+
+protected:
+    int_type underflow() override {
+        auto n = ::recv(s_, in_, static_cast<int>(sizeof in_), 0);
+        if (n <= 0) return traits_type::eof();
+        setg(in_, in_, in_ + n);
+        return traits_type::to_int_type(in_[0]);
+    }
+    int_type overflow(int_type c) override {
+        if (sync() != 0) return traits_type::eof();
+        if (!traits_type::eq_int_type(c, traits_type::eof())) {
+            *pptr() = traits_type::to_char_type(c);
+            pbump(1);
+        }
+        return traits_type::not_eof(c);
+    }
+    int sync() override {
+        for (const char* p = pbase(); p < pptr();) {
+            auto n = ::send(s_, p, static_cast<int>(pptr() - p), 0);
+            if (n <= 0) return -1;
+            p += n;
+        }
+        setp(out_, out_ + sizeof out_);
+        return 0;
+    }
+
+private:
+    socket_t s_;
+    char in_[1 << 16];
+    char out_[1 << 16];
+};
+
+constexpr const char* addr_env = "SERIFY_ADDR";
+constexpr const char* token_env = "SERIFY_TOKEN";
+
+// connect_to_runner connects to the runner the environment names. The protocol
+// has a stream of its own because anything the worker prints to stdout would
+// corrupt it there.
+inline socket_t connect_to_runner(const std::string& addr) {
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) throw std::runtime_error("WSAStartup failed");
+#endif
+    auto sep = addr.rfind(':');
+    std::string host = addr.substr(0, sep), port = addr.substr(sep + 1);
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0)
+        throw std::runtime_error("resolve the runner address " + addr);
+    socket_t s = ::socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    bool connected = s != invalid_socket && ::connect(s, res->ai_addr, static_cast<int>(res->ai_addrlen)) == 0;
+    freeaddrinfo(res);
+    if (!connected) {
+        if (s != invalid_socket) close_socket(s);
+        throw std::runtime_error("connect to the runner at " + addr);
+    }
+    // One small message per round trip: Nagle's algorithm would hold each
+    // behind the ACK of the last.
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+    return s;
+}
+
+} // namespace detail
 
 // JSON parser (minimal, enough for protocol messages)
 
@@ -1788,12 +1904,22 @@ inline void run_suite(const SuiteMap& suite) {
     bool audit_enabled = false;
     std::string line;
 
+    const char* addr = std::getenv(detail::addr_env);
+    const char* token = std::getenv(detail::token_env);
+    if (!addr || !*addr || !token || !*token)
+        throw std::runtime_error(std::string(detail::addr_env) + " and " + detail::token_env +
+                                 " are not set: a worker runs under the serify runner, which sets them");
+    detail::SocketBuf conn(detail::connect_to_runner(addr));
+    std::istream requests(&conn);
+    std::ostream responses(&conn);
+    responses << token << '\n' << std::flush;
+
     auto emit_err = [&](const std::string& id, const std::string& op,
                         const std::string& status, const std::string& err){
         auto j=Json::obj_();
         j.set("id",Json::str_(id)); j.set("op",Json::str_(op));
         j.set("status",Json::str_(status)); j.set("error",Json::str_(err));
-        emit(j);
+        emit(responses, j);
     };
 
     // Helper to conditionally set an audit sub-object on a response.
@@ -1801,7 +1927,7 @@ inline void run_suite(const SuiteMap& suite) {
         if (audit.is_obj() && !audit.obj.empty()) r.set("audit", audit);
     };
 
-    while (std::getline(std::cin, line)) {
+    while (std::getline(requests, line)) {
         if (!line.empty() && line.back()=='\r') line.pop_back();
         if (line.empty()) continue;
 
@@ -1825,7 +1951,7 @@ inline void run_suite(const SuiteMap& suite) {
             r.set("status", Json::str_("OK"));
             r.set("protocol_version", Json::num_(PROTOCOL_VERSION));
             r.set("domains", Json::obj_()); // a C++ value holds every value of every type
-            emit(r);
+            emit(responses, r);
         }
         else if (op == "bind") {
             auto* schema_el = msg.get("schema");
@@ -1873,7 +1999,7 @@ inline void run_suite(const SuiteMap& suite) {
                 model_audit = nullptr;
                 r.set("status", Json::str_("OK"));
             }
-            emit(r);
+            emit(responses, r);
         }
         else if (op == "serialize") {
             try {
@@ -1940,7 +2066,7 @@ inline void run_suite(const SuiteMap& suite) {
 
                     set_audit(r, audit);
                 }
-                emit(r);
+                emit(responses, r);
             } catch (std::exception& e) { emit_err(id,"serialize","ERROR",e.what()); }
         }
         else if (op == "deserialize") {
@@ -1995,7 +2121,7 @@ inline void run_suite(const SuiteMap& suite) {
                     set_audit(r, audit);
                 }
                 r.set("data", detail::encode_root(root, fm));
-                emit(r);
+                emit(responses, r);
             } catch (std::exception& e) { emit_err(id,"deserialize","ERROR",e.what()); }
         }
         else if (op == "exit") {
