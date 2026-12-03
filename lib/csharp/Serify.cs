@@ -5,8 +5,10 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -645,14 +647,16 @@ public static class Worker
         Func<object, byte[]>? serialize = null;
         Func<byte[], object>? deserialize = null;
         ModelAuditHook? modelAudit = null;
-        Console.InputEncoding  = Encoding.UTF8;
-        Console.OutputEncoding = Encoding.UTF8;
+        using var runner = ConnectToRunner();
+        using var requests = new StreamReader(runner, new UTF8Encoding(false));
+        using var responses = new StreamWriter(runner, new UTF8Encoding(false)) { NewLine = "\n", AutoFlush = true };
+        void Emit(object obj) => responses.WriteLine(JsonSerializer.Serialize(obj));
 
         var schema = new SchemaField("", "");
         bool auditEnabled = false;
         string? line;
 
-        while ((line = Console.ReadLine()) != null)
+        while ((line = requests.ReadLine()) != null)
         {
             line = line.Trim();
             if (line.Length == 0) continue;
@@ -1345,9 +1349,29 @@ public static class Worker
         return out_;
     }
 
-    private static void Emit(object obj)
+    private const string AddrEnv = "SERIFY_ADDR";
+    private const string TokenEnv = "SERIFY_TOKEN";
+
+    /// <summary>
+    /// Connects to the runner and sends it the token: the protocol has a stream
+    /// of its own because anything the worker prints to stdout would corrupt it
+    /// there.
+    /// </summary>
+    private static NetworkStream ConnectToRunner()
     {
-        Console.WriteLine(JsonSerializer.Serialize(obj));
+        var addr = Environment.GetEnvironmentVariable(AddrEnv);
+        var token = Environment.GetEnvironmentVariable(TokenEnv);
+        if (string.IsNullOrEmpty(addr) || string.IsNullOrEmpty(token))
+            throw new InvalidOperationException(
+                $"{AddrEnv} and {TokenEnv} are not set: a worker runs under the serify runner, which sets them");
+        int sep = addr.LastIndexOf(':');
+        // One small message per round trip: Nagle's algorithm would hold each
+        // behind the ACK of the last.
+        var client = new TcpClient { NoDelay = true };
+        client.Connect(addr[..sep], int.Parse(addr[(sep + 1)..], CultureInfo.InvariantCulture));
+        var stream = client.GetStream();
+        stream.Write(Encoding.UTF8.GetBytes(token + "\n"));
+        return stream;
     }
 }
 
