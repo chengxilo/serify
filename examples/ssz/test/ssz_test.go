@@ -49,6 +49,18 @@ func TestSSZClients(t *testing.T) {
 	})
 }
 
+// TestSSZClientsRandom holds the two clients to each other on random values of
+// every phase0 type, which no vector pins: Lighthouse's output is the answer.
+func TestSSZClientsRandom(t *testing.T) {
+	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
+	random := filepath.Join(t.TempDir(), "random")
+	out, code := testutil.RunSerify(t, "gen", "--cases", importFixtures(t), "--count", "10", "--out", random)
+	require.Equal(t, 0, code, out)
+	runSuite(t, random, lang.Rust, map[string]string{
+		lang.Rust: filepath.Join(dir, "lighthouse"), lang.Node: filepath.Join(dir, "lodestar"),
+	})
+}
+
 // importFixtures writes a suite from the importer's fixtures, the types named
 // by the --type flags in args or all of them, and returns its directory.
 func importFixtures(t *testing.T, args ...string) string {
