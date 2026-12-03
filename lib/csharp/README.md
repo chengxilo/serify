@@ -52,8 +52,9 @@ internal static class Program
 `[SerifyField("key")]` renames a property's schema key; a bare `[SerifyField]`
 uses the property name. Nested classes work by attributing the nested type.
 
-`RunSuite` takes over stdin/stdout to speak the NDJSON protocol the CLI drives,
-so a worker's own output must go to stderr.
+`RunSuite` speaks the NDJSON protocol the CLI drives over a TCP connection the CLI
+sets up, so a worker may print freely: its stdout and stderr are only shown
+when it fails to start.
 
 ## Documentation
 
