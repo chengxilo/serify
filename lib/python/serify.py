@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
+import socket
 import struct
 import sys
 import time
@@ -1170,7 +1172,7 @@ def _resolve_registered(
 ) -> tuple[SerializeFn | None, DeserializeFn | None] | None:
     """Look one (type, format) up across both registration spellings.
 
-    Separate from run_suite so it can be tested without stdin: an unresolved
+    Separate from run_suite so it can be tested without a runner: an unresolved
     (type, format) is reported SKIPPED, so a registration shape this function
     silently fails to understand produces a *green* conformance run made
     entirely of SKIPs. Nothing downstream can tell that apart from a worker
@@ -1201,14 +1203,15 @@ def _run_loop(
     serialize_fn: SerializeFn | None = None
     deserialize_fn: DeserializeFn | None = None
 
-    if hasattr(sys.stdin, 'reconfigure'):
-        sys.stdin.reconfigure(encoding='utf-8')
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8')
+    requests, responses = _connect_to_runner()
+
+    def emit(obj: dict[str, Any]) -> None:
+        responses.write(json.dumps(obj) + '\n')
+        responses.flush()
 
     schema: dict[str, Any] = {}
     audit_enabled: bool = False
-    for line in sys.stdin:
+    for line in requests:
         line = line.strip()
         if not line:
             continue
@@ -1217,14 +1220,14 @@ def _run_loop(
         except json.JSONDecodeError as e:
             # Answered rather than dropped: the runner would otherwise wait out
             # its timeout.
-            _emit({"op": "", "status": "ERROR", "error": f"malformed request: {e}"})
+            emit({"op": "", "status": "ERROR", "error": f"malformed request: {e}"})
             continue
 
         op: str = msg.get("op", "")
         msg_id: str = msg.get("id", "")
 
         if op == "ping":
-            _emit({"op": "ping", "status": "OK", "protocol_version": PROTOCOL_VERSION, "domains": {}})
+            emit({"op": "ping", "status": "OK", "protocol_version": PROTOCOL_VERSION, "domains": {}})
 
         elif op == "bind":
             schema = msg["schema"]
@@ -1233,15 +1236,15 @@ def _run_loop(
             pair = resolve(msg.get("type", ""), msg.get("format", ""))
             if pair is None:
                 serialize_fn = deserialize_fn = None
-                _emit({"op": "bind", "status": "SKIPPED"})
+                emit({"op": "bind", "status": "SKIPPED"})
                 continue
             kinds = _unsupported_kinds(schema)
             if kinds:
                 serialize_fn = deserialize_fn = None
-                _emit({"op": "bind", "status": "UNSUPPORTED", "kinds": kinds})
+                emit({"op": "bind", "status": "UNSUPPORTED", "kinds": kinds})
                 continue
             serialize_fn, deserialize_fn = pair
-            _emit({"op": "bind", "status": "OK"})
+            emit({"op": "bind", "status": "OK"})
 
         elif op == "serialize":
             try:
@@ -1303,9 +1306,9 @@ def _run_loop(
                 resp: dict[str, Any] = {"id": msg_id, "op": "serialize", "status": "OK", "hex": hex_str}
                 if audit:
                     resp["audit"] = audit
-                _emit(resp)
+                emit(resp)
             except Exception as e:
-                _emit({"id": msg_id, "op": "serialize", "status": "ERROR", "error": str(e)})
+                emit({"id": msg_id, "op": "serialize", "status": "ERROR", "error": str(e)})
 
         elif op == "deserialize":
             try:
@@ -1356,16 +1359,36 @@ def _run_loop(
                 resp = {"id": msg_id, "op": "deserialize", "status": "OK", "data": data}
                 if daudit:
                     resp["audit"] = daudit
-                _emit(resp)
+                emit(resp)
             except Exception as e:
-                _emit({"id": msg_id, "op": "deserialize", "status": "ERROR", "error": str(e)})
+                emit({"id": msg_id, "op": "deserialize", "status": "ERROR", "error": str(e)})
 
         elif op == "exit":
             sys.exit(0)
 
         else:
-            _emit({"id": msg_id, "op": op, "status": "ERROR", "error": f"unknown op {op!r}"})
+            emit({"id": msg_id, "op": op, "status": "ERROR", "error": f"unknown op {op!r}"})
 
 
-def _emit(obj: dict[str, Any]) -> None:
-    print(json.dumps(obj), flush=True)
+_ADDR_ENV = 'SERIFY_ADDR'
+_TOKEN_ENV = 'SERIFY_TOKEN'
+
+
+def _connect_to_runner() -> tuple[typing.TextIO, typing.TextIO]:
+    """Connect to the runner and send it the token: the protocol has a stream
+    of its own because anything the worker prints to stdout would corrupt it
+    there."""
+    addr, token = os.environ.get(_ADDR_ENV), os.environ.get(_TOKEN_ENV)
+    if not addr or not token:
+        raise RuntimeError(
+            f'{_ADDR_ENV} and {_TOKEN_ENV} are not set: a worker runs under the serify runner, which sets them')
+    host, _, port = addr.rpartition(':')
+    sock = socket.create_connection((host, int(port)))
+    # One small message per round trip: Nagle's algorithm would hold each
+    # behind the ACK of the last.
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    requests = sock.makefile('r', encoding='utf-8', newline='\n')
+    responses = sock.makefile('w', encoding='utf-8', newline='\n')
+    responses.write(token + '\n')
+    responses.flush()
+    return requests, responses
