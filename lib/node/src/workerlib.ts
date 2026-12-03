@@ -1,7 +1,8 @@
 // Copyright 2026 Chengxi Luo
 // SPDX-License-Identifier: Apache-2.0
 
-﻿import * as readline from 'readline';
+﻿import * as net from 'net';
+import * as readline from 'readline';
 import * as process from 'process';
 import { detectZeroCopy, dictDiffs } from './audit';
 
@@ -1037,7 +1038,7 @@ function isTypeEntry(entry: Registered): entry is TypeEntry<any> {
 /**
  * Look one (type, format) up across both registration spellings.
  *
- * Exported so it can be tested without stdin: an unresolved (type, format) is
+ * Exported so it can be tested without a runner: an unresolved (type, format) is
  * reported SKIPPED, so a shape this fails to understand yields a *green*
  * conformance run made entirely of SKIPs, indistinguishable from a worker that
  * honestly does not implement the type.
@@ -1121,6 +1122,31 @@ export function run(serialize: SerializeFn, deserialize: DeserializeFn): void {
   runSuite({}, () => ({ serialize, deserialize }));
 }
 
+const ADDR_ENV = 'SERIFY_ADDR';
+const TOKEN_ENV = 'SERIFY_TOKEN';
+
+/**
+ * Connects to the runner and sends it the token: the protocol has a stream of
+ * its own because anything the worker prints to stdout would corrupt it there.
+ */
+function connectToRunner(): net.Socket {
+  const addr = process.env[ADDR_ENV];
+  const token = process.env[TOKEN_ENV];
+  if (!addr || !token) {
+    throw new Error(`${ADDR_ENV} and ${TOKEN_ENV} are not set: a worker runs under the serify runner, which sets them`);
+  }
+  const sep = addr.lastIndexOf(':');
+  const socket = net.createConnection({ host: addr.slice(0, sep), port: Number(addr.slice(sep + 1)) });
+  // One small message per round trip: Nagle's algorithm would hold each behind
+  // the ACK of the last.
+  socket.setNoDelay(true);
+  socket.on('error', (e) => {
+    throw new Error(`connection to the runner at ${addr}: ${e.message}`);
+  });
+  socket.write(token + '\n');
+  return socket;
+}
+
 /**
  * Multi-type worker. A (type, format) that is not registered is reported to the
  * runner as SKIPPED rather than failing the run.
@@ -1135,9 +1161,10 @@ export function runSuite(
   let serialize: SerializeFn | undefined;
   let deserialize: DeserializeFn | undefined;
 
-  const emit = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + '\n');
+  const runner = connectToRunner();
+  const emit = (obj: unknown) => runner.write(JSON.stringify(obj) + '\n');
 
-  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const rl = readline.createInterface({ input: runner, crlfDelay: Infinity });
 
   rl.on('line', (line: string) => {
     line = line.trim();
