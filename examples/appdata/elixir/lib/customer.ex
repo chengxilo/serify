@@ -142,7 +142,7 @@ defmodule CustomerRecord do
   Mirrors Customer in examples/appdata/cases/.serify — a store account.
 
   The suite's only type with two formats: `binary` is a layout written
-  by hand below, `json` goes through OTP 27's `:json`. Both declare
+  by hand below, `json` goes through Jason. Both declare
   `oracle: semantic`, since a byte oracle would make every worker
   reproduce Go's HTML escaping.
 
@@ -307,9 +307,7 @@ defmodule CustomerRecord do
       "signup_ts" => c.signup_ts,
       "avatar_sha256" => Base.encode64(c.avatar_sha256),
       "pin" => c.pin,
-      # Erlang's :json spells JSON null as the atom :null and renders any other
-      # atom as a string, so Elixir's nil would go out as "nil".
-      "referral_code" => if(c.referral_code == nil, do: :null, else: c.referral_code),
+      "referral_code" => c.referral_code,
       "store_credit" => Money.to_json(c.store_credit),
       "shipping_addresses" => Enum.map(c.shipping_addresses, &Address.to_json/1),
       "address_book" => Map.new(c.address_book, fn {k, a} -> {k, Address.to_json(a)} end),
@@ -317,11 +315,11 @@ defmodule CustomerRecord do
       "preferences" => c.preferences
     }
 
-    :erlang.iolist_to_binary(:json.encode(o))
+    Jason.encode!(o)
   end
 
   def from_json(data) do
-    o = :json.decode(negative_zero_as_float(data))
+    o = Jason.decode!(negative_zero_as_float(data))
 
     %__MODULE__{
       customer_id: field!(o, "customer_id"),
@@ -336,7 +334,7 @@ defmodule CustomerRecord do
       signup_ts: field!(o, "signup_ts"),
       avatar_sha256: Base.decode64!(field!(o, "avatar_sha256")),
       pin: field!(o, "pin"),
-      referral_code: unnull(field!(o, "referral_code")),
+      referral_code: field!(o, "referral_code"),
       store_credit: Money.from_json(field!(o, "store_credit")),
       shipping_addresses: Enum.map(field!(o, "shipping_addresses"), &Address.from_json/1),
       address_book: Map.new(field!(o, "address_book"), fn {k, a} -> {k, Address.from_json(a)} end),
@@ -345,18 +343,14 @@ defmodule CustomerRecord do
     }
   end
 
-  # The other half: :json.decode hands back :null, which is not Elixir's nil.
-  defp unnull(:null), do: nil
-  defp unnull(v), do: v
-
-  # Go writes a float32 negative zero as -0, which :json reads as the integer 0,
+  # Go writes a float32 negative zero as -0, which Jason reads as the integer 0,
   # dropping the sign that is part of the float's value; written -0.0 it stays a
-  # float. An :integer decoder cannot help: :json hands it "0" for -0.
+  # float.
   defp negative_zero_as_float(data) do
     Regex.replace(~r/"fraud_score"\s*:\s*-0(?=\s*[,}])/, data, ~S("fraud_score":-0.0))
   end
 
-  # `:json` hands back an integer for a whole number, and 0 is one of
+  # Jason hands back an integer for a whole number, and 0 is one of
   # fraud_score's cases.
   defp narrow_f32(v) when is_integer(v), do: narrow_f32(v * 1.0)
 
