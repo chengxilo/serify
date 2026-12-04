@@ -148,6 +148,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Maven Central rate-limits shared runners (429), and this job downloads
+      # the same Maven plugins every run. The key carries the job: jobs need
+      # different plugins, and a cache saved by one would stop another's from
+      # ever being stored.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ github.job }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ github.job }}-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -209,6 +218,12 @@ jobs:
         language: [rust, python, node, csharp, cpp, elixir, java, php]
     steps:
       - uses: actions/checkout@v4
+      # The Maven cache: see test-java.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ github.job }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ github.job }}-
 
       # Go is always needed: it runs the test and is the reference worker.
       - uses: actions/setup-go@v5
@@ -321,6 +336,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The Maven cache: see test-java.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ github.job }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ github.job }}-
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
@@ -366,6 +387,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The Maven cache: see test-java.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ github.job }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ github.job }}-
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
