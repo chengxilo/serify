@@ -316,11 +316,16 @@ sleep 30
 }
 
 // A worker that connects and then dies says so with its output, like one that
-// never connected.
+// never connected, whether it read the ping first (the connection closes) or
+// died with it unread (the connection resets).
 func TestStart_ExitsAfterConnecting(t *testing.T) {
-	_, err := startScript(t, "echo 'panic: boom' >&2\nexit 2\n")
-	assert.ErrorIs(t, err, ErrExited)
-	assert.ErrorContains(t, err, "panic: boom")
+	for name, before := range map[string]string{"closes": "read -r _", "resets": "sleep 0.5"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := startScript(t, before+"\necho 'panic: boom' >&2\nexit 2\n")
+			assert.ErrorIs(t, err, ErrExited)
+			assert.ErrorContains(t, err, "panic: boom")
+		})
+	}
 }
 
 // Output collection must not wait on the lock a request holds: a worker that

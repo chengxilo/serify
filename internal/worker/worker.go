@@ -457,6 +457,11 @@ func (w *Worker) readWithTimeout(
 		if errors.Is(r.err, io.EOF) {
 			return nil, ErrExited
 		}
+		// A worker that dies with a request still unread resets the connection
+		// rather than closing it: either way it is gone.
+		if opErr := (*net.OpError)(nil); errors.As(r.err, &opErr) {
+			return nil, fmt.Errorf("%w: %w", ErrExited, r.err)
+		}
 		if r.err != nil {
 			return nil, r.err
 		}
