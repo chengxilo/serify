@@ -13,8 +13,6 @@ defmodule WorkerLib do
   Build the worker as an escript:
 
       escript: [main_module: MyWorker]
-
-  Requires OTP 27 or newer.
   """
 
   # The protocol revision this library speaks. The runner requires an exact

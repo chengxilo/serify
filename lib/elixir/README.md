@@ -8,8 +8,6 @@ You define a schema and test cases once; each target language ships a small
 CLI drives every worker through the same cases and compares their output
 **byte-for-byte**. This package is what an Elixir worker depends on.
 
-Requires OTP 27 or newer.
-
 ## Install
 
 ```elixir
