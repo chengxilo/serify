@@ -104,14 +104,20 @@ jobs:
           g++ -O2 -std=c++17 -Ilib/cpp -o /tmp/cpp_workerlib_test lib/cpp/test/model_format_test.cpp
           /tmp/cpp_workerlib_test
 
+  # OTP 25 is the oldest Elixir 1.17 runs on: holding the library to it as
+  # well as the newest catches an API only a newer OTP has.
   test-elixir:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        otp: ["25", "27"]
     steps:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1
         with:
           elixir-version: "1.17"
-          otp-version: "27"
+          otp-version: ${{ matrix.otp }}
       - name: Unit tests (workerlib)
         working-directory: lib/elixir
         run: mix deps.get && mix test
@@ -244,11 +250,13 @@ jobs:
         if: matrix.language == 'csharp'
         with:
           dotnet-version: "8.0"
+      # The oldest OTP Elixir 1.17 runs on, so the example workers are held to
+      # it; taskstore and test-integration run the newest.
       - uses: erlef/setup-beam@v1
         if: matrix.language == 'elixir'
         with:
           elixir-version: "1.17"
-          otp-version: "27"
+          otp-version: "25"
       - uses: actions/setup-java@v4
         if: matrix.language == 'java'
         with:
