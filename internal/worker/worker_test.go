@@ -71,12 +71,14 @@ func rawWorker(t *testing.T, cmd *exec.Cmd) *Worker {
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	w := &Worker{
-		Language: "test",
-		cmd:      cmd,
-		conn:     stdin,
-		writer:   proto.NewWriter(stdin),
-		reader:   proto.NewReader(stdout),
+		Language:   "test",
+		cmd:        cmd,
+		conn:       stdin,
+		writer:     proto.NewWriter(stdin),
+		reader:     proto.NewReader(stdout),
+		outputDone: make(chan struct{}),
 	}
+	close(w.outputDone)
 	w.watch()
 	return w
 }
@@ -193,6 +195,18 @@ func TestSend_WrongOpSameID(t *testing.T) {
 	_, err := w.Send(context.Background(), proto.NewDeserializeRequest("c1", "aa"), 2)
 	assert.ErrorContains(t, err, "op mismatch")
 	assert.True(t, w.dead, "the stream is desynced")
+}
+
+// After a line that is not a response, no later line can be trusted to answer
+// the request it seems to: the worker is dead.
+func TestSend_MalformedResponse(t *testing.T) {
+	w := rawWorker(t, exec.Command("sh", "-c", `read -r _; echo 'Warning: not JSON'; sleep 30`))
+	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 2)
+	assert.ErrorIs(t, err, proto.ErrMalformed)
+	assert.ErrorContains(t, err, "line: Warning: not JSON")
+	assert.True(t, w.dead)
+	_, err = w.Send(context.Background(), proto.NewSerializeRequest("t2", map[string]any{}), 2)
+	assert.ErrorContains(t, err, "worker is dead: malformed worker response")
 }
 
 func TestSend_Timeout(t *testing.T) {
@@ -346,4 +360,23 @@ done
 	require.NoError(t, err)
 	assert.Equal(t, "aa", resp.Hex)
 	assert.Eventually(t, func() bool { return len(w.Output()) == 10000 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// The request a worker dies on reports what it last printed, often its crash
+// report; every later request says only that it is dead.
+func TestSend_CrashQuotesOutput(t *testing.T) {
+	w, err := startScript(t, `while read line; do
+  case "$line" in
+    *'"op":"ping"'*) `+pingOK+` ;;
+    *'"op":"serialize"'*) echo 'panic: index out of range' >&2; exit 2 ;;
+  esac
+done
+`)
+	require.NoError(t, err)
+	_, err = w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 5)
+	assert.ErrorIs(t, err, ErrExited)
+	assert.ErrorContains(t, err, "its last output:\n  panic: index out of range")
+
+	_, err = w.Send(context.Background(), proto.NewSerializeRequest("t2", map[string]any{}), 5)
+	assert.EqualError(t, err, "worker is dead: worker exited while answering t1")
 }

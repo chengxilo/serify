@@ -31,8 +31,8 @@ const (
 	// shutdownGrace is how long Close waits for a worker to exit after the "exit"
 	// request before killing the process.
 	shutdownGrace = 5 * time.Second
-	// outputTailLines is how much of a worker's own output an error that ends
-	// its startup quotes.
+	// outputTailLines is how much of a worker's own output an error that
+	// reports its death quotes.
 	outputTailLines = 20
 	// outputDrainWait bounds the wait for a dead worker's last output: a child
 	// it left running can hold the pipe open.
@@ -170,7 +170,7 @@ func Start(ctx context.Context, info StartInfo, timeoutSec int) (*Worker, error)
 	if err := w.ping(ctx, timeoutSec); err != nil {
 		_ = w.Stop()
 		if errors.Is(err, ErrExited) {
-			err = fmt.Errorf("%w%s", err, w.outputTail())
+			err = fmt.Errorf("%w%s", err, w.OutputTail())
 		}
 		return nil, fmt.Errorf("failed to ping %s worker: %w", lang, err)
 	}
@@ -261,20 +261,21 @@ func (w *Worker) accept(
 		if w.exitErr != nil {
 			status = w.exitErr.Error()
 		}
-		return nil, nil, fmt.Errorf("worker exited during startup (%s)%s", status, w.outputTail())
+		return nil, nil, fmt.Errorf("worker exited during startup (%s)%s", status, w.OutputTail())
 	case <-time.After(timeout):
 		abandon()
 		return nil, nil, fmt.Errorf("%w: the worker did not connect to %s within %ds%s",
-			ErrTimeout, proto.AddrEnv, timeoutSec, w.outputTail())
+			ErrTimeout, proto.AddrEnv, timeoutSec, w.OutputTail())
 	case <-ctx.Done():
 		abandon()
 		return nil, nil, fmt.Errorf("context cancelled: %w", ctx.Err())
 	}
 }
 
-// outputTail quotes the last lines the worker printed, for an error that ends
-// its startup.
-func (w *Worker) outputTail() string {
+// OutputTail quotes the last lines the worker printed, for an error that
+// reports its death: "; its last output:" and the lines, or "" when it printed
+// nothing.
+func (w *Worker) OutputTail() string {
 	select {
 	case <-w.outputDone:
 	case <-time.After(outputDrainWait):
@@ -367,7 +368,7 @@ func (w *Worker) Bind(
 	resp, err := w.readWithTimeout(ctx, proto.OpBind, "", timeoutSec)
 	if err != nil {
 		w.markFatal(fmt.Errorf("%w while binding %s/%s", err, typ, format))
-		return err
+		return w.withOutputIfExited(err)
 	}
 	switch resp.Status {
 	case proto.StatusOK:
@@ -418,18 +419,29 @@ func (w *Worker) Send(ctx context.Context, req proto.CaseRequest, timeoutSec int
 	resp, err := w.readWithTimeout(ctx, req.RequestOp(), req.RequestID(), timeoutSec)
 	if err != nil {
 		w.markFatal(fmt.Errorf("%w while answering %s", err, req.RequestID()))
+		return nil, w.withOutputIfExited(err)
 	}
-	return resp, err
+	return resp, nil
+}
+
+// withOutputIfExited adds what a dead worker last printed, often its crash
+// report, to the error that found it dead. Only this error carries it: the
+// reason every later request quotes stays one line.
+func (w *Worker) withOutputIfExited(err error) error {
+	if !errors.Is(err, ErrExited) {
+		return err
+	}
+	return fmt.Errorf("%w%s", err, w.OutputTail())
 }
 
 // markFatal kills the worker and marks it dead when err means the response
 // stream can no longer be trusted: the worker exited, a timeout abandoned the
-// reader goroutine mid-read, or an id/op mismatch means the two sides are
-// desynced. Killing the process unblocks that reader so a later request cannot
-// race it.
+// reader goroutine mid-read, an id/op mismatch means the two sides are
+// desynced, or a line that is not a response leaves no telling which line is.
+// Killing the process unblocks that reader so a later request cannot race it.
 func (w *Worker) markFatal(err error) {
 	if errors.Is(err, ErrExited) || errors.Is(err, ErrTimeout) || errors.Is(err, errIDMismatch) ||
-		errors.Is(err, errOpMismatch) ||
+		errors.Is(err, errOpMismatch) || errors.Is(err, proto.ErrMalformed) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		w.killAndMark(err.Error())
 	}

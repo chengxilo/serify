@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -232,6 +233,9 @@ func (w *Writer) Write(v any) error {
 	return err
 }
 
+// ErrMalformed means a line from the worker is not a response.
+var ErrMalformed = errors.New("malformed worker response")
+
 // Reader reads NDJSON responses from a reader (the worker connection).
 type Reader struct{ s *bufio.Scanner }
 
@@ -252,7 +256,7 @@ func (r *Reader) Read() (*Response, error) {
 	}
 	var resp Response
 	if err := json.Unmarshal(r.s.Bytes(), &resp); err != nil {
-		return nil, fmt.Errorf("malformed worker response: %w (line: %s)", err, r.s.Text())
+		return nil, fmt.Errorf("%w: %w (line: %s)", ErrMalformed, err, r.s.Text())
 	}
 	return &resp, nil
 }
