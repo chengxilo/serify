@@ -321,14 +321,15 @@ jobs:
 
   # The SSZ example: Ethereum consensus types held to bytes computed by hand
   # and to consensus-spec-tests vectors, by hand-written Go and Rust workers and
-  # by two clients' own code, Lighthouse (Rust) and Lodestar (Node).
+  # by three clients' own code, Lighthouse (Rust), Lodestar (Node) and Prysm (Go).
   ssz-example:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          # Prysm's module needs Go 1.26.10.
+          go-version: "1.26"
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
