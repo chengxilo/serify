@@ -1,0 +1,131 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+package orch
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/report"
+	"github.com/chengxilo/serify/internal/worker"
+)
+
+// probeDecoder answers serialize with 0103 for x = 3 and 0102 otherwise, and
+// deserialize with arms, a list of `case` arms over $hex.
+func probeDecoder(arms string) string {
+	return stub(`    bind) echo '{"op":"bind","status":"OK"}' ;;
+    serialize)
+      case "$line" in
+        *'"x":3'*) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"0103\"}" ;;
+        *) echo "{\"id\":\"$id\",\"op\":\"serialize\",\"status\":\"OK\",\"hex\":\"0102\"}" ;;
+      esac ;;
+    deserialize)
+      hex=$(echo "$line" | sed 's/.*"hex":"\([0-9a-f]*\)".*/\1/')
+      ok() { echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":$1}}"; }
+      bad() { echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"ERROR\",\"error\":\"bad bytes $hex\"}"; }
+      case "$hex" in
+` + arms + `
+      esac ;;`)
+}
+
+var (
+	// The reference accepts 0102 and 0103, which it writes back unchanged, and
+	// 0100, which it writes back as 0102.
+	probeRef = probeDecoder(`        0102|0100) ok 1 ;;
+        0103) ok 3 ;;
+        *) bad ;;`)
+	lenientDecoder = probeDecoder(`        *) ok 1 ;;`)
+	pickyDecoder   = probeDecoder(`        0102) ok 1 ;;
+        *) bad ;;`)
+)
+
+func TestProbe(t *testing.T) {
+	workers := map[string]*worker.Worker{
+		"ref":     startStubWorker(t, "ref", probeRef),
+		"strict":  startStubWorker(t, "strict", probeRef),
+		"lenient": startStubWorker(t, "lenient", lenientDecoder),
+		"picky":   startStubWorker(t, "picky", pickyDecoder),
+	}
+	set := testCasesSet()
+	langs := OrderedLangs(workers, "ref")
+	rep := newTestReport(set, langs)
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep,
+		Options{TimeoutSec: 5, Malformed: 1000, Seed: 1}))
+
+	var probes []string
+	for _, id := range rep.TestIDs {
+		if _, _, name := conf.ParseTestID(id); strings.HasPrefix(name, conf.MalformedPrefix) {
+			probes = append(probes, id)
+		}
+	}
+	require.NotEmpty(t, probes)
+	count := func(lang string, status report.Status) []report.Result {
+		var out []report.Result
+		for _, id := range probes {
+			if r := rep.Results[id][lang][report.OpDeserialize]; r.Status == status {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	assert.Len(t, count("strict", report.StatusPass), len(probes), "a decoder that agrees with the reference passes every probe")
+
+	warns := count("ref", report.StatusWarn)
+	require.Len(t, warns, 1, "the reference accepts one byte string it writes back otherwise")
+	assert.Contains(t, warns[0].Detail, "writes the value back as other bytes, 0102")
+
+	lenientFails := count("lenient", report.StatusFail)
+	assert.Len(t, lenientFails, len(probes)-1, "only the bytes the reference writes back otherwise may decode to x = 1")
+	var rejected, differs int
+	for _, r := range lenientFails {
+		switch {
+		case strings.Contains(r.Detail, "which every decoder must reject"):
+			rejected++
+			assert.Contains(t, r.Detail, "the reference rejects them: bad bytes")
+			assert.Contains(t, r.Detail, "to keep this case")
+			assert.Regexp(t, `case malformed_\d+\n\s+reject binary \{\n\s+[0-9a-f]+\n\s+\}`, r.Detail)
+		case strings.Contains(r.Detail, "to another value"):
+			differs++
+		}
+	}
+	assert.Equal(t, len(probes)-2, rejected)
+	assert.Equal(t, 1, differs, "0103 decodes to x = 3, not 1")
+
+	picky := count("picky", report.StatusFail)
+	require.Len(t, picky, 1, "the picky decoder wrongly rejects 0103, and rightly the bytes written back otherwise")
+	assert.Contains(t, picky[0].Detail, "which the reference accepts and writes back unchanged")
+	assert.Regexp(t, `case malformed_\d+ = \{ x: 3 \}\n\s+expect binary \{\n\s+0103\n`, picky[0].Detail)
+	assert.False(t, rep.Success())
+}
+
+// The same seed probes with the same byte strings; a format that cannot be
+// read back is not probed.
+func TestProbe_RepeatableAndReadBackOnly(t *testing.T) {
+	run := func(seed uint64, oneWay bool) *report.Report {
+		workers := map[string]*worker.Worker{"ref": startStubWorker(t, "ref", probeRef)}
+		set := testCasesSet()
+		set.Types[0].OneWay = map[string]bool{"binary": oneWay}
+		rep := newTestReport(set, []string{"ref"})
+		require.NoError(t, RunSuite(context.Background(), set, workers, rep,
+			Options{TimeoutSec: 5, Malformed: 5, Seed: seed}))
+		return rep
+	}
+	details := func(rep *report.Report) []string {
+		var out []string
+		for _, id := range rep.TestIDs {
+			out = append(out, id+" "+rep.Results[id]["ref"][report.OpDeserialize].Detail)
+		}
+		return out
+	}
+	first := run(3, false)
+	assert.Len(t, first.TestIDs, 1+5)
+	assert.Equal(t, details(first), details(run(3, false)))
+	assert.Len(t, run(3, true).TestIDs, 1)
+}

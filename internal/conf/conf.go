@@ -23,7 +23,7 @@ import (
 	"github.com/chengxilo/serify/internal/lang"
 )
 
-// ErrNoTypesFound is returned by LoadSuite when a suite tests nothing.
+// ErrNoTypesFound is returned by Prune when a suite tests nothing.
 var ErrNoTypesFound = errors.New("no test has any cases")
 
 // ErrNoSuite is returned when a directory has no .serify file.
@@ -181,11 +181,33 @@ type CasesFile struct {
 	OneWay map[string]bool
 }
 
+// The names of the cases a run adds: random values, and byte strings one change
+// away from the reference's encodings.
+const (
+	RandomPrefix    = "random_"
+	MalformedPrefix = "malformed_"
+)
+
+// Generated reports whether a case was added by the run rather than loaded,
+// and with which prefix.
+func Generated(caseName string) (prefix string, ok bool) {
+	for _, p := range []string{RandomPrefix, MalformedPrefix} {
+		if strings.HasPrefix(caseName, p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
 // CasesSet is a collection of types tested together in one run, sharing a
 // reference language. Each Type is the type one case file tests.
 type CasesSet struct {
 	ReferenceLanguage string
-	Types             []*CasesFile
+	// Types holds a CasesFile for every test block, the ones without cases
+	// included until Prune drops them: random cases may still be added to them.
+	Types []*CasesFile
+	// Schema is the suite's .serify files as parsed.
+	Schema *idl.Schema
 	// Formats is every format the suite declares.
 	Formats []string
 	// Gaps is what each language's worker declares it cannot cover.
@@ -236,6 +258,10 @@ type TestCase struct {
 	// Rejects maps a format to bytes that every worker's decoder must answer
 	// with an error.
 	Rejects map[string]*idl.CaseBytes
+	// Source is a generated case as a .serify case would write it, which a
+	// report shows when it fails so that it can be kept; empty for a case
+	// loaded from the suite.
+	Source string
 }
 
 // Rejecting reports whether the case has no value, only bytes to reject. Such a
@@ -267,7 +293,7 @@ func LoadSuite(dir string) (*CasesSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	set := &CasesSet{}
+	set := &CasesSet{Schema: s}
 	if s.Suite != nil {
 		if s.Suite.Reference != "" && !slices.Contains(lang.All, s.Suite.Reference) {
 			return nil, fmt.Errorf("%s: reference %q is not a language (languages: %s)",
@@ -283,12 +309,7 @@ func LoadSuite(dir string) (*CasesSet, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(cf.Cases) > 0 {
-			set.Types = append(set.Types, cf)
-		}
-	}
-	if len(set.Types) == 0 {
-		return nil, fmt.Errorf("%s: %w", dir, ErrNoTypesFound)
+		set.Types = append(set.Types, cf)
 	}
 	slices.SortFunc(set.Types, func(a, b *CasesFile) int { return cmp.Compare(a.Name, b.Name) })
 	if set.Gaps, err = gapsOf(s, set.Types); err != nil {
@@ -298,6 +319,24 @@ func LoadSuite(dir string) (*CasesSet, error) {
 		return nil, err
 	}
 	return set, nil
+}
+
+// Prune drops the types with no cases, and fails when none is left.
+func (s *CasesSet) Prune() error {
+	s.Types = slices.DeleteFunc(s.Types, func(ty *CasesFile) bool { return len(ty.Cases) == 0 })
+	if len(s.Types) == 0 {
+		return ErrNoTypesFound
+	}
+	return nil
+}
+
+// Type returns the CasesFile of the type declared as name, or nil.
+func (s *CasesSet) Type(name string) *CasesFile {
+	i := slices.IndexFunc(s.Types, func(ty *CasesFile) bool { return ty.TypeName == name })
+	if i < 0 {
+		return nil
+	}
+	return s.Types[i]
 }
 
 // loadTest builds the CasesFile for one test block: its formats, and its cases
@@ -311,6 +350,9 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 	}
 	cases := make([]TestCase, len(t.Cases))
 	for i, c := range t.Cases {
+		if prefix, ok := Generated(c.Name); ok {
+			return nil, fmt.Errorf("%s: case %s: names starting %s are kept for the cases a run adds", c.Pos, c.Name, prefix)
+		}
 		cases[i] = TestCase{Name: c.Name, Description: c.Doc}
 		if c.Value == nil {
 			cases[i].Rejects = byFormat(c.Rejects)

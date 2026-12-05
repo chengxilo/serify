@@ -170,9 +170,13 @@ func TestLoadSuite_ReportsErrorsWithPositions(t *testing.T) {
 	assert.Contains(t, err.Error(), ".serify:4:15: unknown type Nope")
 }
 
+// A test without cases is loaded, for random cases to be added to, and pruned
+// when it gets none.
 func TestLoadSuite_TestWithoutCasesRunsNothing(t *testing.T) {
-	_, err := load(t, "type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n}\n")
-	require.ErrorIs(t, err, ErrNoTypesFound)
+	set, err := load(t, "type T = { x: bool }\ntest T {\n  formats: binary(bytes)\n}\n")
+	require.NoError(t, err)
+	require.NotNil(t, set.Type("T"))
+	require.ErrorIs(t, set.Prune(), ErrNoTypesFound)
 }
 
 func TestLoadSuite_Errors(t *testing.T) {

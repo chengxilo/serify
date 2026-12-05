@@ -16,6 +16,7 @@ import (
 	"github.com/fatih/color"
 
 	"github.com/chengxilo/serify/internal/cmp"
+	"github.com/chengxilo/serify/internal/conf"
 )
 
 // Status is the outcome of one result cell.
@@ -91,6 +92,22 @@ func New(langs, testIDs []string, outputFmt string) *Report {
 	}
 }
 
+// AddTestIDs adds the ids of cases a run makes as it goes, all of one type and
+// format, after the last id of that type and format, or at the end.
+func (r *Report) AddTestIDs(typ, format string, ids []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prefix := conf.TestIDFmt(typ, format, "")
+	at := len(r.TestIDs)
+	for i := len(r.TestIDs) - 1; i >= 0; i-- {
+		if strings.HasPrefix(r.TestIDs[i], prefix) {
+			at = i + 1
+			break
+		}
+	}
+	r.TestIDs = slices.Insert(r.TestIDs, at, ids...)
+}
+
 // Add records res, replacing any earlier result for the same test, language
 // and operation. It is safe for concurrent use.
 func (r *Report) Add(res Result) {
@@ -109,11 +126,15 @@ func (r *Report) Add(res Result) {
 	switch res.Status {
 	case StatusPass, StatusXFail, StatusSkip, StatusGap:
 	case StatusFail, StatusError:
-		if !slices.ContainsFunc(r.Failures, sameKey) {
+		if i := slices.IndexFunc(r.Failures, sameKey); i >= 0 {
+			r.Failures[i] = res
+		} else {
 			r.Failures = append(r.Failures, res)
 		}
 	case StatusWarn, StatusXPass:
-		if !slices.ContainsFunc(r.Warnings, sameKey) {
+		if i := slices.IndexFunc(r.Warnings, sameKey); i >= 0 {
+			r.Warnings[i] = res
+		} else {
 			r.Warnings = append(r.Warnings, res)
 		}
 	}
