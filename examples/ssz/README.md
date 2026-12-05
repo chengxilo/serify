@@ -77,3 +77,27 @@ decoding and root:
 go run ./cmd/serify run --ref rust --cases /tmp/phase0 \
   examples/ssz/lighthouse examples/ssz/lodestar
 ```
+
+## Prysm
+
+`prysm/` is a worker on [Prysm](https://github.com/OffchainLabs/prysm)'s own
+types: the phase0 containers of its `v1alpha1` protos and the plain Go structs
+it writes for the state, with the SSZ code Prysm generates for them. Built with
+the `minimal` tag, as Prysm's own minimal-preset tests are, they take the
+minimal preset. `fieldmap.go` walks each container by reflection to move it in
+and out of serify's FieldMap. SSZ is positional, so Prysm's codec never needs
+the spec's field names. Prysm records a different name in a `spec-name` tag
+for `pubkey` only; the six other renames it makes are listed in
+`untaggedRenames`.
+
+Prysm has no `Eth1Block`, which its own `ssz_static` runner skips as unused, so
+the worker declares that gap in `prysm/gaps.serify`, to be copied into the
+imported suite. With it, the three clients agree on every phase0 vector:
+
+```bash
+cp examples/ssz/prysm/gaps.serify /tmp/phase0/prysm_gaps.serify
+go run ./cmd/serify run --ref rust --cases /tmp/phase0 \
+  examples/ssz/lighthouse examples/ssz/lodestar examples/ssz/prysm
+```
+
+Prysm's module needs Go 1.26.10.
