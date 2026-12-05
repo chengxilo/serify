@@ -105,13 +105,16 @@ jobs:
           /tmp/cpp_workerlib_test
 
   # OTP 25 is the oldest Elixir 1.17 runs on: holding the library to it as
-  # well as the newest catches an API only a newer OTP has.
+  # well as the newest catches an API only a newer OTP has. builds.hex.pm has
+  # no OTP 25 for Ubuntu 26.04, so that leg runs on 24.04.
   test-elixir:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        otp: ["25", "27"]
+        include:
+          - { otp: "25", os: ubuntu-24.04 }
+          - { otp: "27", os: ubuntu-latest }
     steps:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1
@@ -217,7 +220,8 @@ jobs:
   # requires that language to match. fail-fast:false makes the grid a per-language
   # status map — a lagging example fails only its own cell.
   conformance:
-    runs-on: ubuntu-latest
+    # elixir runs OTP 25, which builds.hex.pm does not build for Ubuntu 26.04.
+    runs-on: ${{ matrix.language == 'elixir' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
