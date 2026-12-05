@@ -1,0 +1,7 @@
+// Copyright 2026 Chengxi Luo
+// SPDX-License-Identifier: Apache-2.0
+
+// Added to an imported phase0 suite when Prysm's worker runs as `go`.
+gaps go {
+  type Eth1Block: "Prysm has no Eth1Block; its own ssz_static runner skips the type as unused"
+}

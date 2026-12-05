@@ -38,27 +38,40 @@ func TestSSZImported(t *testing.T) {
 	})
 }
 
-// TestSSZClients runs two consensus clients' own SSZ code, Lighthouse's crates
-// and Lodestar's types, through a vector of every phase0 type. The example's
-// hand-written workers stay out: none has every type.
+// TestSSZClients runs three consensus clients' own SSZ code, Lighthouse's
+// crates, Lodestar's types and Prysm's protos, through a vector of every phase0
+// type. The example's hand-written workers stay out: none has every type.
 func TestSSZClients(t *testing.T) {
-	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
-	cases := importFixtures(t)
-	runSuite(t, cases, lang.Rust, map[string]string{
-		lang.Rust: filepath.Join(dir, "lighthouse"), lang.Node: filepath.Join(dir, "lodestar"),
-	})
+	runSuite(t, clientFixtures(t), lang.Rust, clients())
 }
 
-// TestSSZClientsRandom holds the two clients to each other on random values of
-// every phase0 type, which no vector pins: Lighthouse's output is the answer.
+// TestSSZClientsRandom holds the three clients to each other on random values
+// of every phase0 type, which no vector pins: Lighthouse's output is the answer.
 func TestSSZClientsRandom(t *testing.T) {
-	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
 	random := filepath.Join(t.TempDir(), "random")
-	out, code := testutil.RunSerify(t, "gen", "--cases", importFixtures(t), "--count", "10", "--out", random)
+	out, code := testutil.RunSerify(t, "gen", "--cases", clientFixtures(t), "--count", "10", "--out", random)
 	require.Equal(t, 0, code, out)
-	runSuite(t, random, lang.Rust, map[string]string{
-		lang.Rust: filepath.Join(dir, "lighthouse"), lang.Node: filepath.Join(dir, "lodestar"),
-	})
+	runSuite(t, random, lang.Rust, clients())
+}
+
+func clients() map[string]string {
+	dir := filepath.Join(testutil.RepoRoot(), "examples", "ssz")
+	return map[string]string{
+		lang.Rust: filepath.Join(dir, "lighthouse"),
+		lang.Node: filepath.Join(dir, "lodestar"),
+		lang.Go:   filepath.Join(dir, "prysm"),
+	}
+}
+
+// clientFixtures is importFixtures' suite of every phase0 type, with the gaps
+// Prysm's worker declares.
+func clientFixtures(t *testing.T) string {
+	t.Helper()
+	cases := importFixtures(t)
+	gaps, err := os.ReadFile(filepath.Join(testutil.RepoRoot(), "examples", "ssz", "prysm", "gaps.serify"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cases, "prysm_gaps.serify"), gaps, 0o644))
+	return cases
 }
 
 // importFixtures writes a suite from the importer's fixtures, the types named
@@ -77,8 +90,9 @@ func importFixtures(t *testing.T, args ...string) string {
 
 // runSuite runs the workers in dirs (language → directory) through the suite in
 // cases, with ref as the reference, and requires every round of every case to
-// pass. ref always runs; any other worker whose toolchain is missing is skipped,
-// unless SERIFY_REQUIRE names it, so a failed CI install cannot pass silently.
+// pass, or to be a gap the suite declares. ref always runs; any other worker
+// whose toolchain is missing is skipped, unless SERIFY_REQUIRE names it, so a
+// failed CI install cannot pass silently.
 func runSuite(t *testing.T, cases, ref string, dirs map[string]string) {
 	t.Helper()
 	required := strings.Split(os.Getenv("SERIFY_REQUIRE"), ",")
@@ -120,11 +134,17 @@ func runSuite(t *testing.T, cases, ref string, dirs map[string]string) {
 				}
 				id := conf.TestIDFmt(ty.Name, format, tc.Name)
 				for _, l := range langs {
+					want := func(op string) report.Status {
+						if _, ok := set.Gaps[l].SkipReason(ty.Name, format, op); ok {
+							return report.StatusGap
+						}
+						return report.StatusPass
+					}
 					if !tc.Rejecting() {
-						testutil.AssertCell(t, grid, id, l, report.OpSerialize, report.StatusPass, nil)
+						testutil.AssertCell(t, grid, id, l, report.OpSerialize, want(report.OpSerialize), nil)
 					}
 					if !ty.OneWay[format] {
-						testutil.AssertCell(t, grid, id, l, report.OpDeserialize, report.StatusPass, nil)
+						testutil.AssertCell(t, grid, id, l, report.OpDeserialize, want(report.OpDeserialize), nil)
 					}
 				}
 			}
