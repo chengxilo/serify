@@ -88,7 +88,7 @@ func TestCheckGaps_EntriesDoNotLeak(t *testing.T) {
 // a failure already reported elsewhere, not a coverage statement: requiring a
 // declaration would bury every worker under a hung reference in bogus failures.
 func TestCheckGaps_CascadeSkipsExempt(t *testing.T) {
-	for _, detail := range []string{SkipRefSerializeFailed, SkipRefUnsupported} {
+	for _, detail := range []string{SkipRefSerializeFailed, SkipRefUnsupported, SkipRefProbeFailed} {
 		rep := skipReport(t, report.Result{
 			TestID: "wrong/binary/hang", Language: lang.Go, Operation: report.OpDeserialize,
 			Status: report.StatusSkip, Detail: detail,
@@ -99,18 +99,20 @@ func TestCheckGaps_CascadeSkipsExempt(t *testing.T) {
 }
 
 // A declaration that no longer matches anything is reported so it gets removed;
-// one for a language that did not take part says nothing.
+// one for a language that did not take part, or for a type the run left out,
+// says nothing.
 func TestCheckGaps_StaleDeclarationWarns(t *testing.T) {
 	rep := skipReport(t, report.Result{
 		TestID: "get_client/binary/client_1", Language: lang.Go,
 		Operation: report.OpSerialize, Status: report.StatusPass,
 	})
-	CheckGaps(rep, &conf.CasesSet{}, map[string]conf.Gaps{
-		lang.Go:     {Types: map[string]string{"wire_name": "x"}},
+	set := &conf.CasesSet{Types: []*conf.CasesFile{{Name: "get_client"}, {Name: "wire_name"}}}
+	CheckGaps(rep, set, map[string]conf.Gaps{
+		lang.Go:     {Types: map[string]string{"wire_name": "x", "left_out": "y"}},
 		lang.Elixir: {Types: map[string]string{"wire_name": "x"}},
 	})
 	require.Len(t, rep.Warnings, 1, "want exactly go's stale entry")
-	assert.Contains(t, rep.Warnings[0].Detail, "stale gap")
+	assert.Contains(t, rep.Warnings[0].Detail, `stale gap "types: wire_name"`)
 	assert.True(t, rep.Success(), "a stale entry warns, it does not fail")
 }
 

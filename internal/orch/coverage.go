@@ -6,6 +6,7 @@ package orch
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/report"
@@ -22,6 +23,7 @@ const (
 
 func isCascadeSkip(res report.Result) bool {
 	return res.Detail == SkipRefSerializeFailed || res.Detail == SkipRefUnsupported ||
+		res.Detail == SkipRefProbeFailed ||
 		res.Operation == report.OpMatrix
 }
 
@@ -104,7 +106,12 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 	}
 
 	// Only a language that took part can have a stale entry: one absent from
-	// this run says nothing about its file.
+	// this run says nothing about its file, nor does an entry for a type the
+	// run left out.
+	tested := map[string]bool{}
+	for _, ty := range set.Types {
+		tested[ty.Name] = true
+	}
 	for _, lang := range rep.Languages {
 		g, ok := gaps[lang]
 		if !ok {
@@ -112,17 +119,23 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 		}
 		var declared []string
 		for t := range g.Types {
-			declared = append(declared, "types: "+t)
+			if tested[t] {
+				declared = append(declared, "types: "+t)
+			}
 		}
 		for f := range g.Formats {
-			declared = append(declared, "formats: "+f)
+			if typeName, _, _ := strings.Cut(f, "/"); tested[typeName] {
+				declared = append(declared, "formats: "+f)
+			}
 		}
 		for k := range g.Kinds {
 			declared = append(declared, "kinds: "+k)
 		}
 		for op, byType := range g.Operations {
 			for t := range byType {
-				declared = append(declared, "operations: "+op+": "+t)
+				if tested[t] {
+					declared = append(declared, "operations: "+op+": "+t)
+				}
 			}
 		}
 		slices.Sort(declared)

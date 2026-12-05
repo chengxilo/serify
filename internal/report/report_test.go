@@ -133,3 +133,29 @@ func TestReadCSV_RejectsUnknownStatus(t *testing.T) {
 	_, err := ReadCSV(bytes.NewBufferString(csv))
 	require.ErrorContains(t, err, `unknown status "MAYBE"`)
 }
+
+// A run's generated cases share a row per kind and format, whose cells show the
+// worst status among them, and the ids added as a run goes sit with their type
+// and format.
+func TestGeneratedCasesShareARow(t *testing.T) {
+	r := New([]string{lang.Go}, []string{"user/binary/basic", "user/binary/random_1", "user/binary/random_2",
+		"zone/binary/basic"}, "table")
+	r.AddTestIDs("user", "binary", []string{"user/binary/malformed_1", "user/binary/malformed_2"})
+	assert.Equal(t, []string{"user/binary/basic", "user/binary/random_1", "user/binary/random_2",
+		"user/binary/malformed_1", "user/binary/malformed_2", "zone/binary/basic"}, r.TestIDs)
+	for _, id := range r.TestIDs {
+		status := StatusPass
+		if id == "user/binary/random_2" {
+			status = StatusFail
+		}
+		r.Add(Result{TestID: id, Language: lang.Go, Operation: OpDeserialize, Status: status})
+	}
+	recs, err := r.Records()
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	require.NoError(t, RenderTable(&buf, recs))
+	out := buf.String()
+	assert.Regexp(t, `user/random_\* \(2\)\s+│ binary\s+│ deserialize\s+│\s+\S*FAIL`, out)
+	assert.Regexp(t, `user/malformed_\* \(2\)\s+│ binary\s+│ deserialize\s+│\s+\S*PASS`, out)
+	assert.NotContains(t, out, "random_1")
+}

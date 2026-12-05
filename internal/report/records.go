@@ -15,6 +15,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	lgtable "github.com/charmbracelet/lipgloss/table"
+
+	"github.com/chengxilo/serify/internal/conf"
 )
 
 // Record is one flat result row — the canonical data layer. The CSV is a direct
@@ -221,6 +223,9 @@ func RenderTable(w io.Writer, recs []Record) error {
 	var order []gkey
 	seenGroup := map[gkey]bool{}
 	data := map[gkey]map[string]map[string]Status{} // group → op → lang → status
+	// A run's generated cases share one row per kind, showing the worst status
+	// of each cell; FAILURES lists them one by one.
+	generated := map[gkey]map[string]bool{} // group → its cases
 
 	for _, rec := range recs {
 		if rec.Operation != OpSerialize && rec.Operation != OpDeserialize {
@@ -231,15 +236,27 @@ func RenderTable(w io.Writer, recs []Record) error {
 			langs = append(langs, rec.Language)
 		}
 		k := gkey{rec.Type + "/" + rec.Case, rec.Format}
+		prefix, isGenerated := conf.Generated(rec.Case)
+		if isGenerated {
+			k.caseID = rec.Type + "/" + prefix + "*"
+		}
 		if !seenGroup[k] {
 			seenGroup[k] = true
 			order = append(order, k)
 			data[k] = map[string]map[string]Status{}
+			if isGenerated {
+				generated[k] = map[string]bool{}
+			}
+		}
+		if isGenerated {
+			generated[k][rec.Case] = true
 		}
 		if data[k][rec.Operation] == nil {
 			data[k][rec.Operation] = map[string]Status{}
 		}
-		data[k][rec.Operation][rec.Language] = rec.Status
+		if old, ok := data[k][rec.Operation][rec.Language]; !ok || severity(rec.Status) > severity(old) {
+			data[k][rec.Operation][rec.Language] = rec.Status
+		}
 	}
 
 	headers := append([]string{"case id", colFormat, colOperation}, langs...)
@@ -250,9 +267,12 @@ func RenderTable(w io.Writer, recs []Record) error {
 		prevCase = k.caseID
 		for ri, op := range roundsOf(data[k]) {
 			row := make([]string, 0, tableFixedCols+len(langs))
-			if ri == 0 && newCase {
+			switch {
+			case ri == 0 && newCase && generated[k] != nil:
+				row = append(row, fmt.Sprintf("%s (%d)", k.caseID, len(generated[k])))
+			case ri == 0 && newCase:
 				row = append(row, k.caseID)
-			} else {
+			default:
 				row = append(row, "")
 			}
 			if ri == 0 {
@@ -274,6 +294,15 @@ func RenderTable(w io.Writer, recs []Record) error {
 
 	_, err := fmt.Fprintln(w, renderGrid(headers, rows, tableFixedCols))
 	return err
+}
+
+// severity orders statuses for a cell that stands for many results: the one
+// that most needs a reader's eye shows.
+func severity(s Status) int {
+	return map[Status]int{
+		StatusPass: 0, StatusXFail: 1, StatusGap: 2, StatusSkip: 3, StatusWarn: 4,
+		StatusXPass: 5, StatusFail: 6, StatusError: 7,
+	}[s]
 }
 
 // roundsOf returns the rounds, of serialize and deserialize, that byOp holds a

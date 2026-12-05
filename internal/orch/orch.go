@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
+	"github.com/chengxilo/serify/internal/mutate"
 	"github.com/chengxilo/serify/internal/proto"
 	"github.com/chengxilo/serify/internal/report"
 	"github.com/chengxilo/serify/internal/worker"
@@ -42,6 +44,12 @@ type Options struct {
 	// OneWay is whether that format's output cannot be read back (a hash):
 	// RunSuite sets it per format too, and its cases are only serialized.
 	OneWay bool
+	// Malformed is the most byte strings one change away from the reference's
+	// encodings that each (type, format) is probed with; none when 0. Seed picks
+	// them, and Notes, when set, is told what each (type, format) came to.
+	Malformed int
+	Seed      uint64
+	Notes     io.Writer
 }
 
 // RunSuite tests every type in the set against the workers, across each of the
@@ -68,6 +76,9 @@ func RunSuite(
 			fmtOpts := opts
 			fmtOpts.Oracle = ty.Oracles[format]
 			fmtOpts.OneWay = ty.OneWay[format]
+			if ty.Faults[format] {
+				fmtOpts.Malformed = 0
+			}
 			// The error is already recorded as ERROR rows, so the other
 			// (type, format) pairs still run.
 			if err := runTypeFormat(ctx, set, ty, format, workers, rep, fmtOpts); err != nil && firstErr == nil {
@@ -120,6 +131,8 @@ func runTypeFormat(
 	}
 
 	cf := &conf.CasesFile{
+		Name:              ty.Name,
+		Formats:           []string{format},
 		ReferenceLanguage: set.ReferenceLanguage,
 		Root:              ty.Root,
 		Cases:             namespacedCases(ty, format),
@@ -204,7 +217,7 @@ func Run(
 		langs := withoutCaseGaps(rep, tc, opts.OneWay, allLangs, opts.Gaps)
 		_, format, _ := conf.ParseTestID(tc.Name)
 		if tc.Rejecting() {
-			c := &caseRun{runner: r, testID: tc.Name, langs: langs}
+			c := &caseRun{runner: r, testID: tc.Name, langs: langs, source: tc.Source}
 			if err := c.reject(ctx, tc.Rejects[format]); err != nil {
 				return err
 			}
@@ -221,8 +234,17 @@ func Run(
 			}
 			continue
 		}
-		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs, want: tc.Expects[format]}
+		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs, want: tc.Expects[format],
+			source: tc.Source}
 		if err := c.run(ctx); err != nil {
+			return err
+		}
+	}
+	if opts.Malformed > 0 && !opts.OneWay {
+		if len(cases.Formats) != 1 {
+			return fmt.Errorf("probing %s needs the one format its cases run in, got %v", cases.Name, cases.Formats)
+		}
+		if err := r.probe(ctx, cases.Name, cases.Formats[0], allLangs); err != nil {
 			return err
 		}
 	}
@@ -243,6 +265,9 @@ type runner struct {
 	record      bool
 	fieldNames  []string
 	floatFields map[string]bool
+	// bases are the bytes every worker decoded for each case, kept when
+	// Options.Malformed asks for probes of them.
+	bases []mutate.Base
 }
 
 func (r *runner) dataDiff(expected, got any) string {
@@ -267,6 +292,9 @@ type caseRun struct {
 	// reference's bytes as the input every worker decodes and, under the bytes
 	// oracle, as the output every worker, the reference included, must match.
 	want *idl.CaseBytes
+	// source is a generated case as a suite would write it, shown with each of
+	// its failures so that it can be kept.
+	source string
 }
 
 // judgesReference reports whether the reference's serialize output is judged
@@ -276,6 +304,9 @@ func (c *caseRun) judgesReference() bool {
 }
 
 func (c *caseRun) add(lang, op string, status report.Status, detail string) {
+	if c.source != "" && (status == report.StatusFail || status == report.StatusError) {
+		detail += "\n  to keep this case, add it to the suite's test block:\n" + indent(c.source, "    ")
+	}
 	c.rep.Add(report.Result{TestID: c.testID, Language: lang, Operation: op, Status: status, Detail: detail})
 }
 
@@ -295,6 +326,14 @@ func (c *caseRun) run(ctx context.Context) error {
 	if !ok {
 		c.skipDeserialize()
 		return nil
+	}
+	if c.opts.Malformed > 0 {
+		b, err := hex.DecodeString(input)
+		if err != nil {
+			return fmt.Errorf("%s: the reference's bytes: %w", c.testID, err)
+		}
+		_, _, name := conf.ParseTestID(c.testID)
+		c.bases = append(c.bases, mutate.Base{Case: name, Bytes: b})
 	}
 	if err := c.deserialize(ctx, input); err != nil {
 		return err
@@ -481,27 +520,8 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 // verdicts wait for every answer: when all the workers accept the bytes, the
 // bytes themselves are the likelier mistake.
 func (c *caseRun) reject(ctx context.Context, bad *idl.CaseBytes) error {
-	type answer struct {
-		resp *proto.Response
-		err  error
-	}
-	answers := make(map[string]answer, len(c.langs))
-	var mu sync.Mutex
-	g, gctx := errgroup.WithContext(ctx)
-	for _, lang := range c.langs {
-		g.Go(func() error {
-			req := proto.NewDeserializeRequest(c.testID, hex.EncodeToString(bad.Bytes))
-			resp, err := c.workers[lang].Send(gctx, req, c.opts.TimeoutSec)
-			if gctx.Err() != nil {
-				return gctx.Err()
-			}
-			mu.Lock()
-			answers[lang] = answer{resp, err}
-			mu.Unlock()
-			return nil
-		})
-	}
-	if err := g.Wait(); err != nil {
+	answers, err := c.decodeAll(ctx, bad.Bytes)
+	if err != nil {
 		return err
 	}
 	accepted := 0
@@ -512,7 +532,7 @@ func (c *caseRun) reject(ctx context.Context, bad *idl.CaseBytes) error {
 	}
 	for _, lang := range c.langs {
 		a := answers[lang]
-		status, detail := c.refusal(lang, a.resp, a.err, bad)
+		status, detail := c.refusal(lang, a.resp, a.err, "the bytes at "+bad.Pos.String())
 		if status == report.StatusFail && accepted == len(answers) && accepted > 1 {
 			detail = fmt.Sprintf("all %d workers accept these bytes: check that they are malformed first\n%s", accepted, detail)
 		}
@@ -521,19 +541,19 @@ func (c *caseRun) reject(ctx context.Context, bad *idl.CaseBytes) error {
 	return nil
 }
 
-// refusal judges one worker's answer to bytes it must reject. Answering ERROR
-// is rejecting them, whatever the error says; the detail of a PASS keeps it, so
-// the report shows each decoder's reason. Exiting or hanging instead of
-// answering fails like accepting them does.
-func (c *caseRun) refusal(lang string, resp *proto.Response, err error, bad *idl.CaseBytes) (report.Status, string) {
+// refusal judges one worker's answer to bytes it must reject, which what names.
+// Answering ERROR is rejecting them, whatever the error says; the detail of a
+// PASS keeps it, so the report shows each decoder's reason. Exiting or hanging
+// instead of answering fails like accepting them does.
+func (c *caseRun) refusal(lang string, resp *proto.Response, err error, what string) (report.Status, string) {
 	reason, known := c.opts.KnownFails[lang][c.testID]
 	switch {
 	case errors.Is(err, worker.ErrExited):
-		return verdict(fmt.Sprintf("exited instead of rejecting the bytes at %s: "+
-			"a decoder must return an error, not crash the worker%s", bad.Pos, c.workers[lang].OutputTail()), reason, known)
+		return verdict(fmt.Sprintf("exited instead of rejecting %s: "+
+			"a decoder must return an error, not crash the worker%s", what, c.workers[lang].OutputTail()), reason, known)
 	case errors.Is(err, worker.ErrTimeout):
-		return verdict(fmt.Sprintf("did not answer within %ds instead of rejecting the bytes at %s",
-			c.opts.TimeoutSec, bad.Pos), reason, known)
+		return verdict(fmt.Sprintf("did not answer within %ds instead of rejecting %s",
+			c.opts.TimeoutSec, what), reason, known)
 	case err != nil:
 		return report.StatusError, err.Error()
 	}
@@ -545,8 +565,8 @@ func (c *caseRun) refusal(lang string, resp *proto.Response, err error, bad *idl
 		return report.StatusPass, "rejected: " + resp.Error
 	case proto.StatusOK:
 		data, _ := json.Marshal(resp.Data)
-		return verdict(fmt.Sprintf("accepted the bytes at %s, which every decoder must reject, and decoded them to %s",
-			bad.Pos, data), reason, known)
+		return verdict(fmt.Sprintf("accepted %s, which every decoder must reject, and decoded them to %s",
+			what, data), reason, known)
 	case proto.StatusSkipped:
 		return report.StatusSkip, resp.Reason
 	}

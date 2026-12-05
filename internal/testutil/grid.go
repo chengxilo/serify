@@ -13,8 +13,8 @@ import (
 // ResultGrid indexes CSV records as testID -> language -> operation -> record.
 type ResultGrid map[string]map[string]map[string]report.Record
 
-// ReadResultGrid reads a CSV exported by `serify run --csv` and indexes it.
-func ReadResultGrid(t *testing.T, csvPath string) ResultGrid {
+// ReadRecords reads a CSV exported by `serify run --csv`.
+func ReadRecords(t *testing.T, csvPath string) []report.Record {
 	t.Helper()
 	f, err := os.Open(csvPath)
 	if err != nil {
@@ -25,6 +25,13 @@ func ReadResultGrid(t *testing.T, csvPath string) ResultGrid {
 	if err != nil {
 		t.Fatalf("read csv: %v", err)
 	}
+	return recs
+}
+
+// ReadResultGrid reads a CSV exported by `serify run --csv` and indexes it.
+func ReadResultGrid(t *testing.T, csvPath string) ResultGrid {
+	t.Helper()
+	recs := ReadRecords(t, csvPath)
 	grid := ResultGrid{}
 	for _, r := range recs {
 		if grid[r.TestID] == nil {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/chengxilo/serify/internal/conf"
 	"github.com/chengxilo/serify/internal/idl"
+	"github.com/chengxilo/serify/internal/proto"
 )
 
 // everyKind declares a type of every kind the generator draws, with the
@@ -56,90 +57,108 @@ test Point {
 }
 `
 
-func writeSuite(t *testing.T, src string) string {
+func loadSuite(t *testing.T, src string) *conf.CasesSet {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "suite")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".serify"), []byte(src), 0o644))
-	return dir
-}
-
-func generate(t *testing.T, o Options) string {
-	t.Helper()
-	o.Out = filepath.Join(t.TempDir(), "out")
-	require.NoError(t, Generate(o))
-	b, err := os.ReadFile(filepath.Join(o.Out, ".serify"))
+	set, err := conf.LoadSuite(dir)
 	require.NoError(t, err)
-	return string(b)
+	return set
 }
 
-func TestGenerate_EveryKind(t *testing.T) {
-	cases := writeSuite(t, everyKind)
-	out := filepath.Join(t.TempDir(), "out")
-	require.NoError(t, Generate(Options{Cases: cases, Out: out, Count: 200, Seed: 3, MaxLen: 6}))
+// sources returns each type's generated cases as their sources, joined.
+func sources(t *testing.T, o Options, src string) map[string]string {
+	t.Helper()
+	set := loadSuite(t, src)
+	_, err := AddRandom(set, o)
+	require.NoError(t, err)
+	out := map[string]string{}
+	for _, ty := range set.Types {
+		var b strings.Builder
+		for _, c := range ty.Cases {
+			if c.Source != "" {
+				b.WriteString(c.Source + "\n")
+			}
+		}
+		out[ty.TypeName] = b.String()
+	}
+	return out
+}
 
-	set, err := conf.LoadSuite(out)
+func TestAddRandom_EveryKind(t *testing.T) {
+	set := loadSuite(t, everyKind)
+	_, err := AddRandom(set, Options{Count: 200, Seed: 3, MaxLen: 6})
 	require.NoError(t, err)
 	counts := map[string]int{}
 	for _, ty := range set.Types {
 		counts[ty.Name] = len(ty.Cases)
+		for _, c := range ty.Cases[len(ty.Cases)-200:] {
+			assert.True(t, strings.HasPrefix(c.Source, "case "+c.Name+" = "), c.Source)
+			assert.NotNil(t, c.Data)
+		}
 	}
 	assert.Equal(t, map[string]int{"all": 200, "point": 201}, counts, "the hand-written case is kept")
 }
 
-func TestGenerate_Repeatable(t *testing.T) {
-	cases := writeSuite(t, everyKind)
-	o := Options{Cases: cases, Count: 5, Seed: 9, MaxLen: 4}
-	first := generate(t, o)
-	assert.Equal(t, first, generate(t, o), "the same seed writes the same cases")
+// A value's wire form printed back as a literal decodes to the same value:
+// what a failure shows is what was tested.
+func TestAddRandom_LiteralOfWireForm(t *testing.T) {
+	set := loadSuite(t, everyKind)
+	_, err := AddRandom(set, Options{Count: 300, Seed: 8, MaxLen: 5})
+	require.NoError(t, err)
+	all := set.Type("All")
+	for _, c := range all.Cases {
+		wire, err := proto.EncodeData(c.Data, all.Root)
+		require.NoError(t, err)
+		lit, err := proto.Literal(wire, all.Root)
+		require.NoError(t, err, c.Source)
+		back, err := conf.DecodeLiteral(all.Root, c.Name, lit)
+		require.NoError(t, err, lit)
+		again, err := proto.EncodeData(back, all.Root)
+		require.NoError(t, err)
+		require.Equal(t, wire, again, "%s\nprinted as %s", c.Source, lit)
+	}
+}
+
+func TestAddRandom_Repeatable(t *testing.T) {
+	o := Options{Count: 5, Seed: 9, MaxLen: 4}
+	first := sources(t, o, everyKind)
+	assert.Equal(t, first, sources(t, o, everyKind), "the same seed draws the same cases")
 
 	o.Seed = 10
-	assert.NotEqual(t, first, generate(t, o))
+	assert.NotEqual(t, first["All"], sources(t, o, everyKind)["All"])
 
 	o.Seed = 9
-	o.Types = []string{"Point"}
-	points := generate(t, o)
-	assert.NotContains(t, points[strings.Index(points, "test All"):strings.Index(points, "test Point")], CasePrefix,
-		"a type left out gets no cases")
-	pointCases := func(s string) string { return s[strings.Index(s, "test Point"):] }
-	assert.Equal(t, pointCases(first), pointCases(points), "choosing types leaves a type's cases unchanged")
+	set := loadSuite(t, everyKind)
+	set.Types = []*conf.CasesFile{set.Type("Point")}
+	_, err := AddRandom(set, o)
+	require.NoError(t, err)
+	var points strings.Builder
+	for _, c := range set.Types[0].Cases[1:] {
+		points.WriteString(c.Source + "\n")
+	}
+	assert.Equal(t, first["Point"], points.String(), "testing fewer types leaves a type's cases unchanged")
 }
 
-func TestGenerate_Rejects(t *testing.T) {
-	cases := writeSuite(t, everyKind)
-	out := func() string { return filepath.Join(t.TempDir(), "out") }
+func TestAddRandom_Rejects(t *testing.T) {
+	set := loadSuite(t, everyKind)
+	assert.ErrorContains(t, addErr(set, Options{Count: 0}), "count must be at least 1")
+	assert.ErrorContains(t, addErr(set, Options{Count: 1, MaxLen: -1}), "max length must not be negative")
 
-	assert.ErrorContains(t, Generate(Options{Cases: cases, Out: out(), Count: 0}), "count must be at least 1")
-	assert.ErrorContains(t, Generate(Options{Cases: cases, Out: cases, Count: 1}), "already exists")
-	assert.ErrorContains(t, Generate(Options{Cases: cases, Out: out(), Count: 1, Types: []string{"Shape"}}),
-		"the suite has no test for Shape")
-
-	pattern := writeSuite(t, "format bin\ntype Code = { code: string[3] ~ /[A-Z]+/ }\ntest Code {\n  formats: bin(bytes)\n}\n")
-	assert.ErrorContains(t, Generate(Options{Cases: pattern, Out: out(), Count: 1}), "cannot generate a string matching")
-
-	taken := writeSuite(t, "format bin\ntype P = { x: uint8 }\ntest P {\n  formats: bin(bytes)\n  case random_2 = { x: 1 }\n}\n")
-	assert.ErrorContains(t, Generate(Options{Cases: taken, Out: out(), Count: 3}), "already has a case random_2")
-}
-
-// A test block closed on the line of its last case still takes the new cases.
-func TestGenerate_BraceAfterCase(t *testing.T) {
-	cases := writeSuite(t, "format bin\ntype P = { x: uint8 }\ntest P { formats: bin(bytes)\n  case one = { x: 1 } }\n")
-	out := generate(t, Options{Cases: cases, Count: 2, Seed: 1})
-	assert.Contains(t, out, "case one = { x: 1 } \n  case random_1 = ")
-	assert.Regexp(t, `case random_2 = \{ x: \d+ \}\n}\n$`, out)
+	pattern := loadSuite(t, "format bin\ntype Code = { code: string[3] ~ /[A-Z]+/ }\ntest Code {\n  formats: bin(bytes)\n}\n")
+	assert.ErrorContains(t, addErr(pattern, Options{Count: 1}), "cannot generate a string matching")
 }
 
 // Every value lies in each worker's domain: a library without NaN or infinity
 // is never handed one, and a narrower integer domain bounds every draw.
-func TestGenerate_Domains(t *testing.T) {
+func TestAddRandom_Domains(t *testing.T) {
 	finite, err := idl.ParseDomain("float32", "[finite]")
 	require.NoError(t, err)
 	safe, err := idl.ParseDomain("uint64", "[..2^53-1]")
 	require.NoError(t, err)
-	out := generate(t, Options{
-		Cases: writeSuite(t, everyKind), Count: 300, Seed: 4, MaxLen: 4,
-		Domains: []conf.Domains{{"float32": finite}, {"uint64": safe}},
-	})
+	out := sources(t, Options{Count: 300, Seed: 4, MaxLen: 4,
+		Domains: []conf.Domains{{"float32": finite}, {"uint64": safe}}}, everyKind)["All"]
 
 	assert.NotRegexp(t, `f32: (nan|inf|-inf),`, out)
 	u64s := regexp.MustCompile(`u64: (\d+),`).FindAllStringSubmatch(out, -1)
@@ -150,4 +169,9 @@ func TestGenerate_Domains(t *testing.T) {
 		assert.LessOrEqual(t, n, uint64(1)<<53-1)
 	}
 	assert.Regexp(t, `f16: (nan|inf|-inf),`, out, "a scalar outside every domain keeps its specials")
+}
+
+func addErr(set *conf.CasesSet, o Options) error {
+	_, err := AddRandom(set, o)
+	return err
 }
