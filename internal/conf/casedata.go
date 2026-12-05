@@ -29,6 +29,16 @@ var (
 	minInt128  = new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 127))
 )
 
+// DecodeLiteral decodes src, a value literal as a case writes it after `=`, as
+// a value of ft. name is where the text came from, for the positions in errors.
+func DecodeLiteral(ft FieldType, name, src string) (any, error) {
+	v, err := idl.ParseValue(name, src)
+	if err != nil {
+		return nil, err
+	}
+	return decodeValue(ft, v)
+}
+
 // decodeValue decodes v as a value of ft and checks it against ft's
 // refinements.
 func decodeValue(ft FieldType, v *idl.Value) (any, error) {
