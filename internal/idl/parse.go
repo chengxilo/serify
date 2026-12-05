@@ -981,3 +981,21 @@ func (p *parser) integer() (*big.Int, error) {
 	}
 	return n, nil
 }
+
+// ParseValue reads one value literal, as a case writes it after `=`. name is
+// where the text came from, for the positions in errors.
+func ParseValue(name, src string) (*Value, error) {
+	toks, err := lex(name, []byte(src))
+	if err != nil {
+		return nil, err
+	}
+	p := &parser{src: []byte(src), toks: toks}
+	v, err := p.value()
+	if err != nil {
+		return nil, err
+	}
+	if t := p.peek(); t.kind != tokEOF {
+		return nil, errorf(t.pos, "expected the end of the value, got %s", t)
+	}
+	return v, nil
+}
