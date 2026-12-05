@@ -195,6 +195,15 @@ test Customer {
     preferences: { "note<key>": "a & b", "html": "<script>alert(1)</script>" },
   }
 
+  // Every C0 control character, and DEL. JSON escapes the C0 ones but may leave
+  // DEL raw, and Go's encoder does. Backspace and DEL are where a channel that
+  // is not byte-transparent shows: a terminal-style device erases the byte
+  // before them.
+  case control_characters = text_escapes with {
+    display_name: "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f}\u{7f}",
+    wishlist_skus: ["a\u{8}b", "c\u{7f}d"],
+  }
+
   // Values the other cases leave out. Every byte 0x00–0xFF: 256 is 1 mod 3, so
   // base64 in the json format ends in two pad chars, the case that trips
   // hand-rolled base64. A present empty referral_code, which a worker that
