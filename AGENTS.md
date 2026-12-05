@@ -46,7 +46,7 @@ function instead. Limit such refactors to code you're already changing.
 - **Model-less registration is not legacy** (the audit fixtures need it). Python, Node, Elixir and PHP tell the two registration shapes apart at run time, so each unit-tests its resolver: one that misreads both yields an all-SKIP "green" run. In Elixir a struct is a map, so clause order in `resolve_registered/3` is load-bearing.
 - **Report output is one data layer.** `Report.Records()` is the source of truth; CSV and the lipgloss table are views of it.
 - **A case with no value only rejects bytes:** it has a test id only in the formats it has a `reject` block for, and there only a deserialize round. A case in a `one_way` format (a hash: `ssz_root(bytes, one_way)`) has only a serialize round. Code that walks cases × formats × rounds asks `conf.TestCase` (`RunsIn`, `Rejecting`); the report views use the rounds a test id holds.
-- `serify gen` (`internal/gen`) inserts its cases before each test block's closing brace (`idl.Test.End`) in a copy of the suite, and loads the copy before returning: a value the loader rejects is a generator bug, never something to skip. Given workers, it draws inside every one's ping domains, so generated cases never need case gaps.
+- Generated cases never touch disk. `run --random` (`internal/gen`) draws each value as a literal and decodes it with `conf.DecodeLiteral`, as the loader would: a value that does not decode is a generator bug, never something to skip; it draws inside every worker's ping domains, so random cases never need case gaps. `run --malformed` (`internal/mutate`, run by `orch/probe.go`) sends every worker byte strings one change away from each case's decoded bytes and holds them to the reference's verdict. `random_` and `malformed_` case names are reserved; a failure shows the case's `.serify` form (`TestCase.Source`, `proto.Literal` for a wire value), and `--seed` repeats a run. A failing random value is shrunk Hypothesis-style (`gen/shrink.go`, `orch.Rechecker`): the generator takes every choice from `gen.source`, which records it, and replays shorter or smaller sequences, so choice 0 must stay the simplest option at every draw, collections draw element by element (a deleted element's span shortens them), and an integer is recorded as one value choice in outward order from 0.
 - JSON byte parity needs care (`[]byte`→base64, trailing `.0` on floats); see `examples/appdata/rust/src/customer.rs`.
 
 ## Audit mode (`--audit`)
@@ -75,10 +75,10 @@ Go module `github.com/chengxilo/serify` (Go 1.25); there is no package at the re
 ```bash
 go build -o serify ./cmd/serify
 go run ./cmd/serify run --ref rust --cases examples/appdata/cases examples/appdata/go examples/appdata/rust
-go run ./cmd/serify gen --cases <suite> --count 100 --seed 1 --out <dir> [workers…]   # random cases, judged by the reference
+go run ./cmd/serify run --ref rust --cases <suite> --random 100 --malformed 20000 --seed 1 <workers…>   # generated cases, judged by the reference
 go run ./cmd/serify import ssz --specs <consensus-specs> --tests <…>/tests/minimal/phase0/ssz_static \
    --preset minimal --fork phase0 --out <dir>     # fixtures: internal/sszimport/testdata (not ours: no headers)
-#   --no-build  --audit  --full-matrix  --output table|json|junit  --csv <path>  --startup-timeout <s>
+#   --no-build  --audit  --full-matrix  --type <T>  --output table|json|junit  --csv <path>  --startup-timeout <s>
 
 go test ./lib/go/serify ./internal/...
 go test -p 1 ./test/... ./examples/appdata/test/...   # integration and meta-tests; every toolchain on PATH

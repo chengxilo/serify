@@ -68,7 +68,7 @@ agreement by hand.
   - [A worked example](#a-worked-example)
 - [`serify validate`](#serify-validate)
 - [`serify import ssz`](#serify-import-ssz)
-- [`serify gen`](#serify-gen)
+- [Generated cases](#generated-cases)
 - [Protocol](#protocol)
 - [Local CI](#local-ci)
 
@@ -947,35 +947,85 @@ type and preset constant resolved (`List[Validator, VALIDATOR_REGISTRY_LIMIT]` �
 types named and what they use. All of phase0 under the minimal preset is 27
 types and 3,321 cases.
 
-## `serify gen`
+## Generated cases
 
-Copies a suite, adding random cases to the test of each type, so workers are
-compared on values no one wrote down:
+`serify run` can add cases of its own, so workers are compared on values and
+bytes no one wrote down. Nothing is written to disk: the same `--seed` (1 by
+default) repeats a run's cases, and a generated case that fails is shown in the
+report as a suite would write it, to paste into the suite and keep.
 
 ```bash
-serify gen --cases cases --count 200 --seed 7 --out random workers/rust workers/node
-serify run --ref rust --cases random workers/rust workers/node
+serify run --ref rust --random 200 --malformed 20000 --seed 7 workers/rust workers/node
 ```
 
-Each value is drawn from its type and every refinement on it. Integers favour
-the edges of their range and come in every magnitude, not only uniform ones
-(a uniform `uint64` is almost never below 2^53). Floats include ±0, NaN, the
-infinities, subnormals and the largest finite value, unless a refinement says
-`[finite]`. A string, bytes, bits, list, set, bag or map is at most
-`--max-len` long (16 by default) where its type allows; a fixed length is kept.
-A recursive type stops growing past a few levels.
+`--type` (repeatable) tests only the types named, which keeps a run of large
+types short.
 
-The cases, `random_1`, `random_2` and so on, carry no expected bytes, so the
-reference worker's output is what every other worker is held to. The suite's
-own cases, gaps and known failures are kept. `--type` (repeatable) adds cases
-to the types named only, and the same `--seed` writes the same cases. A string
-with a pattern cannot be generated yet.
+### Random values
 
-The workers named after the flags are built (unless `--no-build`) and started
-once, to read the values each one's library can hold: Elixir's floats have no
-NaN or infinity, for one. Every value is drawn inside all of them, so the run
-needs no case gaps for the generated cases. With no workers named, values span
-their types.
+`--random N` adds `random_1` … `random_N` to the cases of each type. Each value
+is drawn from its type and every refinement on it. Integers favour the edges of
+their range and come in every magnitude, not only uniform ones (a uniform
+`uint64` is almost never below 2^53). Floats include ±0, NaN, the infinities,
+subnormals and the largest finite value, unless a refinement says `[finite]`. A
+string, bytes, bits, list, set, bag or map is at most `--max-len` long (16 by
+default) where its type allows; a fixed length is kept. A recursive type stops
+growing past a few levels. A string with a pattern cannot be drawn yet.
+
+The values carry no expected bytes, so the reference worker's output is what
+every other worker is held to. They are drawn inside what every worker's
+library can hold, as its ping reports (Elixir's floats have no NaN or infinity,
+for one), so they never need case gaps. A test block with no cases of its own
+is tested on random values alone.
+
+A random value that fails is shrunk: the first that fails for each type,
+format, worker and operation is replaced, in the report, by the simplest value
+found that fails the same way, the same worker failing the same operation.
+serify records every choice that drew the value and tries shorter and smaller
+choices, as [Hypothesis](https://hypothesis.works) does: collections lose
+elements, integers move toward 0, strings get shorter, options become `null`,
+sums take their first arm. Every value tried is one the generator could have
+drawn, so it fits the type and its refinements. `--shrink` caps the values
+tried (1000 by default; 0 turns shrinking off):
+
+```
+[user/binary/random_3 / go / serialize]
+  ...
+  to keep this case, add it to the suite's test block:
+    case random_3 = { id: 3714392018, name: "Ҿ", active: true }
+
+  shrunk, in 93 checks, to a simpler case that fails the same way:
+  ...
+    to keep this case, add it to the suite's test block:
+      case random_3 = { id: 1000, name: "\u{a0}", active: true }
+```
+
+Probes are not shrunk: each is already one change away from a case's bytes.
+
+### Malformed bytes
+
+`--malformed N` probes each type, in each format that is read back, with up to
+N byte strings one change away from the bytes its cases decode from. One change
+is a bit flipped, a byte set to `00` or `ff`, a 4-byte word set to 0,
+`ffffffff`, the length or one past it, the bytes cut short, a byte removed, or a
+`00` byte added. serify tries every change of the shortest encoding first, then
+of the next shortest, and samples the encoding the budget runs out in. Each
+probe sends a whole byte string to every worker, so short encodings are the
+cheap ones: with `--random`, a small `--max-len` makes more of them.
+
+Every worker decodes each probe, and the reference's verdict is what the others
+are held to:
+
+- bytes the reference rejects, every decoder must reject;
+- bytes the reference accepts and writes back unchanged, every decoder must
+  decode to the same value;
+- bytes the reference accepts but writes back otherwise are a warning on the
+  reference, since a decoder of a format compared by its bytes should reject
+  them; the others may reject them, or decode them to the same value.
+
+The probes are `malformed_1`, `malformed_2`, …; a failing one names the case its
+bytes came from and the change made to them. The terminal table gives each
+type's random values and probes one row each, with the worst status among them.
 
 ## Protocol
 
