@@ -23,8 +23,8 @@ without both variables set must fail at once rather than fall back to anything.
 
 The protocol has a connection of its own so that nothing else the worker prints
 can corrupt it. The worker's **stdout and stderr** are diagnostic output: the
-runner collects both and quotes their last lines when a worker fails to start,
-but never parses them. Stdin carries nothing.
+runner collects both and quotes their last lines when a worker fails to start
+or dies mid-run, but never parses them. Stdin carries nothing.
 
 Each request waits for its response, so every message is one small write:
 workers should set `TCP_NODELAY`, or Nagle's algorithm holds each response back

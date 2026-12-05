@@ -55,7 +55,7 @@ with `default-features = false` to use the model-binding types alone.
 
 `run_suite` speaks the NDJSON protocol the CLI drives over a TCP connection the CLI
 sets up, so a worker may print freely: its stdout and stderr are only shown
-when it fails to start.
+when it fails to start or crashes.
 
 ## Documentation
 

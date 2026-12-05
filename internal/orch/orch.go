@@ -530,7 +530,7 @@ func (c *caseRun) refusal(lang string, resp *proto.Response, err error, bad *idl
 	switch {
 	case errors.Is(err, worker.ErrExited):
 		return verdict(fmt.Sprintf("exited instead of rejecting the bytes at %s: "+
-			"a decoder must return an error, not crash the worker", bad.Pos), reason, known)
+			"a decoder must return an error, not crash the worker%s", bad.Pos, c.workers[lang].OutputTail()), reason, known)
 	case errors.Is(err, worker.ErrTimeout):
 		return verdict(fmt.Sprintf("did not answer within %ds instead of rejecting the bytes at %s",
 			c.opts.TimeoutSec, bad.Pos), reason, known)

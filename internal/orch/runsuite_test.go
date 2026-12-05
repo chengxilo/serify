@@ -298,7 +298,7 @@ func onBadBytes(answer string) string {
 const (
 	rejects = `echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"ERROR\",\"error\":\"truncated\"}"`
 	accepts = `echo "{\"id\":\"$id\",\"op\":\"deserialize\",\"status\":\"OK\",\"data\":{\"x\":7}}"`
-	crashes = `exit 2`
+	crashes = `echo 'panic: bad length' >&2; exit 2`
 	hangs   = `sleep 60`
 )
 
@@ -331,7 +331,9 @@ func TestRunSuite_RejectCase(t *testing.T) {
 		// A crash ends the worker's run, and what it missed says why.
 		"a worker crashes": {
 			ref: onBadBytes(rejects), other: onBadBytes(crashes),
-			ref1: report.StatusPass, got: report.StatusFail, detail: "exited instead of rejecting the bytes at t.serify:3:5",
+			ref1: report.StatusPass, got: report.StatusFail,
+			detail: "exited instead of rejecting the bytes at t.serify:3:5: a decoder must return an error, " +
+				"not crash the worker; its last output:\n  panic: bad length",
 			next: report.StatusError, nextDetail: "worker is dead: worker exited while answering thing/binary/truncated",
 		},
 		"a worker hangs": {

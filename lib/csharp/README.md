@@ -54,7 +54,7 @@ uses the property name. Nested classes work by attributing the nested type.
 
 `RunSuite` speaks the NDJSON protocol the CLI drives over a TCP connection the CLI
 sets up, so a worker may print freely: its stdout and stderr are only shown
-when it fails to start.
+when it fails to start or crashes.
 
 ## Documentation
 
