@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -52,7 +53,7 @@ func DataDiff(expected, got map[string]any, fieldOrder []string, floatFields map
 		if floatFields[k] && bothNaNHex(ev, gv) {
 			continue
 		}
-		if diff := cmp.Diff(ev, gv); diff != "" {
+		if diff := valueDiff(ev, gv); diff != "" {
 			diffs = append(diffs, fmt.Sprintf("  field %q:\n%s", k, diff))
 		}
 	}
@@ -64,16 +65,26 @@ func DataDiff(expected, got map[string]any, fieldOrder []string, floatFields map
 	return strings.Join(diffs, "\n")
 }
 
-// bothNaNHex reports whether a and b are both float32/float64 wire hex strings
-// (4 or 8 bytes, little-endian) that decode to NaN.
 // ValueDiff diffs a whole value, for a type under test that is not a record.
 func ValueDiff(expected, got any) string {
-	if diff := cmp.Diff(expected, got); diff != "" {
+	if diff := valueDiff(expected, got); diff != "" {
 		return "  value:\n" + diff
 	}
 	return ""
 }
 
+// valueDiff is cmp.Diff with a fast path for equal values, by far the common
+// case: cmp.Diff walks an equal value as slowly as an unequal one, and on a
+// large decoded value that walk is most of a run's time.
+func valueDiff(expected, got any) string {
+	if reflect.DeepEqual(expected, got) {
+		return ""
+	}
+	return cmp.Diff(expected, got)
+}
+
+// bothNaNHex reports whether a and b are both float32/float64 wire hex strings
+// (4 or 8 bytes, little-endian) that decode to NaN.
 func bothNaNHex(a, b any) bool {
 	return isNaNHex(a) && isNaNHex(b)
 }
