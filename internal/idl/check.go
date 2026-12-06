@@ -238,7 +238,11 @@ func (s *Schema) checkKnownFailures() error {
 				return errorf(e.Pos, "known failure %s is already declared at %s", id, prev)
 			}
 			seen[id] = e.Pos
-			if err := s.member(e.Pos, e.Type, e.Format, e.Case); err != nil {
+			caseName := e.Case
+			if GeneratedKind(caseName) {
+				caseName = ""
+			}
+			if err := s.member(e.Pos, e.Type, e.Format, caseName); err != nil {
 				return err
 			}
 		}

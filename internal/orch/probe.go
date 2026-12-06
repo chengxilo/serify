@@ -178,7 +178,7 @@ func (c *caseRun) judgeAccepted(ctx context.Context, b []byte, data any, what st
 // them to the reference's value. When the reference wrote them back otherwise,
 // rejecting them is right too.
 func (c *caseRun) judgeAcceptor(lang string, a answer, want any, what string, canonical bool) {
-	reason, known := c.opts.KnownFails[lang][c.testID]
+	reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
 	var status report.Status
 	var detail string
 	switch {

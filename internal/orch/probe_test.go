@@ -5,6 +5,8 @@ package orch
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,4 +130,49 @@ func TestProbe_RepeatableAndReadBackOnly(t *testing.T) {
 	assert.Len(t, first.TestIDs, 1+5)
 	assert.Equal(t, details(first), details(run(3, false)))
 	assert.Len(t, run(3, true).TestIDs, 1)
+}
+
+// A known failure declared for the malformed kind covers every probe a worker
+// fails; one that no probe needed is a single XPASS, not one per probe.
+func TestProbe_KnownFailureOfTheKind(t *testing.T) {
+	workers := map[string]*worker.Worker{
+		"ref":     startStubWorker(t, "ref", probeRef),
+		"strict":  startStubWorker(t, "strict", probeRef),
+		"lenient": startStubWorker(t, "lenient", lenientDecoder),
+	}
+	set := testCasesSet()
+	langs := OrderedLangs(workers, "ref")
+	rep := newTestReport(set, langs)
+	known := map[string]map[string]string{
+		"strict":  {"thing/binary/malformed": "was lenient once"},
+		"lenient": {"thing/binary/malformed": "accepts anything"},
+	}
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep,
+		Options{TimeoutSec: 5, Malformed: 1000, Seed: 1, KnownFails: known}))
+	CheckKnownFailures(rep, known)
+
+	statuses := map[string]map[report.Status]int{}
+	for _, id := range rep.TestIDs {
+		if _, _, name := conf.ParseTestID(id); !strings.HasPrefix(name, conf.MalformedPrefix) {
+			continue
+		}
+		for _, lang := range []string{"strict", "lenient"} {
+			if statuses[lang] == nil {
+				statuses[lang] = map[report.Status]int{}
+			}
+			statuses[lang][rep.Results[id][lang][report.OpDeserialize].Status]++
+		}
+	}
+	assert.Equal(t, []report.Status{report.StatusPass}, slices.Collect(maps.Keys(statuses["strict"])))
+	assert.Equal(t, 1, statuses["lenient"][report.StatusPass], "the bytes the reference writes back otherwise")
+	assert.Positive(t, statuses["lenient"][report.StatusXFail])
+	assert.Len(t, statuses["lenient"], 2)
+
+	require.Len(t, rep.Warnings, 2, "the reference's WARN, and strict's declaration")
+	xpass := rep.Warnings[1]
+	assert.Equal(t, report.StatusXPass, xpass.Status)
+	assert.Equal(t, "thing/binary/malformed", xpass.TestID)
+	assert.Equal(t, "strict", xpass.Language)
+	assert.Contains(t, xpass.Detail, "expected to fail (was lenient once) but passed, by all")
+	assert.True(t, rep.Success())
 }

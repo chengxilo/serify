@@ -161,6 +161,7 @@ gap      = ( "type" | "serialize" | "deserialize" ) TypeName ":" STRING
          | "case" TypeName "." ident ":" STRING
          | "kind" ident ":" STRING ;                (* a kind, as the protocol names it *)
 known    = "known_failures" ident "{" { TypeName "." fname "." ident ":" STRING } "}" ;
+                                                   (* ident: a case, or random/malformed for every generated one *)
 value    = ident [ "(" value ")" ]                 (* arm, arm(payload), some(x), null, true, nan *)
          | [ "-" ] ident                           (* -inf *)
          | bound | FLOAT | STRING

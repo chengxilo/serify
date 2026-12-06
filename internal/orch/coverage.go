@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/chengxilo/serify/internal/conf"
+	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/report"
 )
 
@@ -163,4 +164,49 @@ func undeclaredSkip(res report.Result, g conf.Gaps, typeName, format, op, lang s
 	}
 	return fmt.Sprintf("undeclared skip of %s/%s %s by %s (%s): declare it with a reason "+
 		"in a `gaps %s` block, or this is lost coverage", typeName, format, op, lang, res.Detail, lang)
+}
+
+// CheckKnownFailures settles each known failure declared for a kind of
+// generated case, which caseRun.add leaves out of the per-case verdicts: when
+// the run generated cases of that kind and the language failed none of them as
+// expected, the declaration is an XPASS, once.
+func CheckKnownFailures(rep *report.Report, known map[string]map[string]string) {
+	for _, lang := range rep.Languages {
+		var declared []string
+		for id := range known[lang] {
+			if _, _, name := conf.ParseTestID(id); idl.GeneratedKind(name) {
+				declared = append(declared, id)
+			}
+		}
+		slices.Sort(declared)
+		for _, id := range declared {
+			typeName, format, kindName := conf.ParseTestID(id)
+			prefix := conf.TestIDFmt(typeName, format, kindName+"_")
+			generated, failed := 0, false
+			for _, testID := range rep.TestIDs {
+				if !strings.HasPrefix(testID, prefix) {
+					continue
+				}
+				generated++
+				for _, res := range rep.Results[testID][lang] {
+					failed = failed || res.Status == report.StatusXFail
+				}
+			}
+			if generated == 0 || failed {
+				continue
+			}
+			op := report.OpSerialize
+			if kindName == idl.MalformedCases {
+				op = report.OpDeserialize
+			}
+			rep.Add(report.Result{
+				TestID:    id,
+				Language:  lang,
+				Operation: op,
+				Status:    report.StatusXPass,
+				Detail: fmt.Sprintf("%s, by all %d %s cases of %s/%s: remove it from the known_failures %s block",
+					xpassDetail(known[lang][id]), generated, kindName, typeName, format, lang),
+			})
+		}
+	}
 }

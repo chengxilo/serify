@@ -223,6 +223,7 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 		return err
 	}
 	orch.CheckGaps(rep, set, set.Gaps)
+	orch.CheckKnownFailures(rep, set.KnownFails)
 	if random != nil && opts.shrink > 0 {
 		shrinkFailures(ctx, set, workers, rep, random, opts)
 	}

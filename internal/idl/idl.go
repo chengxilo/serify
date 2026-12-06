@@ -239,7 +239,21 @@ type KnownFailuresDecl struct {
 	Entries []*KnownFailure
 }
 
-// KnownFailure is one test a language's worker is expected to fail.
+// The kinds of case a run generates, named <kind>_<n>. A known failure that
+// names a kind in place of a case covers every case of that kind, since a
+// generated case's number picks other bytes under another seed or budget.
+const (
+	RandomCases    = "random"
+	MalformedCases = "malformed"
+)
+
+// GeneratedKind reports whether name is a kind of generated case.
+func GeneratedKind(name string) bool {
+	return name == RandomCases || name == MalformedCases
+}
+
+// KnownFailure is one test a language's worker is expected to fail, or, when
+// Case is a generated kind, some of that kind's cases.
 type KnownFailure struct {
 	Pos                Pos
 	Type, Format, Case string

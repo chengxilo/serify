@@ -184,8 +184,8 @@ type CasesFile struct {
 // The names of the cases a run adds: random values, and byte strings one change
 // away from the reference's encodings.
 const (
-	RandomPrefix    = "random_"
-	MalformedPrefix = "malformed_"
+	RandomPrefix    = idl.RandomCases + "_"
+	MalformedPrefix = idl.MalformedCases + "_"
 )
 
 // Generated reports whether a case was added by the run rather than loaded,
@@ -352,6 +352,10 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 	for i, c := range t.Cases {
 		if prefix, ok := Generated(c.Name); ok {
 			return nil, fmt.Errorf("%s: case %s: names starting %s are kept for the cases a run adds", c.Pos, c.Name, prefix)
+		}
+		if idl.GeneratedKind(c.Name) {
+			return nil, fmt.Errorf("%s: case %s: the name is kept for a known failure of every %s case a run adds",
+				c.Pos, c.Name, c.Name)
 		}
 		cases[i] = TestCase{Name: c.Name, Description: c.Doc}
 		if c.Value == nil {
