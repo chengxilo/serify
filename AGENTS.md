@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents. `CLAUDE.md` points here; keep the content in this file. The `.serify` syntax and per-language bindings are in `README.md`, the wire protocol in `docs/protocol.md`, designs ahead of the code in `docs/spec/`.
+Guidance for coding agents. `CLAUDE.md` points here; keep the content in this file. The `.serify` syntax and per-language bindings are in `README.md`, the wire protocol in `docs/protocol.md`, designs ahead of the code in `docs/spec/`, notes for the examples in `examples/AGENTS.md`.
 
 serify is a cross-language serialization conformance harness: a suite declares types and cases once in `.serify` files, each language ships a small **worker**, and the `serify` CLI (Go, `cmd/serify` → `internal/`) runs every worker through the same cases and compares the results. Worker libraries live in `lib/<lang>/` (Go's is `lib/go/serify`, in the CLI's module).
 
@@ -9,9 +9,8 @@ serify is a cross-language serialization conformance harness: a suite declares t
 - **License headers:** every source file starts with `Copyright 2026 Chengxi Luo` and `SPDX-License-Identifier: Apache-2.0` in its comment syntax — not the full boilerplate.
 - **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path), and every library carries every stage-2c kind (`int`, `bits`, `float16`/`bfloat16`, `set`/`bag`/`omap`, non-scalar map keys, recursion as `ref<Name>` plus the bind's `definitions`). A kind added later arrives one library at a time: `lib/vectors/partial/` holds vectors of kinds not every library has, and a library round-trips those whose kinds it lists. Model bindings for the 2c kinds beyond `int` and `bits` are tested in Rust only; elsewhere they are carried at the FieldMap level.
 - **Published 0.x API.** Breaking changes are allowed but must ride a release. No compatibility shims.
-- **No fallback code. Fail fast** to prevent hiding broken functionality.
 - Go code follows the [Google Go Style Guide](https://google.github.io/styleguide/go/).
-- The Go tree is `gofmt`-clean (CI checks `gofmt -l .`). Non-Go example workers are hand-aligned and deliberately outside any formatter.
+- Non-Go example workers are hand-aligned and deliberately outside any formatter.
 - **No Unrequested Fallbacks**: Never implement fallback logic, dummy data, mock returns, or empty `try/except`/`try/catch` blocks unless explicitly requested.
 - **Fail Fast**: If a required parameter, environment variable, or dependency is missing, throw an immediate, descriptive error rather than masking it with a default value.
 - **Direct Implementation**: Write the direct, primary path first. Do not hedge against edge cases that were not specified in the task.
@@ -59,14 +58,6 @@ Findings are `StatusWarn`, never a non-zero exit. The per-language helpers XOR-f
 - Rust's `audit_model/mutating` writes through a `Cell<u32>`; the FieldMap-level `audit/mutating` uses a UB `&`→`&mut` cast and holds only while rustc keeps the write.
 
 `test/audit_meta_test.go` pins the expected finding grid per language; `test/wrong_meta_test.go` checks the deliberately faulty workers in `test/cases/wrong/` cell by cell.
-
-## Examples
-
-- `examples/hello/` is the README quick start: keep it tiny; features go in `examples/appdata/`. New workers start as a copy of `examples/hello/<lang>`.
-- `examples/taskstore/`: the Go conformance worker registers the **server's own** `MarshalBinary`, so other languages are checked against the bytes the server really writes. `Task` is `TaskItem` everywhere (it collides with Elixir's `Task` and C#'s `System.Threading.Tasks.Task`).
-- `examples/audit/`: `handoff` must **scrub** (`clear(f.Payload)`), not reassign `nil` — only the scrub is also unstable. Rust's `handoff` uses `PooledFrame` with a `RefCell`, never an `unsafe` `&`→`&mut` cast (UB; release builds drop the write). `empty`/`no_payload` are quiet by design. Don't "simplify" any of these.
-- Rust workers outside the main workspace are standalone crates with an empty `[workspace]`, so their `worker` binaries don't collide.
-- `examples/ssz/lighthouse/` and `examples/ssz/lodestar/` run two consensus clients' own SSZ code over every phase0 type (minimal preset; fixtures: one vector per type in `internal/sszimport/testdata`). Lighthouse's `src/types.rs` follows the suite `serify import ssz` writes, so a preset or fork change means regenerating its field types. Lodestar's types come from `@lodestar/types`; its uint→bigint swap is what Lodestar's own `ssz_static` runner does (a uint64 above 2^53-1 does not fit a JS number), not a workaround to remove. Its preset must be set before `@lodestar/types` loads (`src/preset.ts`, imported first).
 
 ## Commands
 
