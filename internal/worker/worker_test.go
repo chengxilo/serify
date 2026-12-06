@@ -4,6 +4,7 @@
 package worker
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"os/exec"
@@ -70,16 +71,10 @@ func rawWorker(t *testing.T, cmd *exec.Cmd) *Worker {
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	w := &Worker{
-		Language:   "test",
-		cmd:        cmd,
-		conn:       stdin,
-		writer:     proto.NewWriter(stdin),
-		reader:     proto.NewReader(stdout),
-		outputDone: make(chan struct{}),
-	}
+	w := &Worker{Language: "test", cmd: cmd, outputDone: make(chan struct{})}
 	close(w.outputDone)
 	w.watch()
+	w.attach(stdin, stdin, stdout)
 	return w
 }
 
@@ -209,6 +204,17 @@ func TestSend_MalformedResponse(t *testing.T) {
 	assert.ErrorContains(t, err, "worker is dead: malformed worker response")
 }
 
+// A line past the reader's limit ends the stream: the scanner reads nothing
+// after it, so the worker is dead rather than failing every later request.
+func TestSend_ResponseTooLong(t *testing.T) {
+	w := rawWorker(t, exec.Command("sh", "-c", `read -r _; head -c 5000000 /dev/zero | tr '\0' a; echo; sleep 30`))
+	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 5)
+	assert.ErrorIs(t, err, bufio.ErrTooLong)
+	assert.True(t, w.dead)
+	_, err = w.Send(context.Background(), proto.NewSerializeRequest("t2", map[string]any{}), 5)
+	assert.ErrorContains(t, err, "worker is dead: bufio.Scanner: token too long while answering t1")
+}
+
 func TestSend_Timeout(t *testing.T) {
 	w := rawWorker(t, exec.Command("sh", "-c", "sleep 10"))
 	_, err := w.Send(context.Background(), proto.NewSerializeRequest("t1", map[string]any{}), 1)
@@ -239,8 +245,8 @@ func TestSend_ContextCancelInterruptsWait(t *testing.T) {
 	assert.True(t, w.dead)
 }
 
-// If a timed-out bind did not kill the worker, its abandoned reader goroutine
-// would race a later request on the shared scanner.
+// If a timed-out bind did not kill the worker, its late answer would be taken
+// for the answer to the next request.
 func TestBind_TimeoutMarksWorkerDead(t *testing.T) {
 	w, err := startScript(t, "#!/bin/sh\nread line\n"+pingOK+"\nsleep 30\n")
 	require.NoError(t, err)

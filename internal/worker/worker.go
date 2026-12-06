@@ -39,8 +39,8 @@ const (
 	outputDrainWait = time.Second
 )
 
-// Fatal transport errors: after any of these the worker process is gone or out
-// of sync with the runner, and is killed (see markFatal).
+// Transport errors: after any of these the worker process is gone or out of
+// sync with the runner, and is killed.
 var (
 	// ErrTimeout means the worker did not answer in time.
 	ErrTimeout = errors.New("timeout")
@@ -82,7 +82,12 @@ type Worker struct {
 	// conn carries the protocol; closing it unblocks a reader parked on it.
 	conn   io.Closer
 	writer *proto.Writer
-	reader *proto.Reader
+	// responses delivers what the worker sends, in order, from the one
+	// goroutine that reads the connection for the worker's life. gone is
+	// closed once the worker is dead, so that goroutine never waits to hand
+	// over an answer no request will take.
+	responses chan readResult
+	gone      chan struct{}
 
 	mu         sync.Mutex
 	dead       bool
@@ -163,9 +168,7 @@ func Start(ctx context.Context, info StartInfo, timeoutSec int) (*Worker, error)
 		_ = cmd.Process.Kill()
 		return nil, fmt.Errorf("start %s worker: %w", lang, err)
 	}
-	w.conn = conn
-	w.writer = proto.NewWriter(conn)
-	w.reader = proto.NewReader(br)
+	w.attach(conn, conn, br)
 
 	if err := w.ping(ctx, timeoutSec); err != nil {
 		_ = w.Stop()
@@ -295,9 +298,9 @@ func (w *Worker) ping(ctx context.Context, timeoutSec int) error {
 		return err
 	}
 
-	resp, err := w.readWithTimeout(ctx, proto.OpPing, "", timeoutSec)
+	resp, err := w.await(ctx, proto.OpPing, "", timeoutSec)
 	if err != nil {
-		w.markFatal(err)
+		w.killAndMark(err.Error())
 		return err
 	}
 	if resp.Status == proto.StatusError {
@@ -365,9 +368,9 @@ func (w *Worker) Bind(
 		return err
 	}
 
-	resp, err := w.readWithTimeout(ctx, proto.OpBind, "", timeoutSec)
+	resp, err := w.await(ctx, proto.OpBind, "", timeoutSec)
 	if err != nil {
-		w.markFatal(fmt.Errorf("%w while binding %s/%s", err, typ, format))
+		w.killAndMark(fmt.Sprintf("%v while binding %s/%s", err, typ, format))
 		return w.withOutputIfExited(err)
 	}
 	switch resp.Status {
@@ -416,9 +419,9 @@ func (w *Worker) Send(ctx context.Context, req proto.CaseRequest, timeoutSec int
 		return nil, fmt.Errorf("%s worker write: %w", w.Language, err)
 	}
 
-	resp, err := w.readWithTimeout(ctx, req.RequestOp(), req.RequestID(), timeoutSec)
+	resp, err := w.await(ctx, req.RequestOp(), req.RequestID(), timeoutSec)
 	if err != nil {
-		w.markFatal(fmt.Errorf("%w while answering %s", err, req.RequestID()))
+		w.killAndMark(fmt.Sprintf("%v while answering %s", err, req.RequestID()))
 		return nil, w.withOutputIfExited(err)
 	}
 	return resp, nil
@@ -434,73 +437,96 @@ func (w *Worker) withOutputIfExited(err error) error {
 	return fmt.Errorf("%w%s", err, w.OutputTail())
 }
 
-// markFatal kills the worker and marks it dead when err means the response
-// stream can no longer be trusted: the worker exited, a timeout abandoned the
-// reader goroutine mid-read, an id/op mismatch means the two sides are
-// desynced, or a line that is not a response leaves no telling which line is.
-// Killing the process unblocks that reader so a later request cannot race it.
-func (w *Worker) markFatal(err error) {
-	if errors.Is(err, ErrExited) || errors.Is(err, ErrTimeout) || errors.Is(err, errIDMismatch) ||
-		errors.Is(err, errOpMismatch) || errors.Is(err, proto.ErrMalformed) ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		w.killAndMark(err.Error())
+// attach makes conn, written through out and read through in, the worker's
+// protocol connection.
+func (w *Worker) attach(conn io.Closer, out io.Writer, in io.Reader) {
+	w.conn = conn
+	w.writer = proto.NewWriter(out)
+	w.responses = make(chan readResult)
+	w.gone = make(chan struct{})
+	go w.readResponses(proto.NewReader(in))
+}
+
+type readResult struct {
+	resp *proto.Response
+	err  error
+}
+
+// readResponses hands each response the worker sends to the request waiting
+// for it, until a read fails: a scanner that failed reads nothing more.
+func (w *Worker) readResponses(r *proto.Reader) {
+	for {
+		resp, err := r.Read()
+		select {
+		case w.responses <- readResult{resp, err}:
+		case <-w.gone:
+			return
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 
-// readWithTimeout reads one response and checks it answers expectOp, and
-// expectID unless that is empty: ping and bind carry no id.
-func (w *Worker) readWithTimeout(
+// await waits for the next response and checks it answers expectOp, and
+// expectID unless that is empty: ping and bind carry no id. Any error leaves
+// the stream untrustworthy, the worker gone or a late answer bound to be taken
+// for the next request's, so the caller kills the worker.
+func (w *Worker) await(
 	ctx context.Context,
 	expectOp proto.Op, expectID string,
 	timeoutSec int,
 ) (*proto.Response, error) {
-	type result struct {
-		resp *proto.Response
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		resp, err := w.reader.Read()
-		ch <- result{resp, err}
-	}()
-
+	timer := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	defer timer.Stop()
 	select {
-	case r := <-ch:
-		if errors.Is(r.err, io.EOF) {
-			return nil, ErrExited
-		}
-		// A worker that dies with a request still unread resets the connection
-		// rather than closing it: either way it is gone.
-		if opErr := (*net.OpError)(nil); errors.As(r.err, &opErr) {
-			return nil, fmt.Errorf("%w: %w", ErrExited, r.err)
-		}
-		if r.err != nil {
-			return nil, r.err
-		}
-		if expectID != "" && r.resp.ID != expectID {
-			return nil, fmt.Errorf("%w (got %q, want %q)", errIDMismatch, r.resp.ID, expectID)
-		}
-		if r.resp.Op != expectOp {
-			return nil, fmt.Errorf("%w (got %q, want %q)", errOpMismatch, r.resp.Op, expectOp)
-		}
-		return r.resp, nil
-	case <-time.After(time.Duration(timeoutSec) * time.Second):
+	case r := <-w.responses:
+		return checkResponse(r, expectOp, expectID)
+	case <-timer.C:
 		return nil, fmt.Errorf("%w after %ds", ErrTimeout, timeoutSec)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("context cancelled: %w", ctx.Err())
 	}
 }
 
-// killAndMark kills the worker process and marks it dead with reason.
-func (w *Worker) killAndMark(reason string) {
+func checkResponse(r readResult, expectOp proto.Op, expectID string) (*proto.Response, error) {
+	switch {
+	case errors.Is(r.err, io.EOF):
+		return nil, ErrExited
+	// A worker that dies with a request still unread resets the connection
+	// rather than closing it: either way it is gone.
+	case errors.As(r.err, new(*net.OpError)):
+		return nil, fmt.Errorf("%w: %w", ErrExited, r.err)
+	case r.err != nil:
+		return nil, r.err
+	case expectID != "" && r.resp.ID != expectID:
+		return nil, fmt.Errorf("%w (got %q, want %q)", errIDMismatch, r.resp.ID, expectID)
+	case r.resp.Op != expectOp:
+		return nil, fmt.Errorf("%w (got %q, want %q)", errOpMismatch, r.resp.Op, expectOp)
+	}
+	return r.resp, nil
+}
+
+// markDead records why the worker is dead, which every later request quotes,
+// and reports whether it was alive. The caller holds mu, except during Start.
+func (w *Worker) markDead(reason string) bool {
 	if w.dead {
-		return
+		return false
 	}
 	w.dead = true
 	w.deadReason = reason
+	close(w.gone)
+	return true
+}
+
+// killAndMark kills the worker process and marks it dead with reason.
+func (w *Worker) killAndMark(reason string) {
+	if !w.markDead(reason) {
+		return
+	}
 	_ = w.cmd.Process.Kill()
 	// A child the worker left running could hold the socket open, so closing
-	// it here is what unblocks a reader still parked on it.
+	// it here is what unblocks a read still parked on it.
 	_ = w.conn.Close()
 }
 
@@ -508,13 +534,11 @@ func (w *Worker) killAndMark(reason string) {
 // exit within shutdownGrace, it is killed. Stopping a dead worker does nothing.
 func (w *Worker) Stop() error {
 	w.mu.Lock()
-	if w.dead {
-		w.mu.Unlock()
+	alive := w.markDead("stopped")
+	w.mu.Unlock()
+	if !alive {
 		return nil
 	}
-	w.dead = true
-	w.deadReason = "stopped"
-	w.mu.Unlock()
 
 	// A worker that already exited cannot take the request; Wait reports how
 	// it ended.
