@@ -123,3 +123,33 @@ func TestKnownFailures(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Reading is not tested in format cbor")
 }
+
+// A known failure may name a kind of generated case in place of a case, for
+// every case of that kind; a case's own number names no test.
+func TestKnownFailures_GeneratedKind(t *testing.T) {
+	set, err := gapsSuite(t, "known_failures go {\n  Reading.binary.malformed: \"lenient\"\n"+
+		"  Reading.json.random: \"loses precision\"\n}\n")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string]string{"go": {
+		"reading/binary/malformed": "lenient",
+		"reading/json/random":      "loses precision",
+	}}, set.KnownFails)
+
+	_, err = gapsSuite(t, "known_failures go {\n  Reading.cbor.malformed: \"x\"\n}\n")
+	assert.ErrorContains(t, err, "Reading is not tested in format cbor")
+	_, err = gapsSuite(t, "known_failures go {\n  Reading.binary.malformed_3: \"x\"\n}\n")
+	assert.ErrorContains(t, err, "Reading has no case malformed_3")
+}
+
+// The names of generated cases, and of their kinds, are not a suite's to use.
+func TestReservedCaseNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"random_1":    "names starting random_ are kept",
+		"malformed_x": "names starting malformed_ are kept",
+		"random":      "the name is kept for a known failure of every random case",
+		"malformed":   "the name is kept for a known failure of every malformed case",
+	} {
+		_, err := load(t, "type R = { v: bool }\ntest R {\n  formats: binary(bytes)\n  case "+name+" = { v: true }\n}\n")
+		assert.ErrorContains(t, err, want, name)
+	}
+}

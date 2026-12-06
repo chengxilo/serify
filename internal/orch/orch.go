@@ -304,6 +304,12 @@ func (c *caseRun) judgesReference() bool {
 }
 
 func (c *caseRun) add(lang, op string, status report.Status, detail string) {
+	// A known failure declared for a kind of generated case expects some of
+	// its cases to fail, not each: CheckKnownFailures settles it once.
+	_, _, name := conf.ParseTestID(c.testID)
+	if _, generated := conf.Generated(name); generated && status == report.StatusXPass {
+		status, detail = report.StatusPass, ""
+	}
 	if c.source != "" && (status == report.StatusFail || status == report.StatusError) {
 		detail += "\n  to keep this case, add it to the suite's test block:\n" + indent(c.source, "    ")
 	}
@@ -402,7 +408,7 @@ func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) 
 		case conf.OracleBytes:
 			diff = cmp.HexDiff(refHex, hex)
 		}
-		reason, known := c.opts.KnownFails[lang][c.testID]
+		reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
 		status, detail := verdict(diff, reason, known)
 		c.add(lang, report.OpSerialize, status, detail)
 	}
@@ -435,7 +441,7 @@ func (c *caseRun) judgeAgainstCaseBytes(hexes map[string]string) {
 				diff = fmt.Sprintf("all %d workers that serialized produce these bytes, which differ from the case bytes: check the case bytes first\n%s", len(hexes), diff)
 			}
 		}
-		reason, known := c.opts.KnownFails[lang][c.testID]
+		reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
 		status, detail := verdict(diff, reason, known)
 		c.add(lang, report.OpSerialize, status, detail)
 	}
@@ -500,7 +506,7 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 			// resolveResult would call a known failure that answered OK an XPASS
 			// before anything was compared.
 			if err == nil && resp.Status == proto.StatusOK {
-				reason, known := c.opts.KnownFails[lang][c.testID]
+				reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
 				status, detail = verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
 			}
 			if status == report.StatusFail && c.want != nil {
@@ -546,7 +552,7 @@ func (c *caseRun) reject(ctx context.Context, bad *idl.CaseBytes) error {
 // PASS keeps it, so the report shows each decoder's reason. Exiting or hanging
 // instead of answering fails like accepting them does.
 func (c *caseRun) refusal(lang string, resp *proto.Response, err error, what string) (report.Status, string) {
-	reason, known := c.opts.KnownFails[lang][c.testID]
+	reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
 	switch {
 	case errors.Is(err, worker.ErrExited):
 		return verdict(fmt.Sprintf("exited instead of rejecting %s: "+
@@ -671,6 +677,21 @@ func verdict(diff, reason string, known bool) (report.Status, string) {
 	}
 }
 
+// knownFailure returns why lang is expected to fail testID: declared for the
+// test itself or, for a case the run generated, for every case of its kind.
+func knownFailure(known map[string]map[string]string, lang, testID string) (string, bool) {
+	if reason, ok := known[lang][testID]; ok {
+		return reason, true
+	}
+	typeName, format, name := conf.ParseTestID(testID)
+	prefix, ok := conf.Generated(name)
+	if !ok {
+		return "", false
+	}
+	reason, ok := known[lang][conf.TestIDFmt(typeName, format, strings.TrimSuffix(prefix, "_"))]
+	return reason, ok
+}
+
 func xpassDetail(reason string) string {
 	return fmt.Sprintf("expected to fail (%s) but passed", reason)
 }
@@ -689,14 +710,14 @@ func resolveResult(
 	case proto.StatusOK:
 		// The reference worker has nothing to compare against, so its verdict is
 		// settled here; every other worker is judged by verdict() afterwards.
-		if reason, ok := knownFails[lang][testID]; ok {
+		if reason, ok := knownFailure(knownFails, lang, testID); ok {
 			return report.StatusXPass, xpassDetail(reason)
 		}
 		return report.StatusPass, ""
 	case proto.StatusSkipped:
 		return report.StatusSkip, resp.Reason
 	case proto.StatusError:
-		if reason, ok := knownFails[lang][testID]; ok {
+		if reason, ok := knownFailure(knownFails, lang, testID); ok {
 			return report.StatusXFail, reason
 		}
 		return report.StatusFail, fmt.Sprintf("Status: %s\nError: %q", resp.Status, resp.Error)

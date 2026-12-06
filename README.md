@@ -797,7 +797,9 @@ naming the case, the field and the language, unless its case is declared a gap
 for that language; a `case` gap whose values the language can hold stops it too.
 
 A worker that is expected to fail some tests lists them in a `known_failures`
-block; each becomes XFAIL, and one that passes after all becomes XPASS:
+block; each becomes XFAIL, and one that passes after all becomes XPASS (for the
+cases a run generates, see [Known failures of generated
+cases](#known-failures-of-generated-cases)):
 
 ```
 known_failures python {
@@ -1026,6 +1028,25 @@ are held to:
 The probes are `malformed_1`, `malformed_2`, …; a failing one names the case its
 bytes came from and the change made to them. The terminal table gives each
 type's random values and probes one row each, with the worst status among them.
+
+### Known failures of generated cases
+
+A generated case's number picks other bytes under another seed or budget, so a
+known failure cannot name one. It names the kind instead, `random` or
+`malformed`, and covers every case of that kind of the type in that format:
+
+```
+known_failures python {
+  Order.binary.malformed: "accepts trailing bytes; fix tracked in #31"
+}
+```
+
+Each of those cases the worker fails is an XFAIL, and one it passes is a PASS.
+When the run generated cases of the kind and the worker failed none of them,
+the declaration is one XPASS. It covers every failure of that kind of the
+type in that format, so a new bug there goes unreported while it stands: run
+once without it to see them all. `random` and `malformed` are not case names a
+suite may use.
 
 ## Protocol
 
