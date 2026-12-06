@@ -10,7 +10,6 @@ serify is a cross-language serialization conformance harness: a suite declares t
 - **Go and Rust are the reference implementations.** Change protocol/library behavior there first, then propagate. All nine libraries are at parity (audit, `map`, `sum`, FieldMap types, model path), and every library carries every stage-2c kind (`int`, `bits`, `float16`/`bfloat16`, `set`/`bag`/`omap`, non-scalar map keys, recursion as `ref<Name>` plus the bind's `definitions`). A kind added later arrives one library at a time: `lib/vectors/partial/` holds vectors of kinds not every library has, and a library round-trips those whose kinds it lists. Model bindings for the 2c kinds beyond `int` and `bits` are tested in Rust only; elsewhere they are carried at the FieldMap level.
 - **Published 0.x API.** Breaking changes are allowed but must ride a release. No compatibility shims.
 - Go code follows the [Google Go Style Guide](https://google.github.io/styleguide/go/).
-- Non-Go example workers are hand-aligned and deliberately outside any formatter.
 - **No Unrequested Fallbacks**: Never implement fallback logic, dummy data, mock returns, or empty `try/except`/`try/catch` blocks unless explicitly requested.
 - **Fail Fast**: If a required parameter, environment variable, or dependency is missing, throw an immediate, descriptive error rather than masking it with a default value.
 - **Direct Implementation**: Write the direct, primary path first. Do not hedge against edge cases that were not specified in the task.
