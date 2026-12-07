@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,16 +63,16 @@ func probeIDs(t *testing.T, rep *report.Report) []string {
 
 func TestProbe(t *testing.T) {
 	workers := map[string]*worker.Worker{
-		"ref":     startStubWorker(t, "ref", probeRef),
-		"strict":  startStubWorker(t, "strict", probeRef),
-		"lenient": startStubWorker(t, "lenient", lenientDecoder),
-		"picky":   startStubWorker(t, "picky", pickyDecoder),
+		"ref":     startStubWorker(t, "ref", probeRef, 5*time.Second),
+		"strict":  startStubWorker(t, "strict", probeRef, 5*time.Second),
+		"lenient": startStubWorker(t, "lenient", lenientDecoder, 5*time.Second),
+		"picky":   startStubWorker(t, "picky", pickyDecoder, 5*time.Second),
 	}
 	set := testCasesSet()
 	langs := OrderedLangs(workers, "ref")
 	rep := newTestReport(set, langs)
 	require.NoError(t, RunSuite(context.Background(), set, workers, rep,
-		Options{TimeoutSec: 5, Malformed: 1000, Seed: 1}))
+		Options{Malformed: 1000, Seed: 1}))
 
 	probes := probeIDs(t, rep)
 	count := func(lang string, status report.Status) []report.Result {
@@ -118,12 +119,12 @@ func TestProbe(t *testing.T) {
 // read back is not probed.
 func TestProbe_RepeatableAndReadBackOnly(t *testing.T) {
 	run := func(seed uint64, oneWay bool) *report.Report {
-		workers := map[string]*worker.Worker{"ref": startStubWorker(t, "ref", probeRef)}
+		workers := map[string]*worker.Worker{"ref": startStubWorker(t, "ref", probeRef, 5*time.Second)}
 		set := testCasesSet()
 		set.Types[0].OneWay = map[string]bool{"binary": oneWay}
 		rep := newTestReport(set, []string{"ref"})
 		require.NoError(t, RunSuite(context.Background(), set, workers, rep,
-			Options{TimeoutSec: 5, Malformed: 5, Seed: seed}))
+			Options{Malformed: 5, Seed: seed}))
 		return rep
 	}
 	details := func(rep *report.Report) []string {
@@ -143,9 +144,9 @@ func TestProbe_RepeatableAndReadBackOnly(t *testing.T) {
 // fails; one that no probe needed is a single XPASS, not one per probe.
 func TestProbe_KnownFailureOfTheKind(t *testing.T) {
 	workers := map[string]*worker.Worker{
-		"ref":     startStubWorker(t, "ref", probeRef),
-		"strict":  startStubWorker(t, "strict", probeRef),
-		"lenient": startStubWorker(t, "lenient", lenientDecoder),
+		"ref":     startStubWorker(t, "ref", probeRef, 5*time.Second),
+		"strict":  startStubWorker(t, "strict", probeRef, 5*time.Second),
+		"lenient": startStubWorker(t, "lenient", lenientDecoder, 5*time.Second),
 	}
 	set := testCasesSet()
 	langs := OrderedLangs(workers, "ref")
@@ -155,7 +156,7 @@ func TestProbe_KnownFailureOfTheKind(t *testing.T) {
 		"lenient": {"thing/binary/malformed": "accepts anything"},
 	}
 	require.NoError(t, RunSuite(context.Background(), set, workers, rep,
-		Options{TimeoutSec: 5, Malformed: 1000, Seed: 1}))
+		Options{Malformed: 1000, Seed: 1}))
 	CheckKnownFailures(rep, set)
 
 	statuses := map[string]map[report.Status]int{}
@@ -190,14 +191,14 @@ func TestProbe_WorkerDiesOnAProbe(t *testing.T) {
         *) bad ;;`)
 	run := func() *report.Report {
 		workers := map[string]*worker.Worker{
-			"ref":      startStubWorker(t, "ref", probeRef),
-			"strict":   startStubWorker(t, "strict", probeRef),
-			"crashing": startStubWorker(t, "crashing", crashing),
+			"ref":      startStubWorker(t, "ref", probeRef, 5*time.Second),
+			"strict":   startStubWorker(t, "strict", probeRef, 5*time.Second),
+			"crashing": startStubWorker(t, "crashing", crashing, 5*time.Second),
 		}
 		set := testCasesSet()
 		rep := newTestReport(set, OrderedLangs(workers, "ref"))
 		require.NoError(t, RunSuite(context.Background(), set, workers, rep,
-			Options{TimeoutSec: 5, Malformed: 1000, Seed: 1}))
+			Options{Malformed: 1000, Seed: 1}))
 		return rep
 	}
 	verdicts := func(rep *report.Report, lang string) []report.Result {

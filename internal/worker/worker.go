@@ -73,6 +73,8 @@ type Worker struct {
 	// Domains is what the worker's library reported in ping it can hold of
 	// each scalar type it cannot hold whole.
 	Domains conf.Domains
+	// Timeout bounds the wait for each answer after ping.
+	Timeout time.Duration
 
 	cmd *exec.Cmd
 	// exited is closed once the process has exited, with exitErr set.
@@ -105,12 +107,21 @@ type StartInfo struct {
 	Dir      string
 	RunCmd   string
 	Language string
+	// StartupTimeout bounds connecting and answering ping, apart from Timeout:
+	// coming up is a property of the worker's runtime (`dotnet run` loads
+	// MSBuild and JITs first), answering one of its code.
+	StartupTimeout time.Duration
+	Timeout        time.Duration
 }
 
 // Start launches the worker subprocess and performs the ping handshake.
-func Start(ctx context.Context, info StartInfo, timeoutSec int) (*Worker, error) {
+func Start(ctx context.Context, info StartInfo) (*Worker, error) {
 	dir := info.Dir
 	lang := info.Language
+	if info.StartupTimeout <= 0 || info.Timeout <= 0 {
+		return nil, fmt.Errorf("start %s worker: timeouts must be positive (startup %v, request %v)",
+			lang, info.StartupTimeout, info.Timeout)
+	}
 
 	parts := strings.Fields(info.RunCmd)
 	if len(parts) == 0 {
@@ -158,19 +169,19 @@ func Start(ctx context.Context, info StartInfo, timeoutSec int) (*Worker, error)
 		return nil, fmt.Errorf("start %s worker: %w", lang, err)
 	}
 
-	w := &Worker{Language: lang, Dir: dir, cmd: cmd}
+	w := &Worker{Language: lang, Dir: dir, Timeout: info.Timeout, cmd: cmd}
 	w.watch()
 	w.outputDone = make(chan struct{})
 	go w.collectOutput(outR)
 
-	conn, br, err := w.accept(ctx, ln, token, timeoutSec)
+	conn, br, err := w.accept(ctx, ln, token, info.StartupTimeout)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		return nil, fmt.Errorf("start %s worker: %w", lang, err)
 	}
 	w.attach(conn, conn, br)
 
-	if err := w.ping(ctx, timeoutSec); err != nil {
+	if err := w.ping(ctx, info.StartupTimeout); err != nil {
 		_ = w.Stop()
 		if errors.Is(err, ErrExited) {
 			err = fmt.Errorf("%w%s", err, w.OutputTail())
@@ -212,9 +223,8 @@ func (w *Worker) collectOutput(r io.ReadCloser) {
 // accept waits for the worker to connect and send its token, and returns the
 // connection with a reader that holds whatever followed the token.
 func (w *Worker) accept(
-	ctx context.Context, ln net.Listener, token string, timeoutSec int,
+	ctx context.Context, ln net.Listener, token string, timeout time.Duration,
 ) (net.Conn, *bufio.Reader, error) {
-	timeout := time.Duration(timeoutSec) * time.Second
 	type result struct {
 		conn net.Conn
 		br   *bufio.Reader
@@ -267,8 +277,8 @@ func (w *Worker) accept(
 		return nil, nil, fmt.Errorf("worker exited during startup (%s)%s", status, w.OutputTail())
 	case <-time.After(timeout):
 		abandon()
-		return nil, nil, fmt.Errorf("%w: the worker did not connect to %s within %ds%s",
-			ErrTimeout, proto.AddrEnv, timeoutSec, w.OutputTail())
+		return nil, nil, fmt.Errorf("%w: the worker did not connect to %s within %v%s",
+			ErrTimeout, proto.AddrEnv, timeout, w.OutputTail())
 	case <-ctx.Done():
 		abandon()
 		return nil, nil, fmt.Errorf("context cancelled: %w", ctx.Err())
@@ -293,12 +303,12 @@ func (w *Worker) OutputTail() string {
 
 // ping is the startup handshake: it confirms the process came up and speaks the
 // same protocol revision as this runner.
-func (w *Worker) ping(ctx context.Context, timeoutSec int) error {
+func (w *Worker) ping(ctx context.Context, timeout time.Duration) error {
 	if err := w.writer.Write(proto.NewPingRequest()); err != nil {
 		return err
 	}
 
-	resp, err := w.await(ctx, proto.OpPing, "", timeoutSec)
+	resp, err := w.await(ctx, proto.OpPing, "", timeout)
 	if err != nil {
 		w.killAndMark(err.Error())
 		return err
@@ -348,7 +358,6 @@ func (w *Worker) Bind(
 	schema conf.FieldType,
 	typ string,
 	format string,
-	timeoutSec int,
 	audit bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -368,7 +377,7 @@ func (w *Worker) Bind(
 		return err
 	}
 
-	resp, err := w.await(ctx, proto.OpBind, "", timeoutSec)
+	resp, err := w.await(ctx, proto.OpBind, "", w.Timeout)
 	if err != nil {
 		w.killAndMark(fmt.Sprintf("%v while binding %s/%s", err, typ, format))
 		return w.withOutputIfExited(err)
@@ -407,7 +416,7 @@ func unsupportedKinds(kinds []string, schema conf.FieldType) error {
 
 // Send sends a case request and waits for its response. Cancelling ctx
 // interrupts the wait for the worker's response.
-func (w *Worker) Send(ctx context.Context, req proto.CaseRequest, timeoutSec int) (*proto.Response, error) {
+func (w *Worker) Send(ctx context.Context, req proto.CaseRequest) (*proto.Response, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -419,7 +428,7 @@ func (w *Worker) Send(ctx context.Context, req proto.CaseRequest, timeoutSec int
 		return nil, fmt.Errorf("%s worker write: %w", w.Language, err)
 	}
 
-	resp, err := w.await(ctx, req.RequestOp(), req.RequestID(), timeoutSec)
+	resp, err := w.await(ctx, req.RequestOp(), req.RequestID(), w.Timeout)
 	if err != nil {
 		w.killAndMark(fmt.Sprintf("%v while answering %s", err, req.RequestID()))
 		return nil, w.withOutputIfExited(err)
@@ -475,15 +484,15 @@ func (w *Worker) readResponses(r *proto.Reader) {
 func (w *Worker) await(
 	ctx context.Context,
 	expectOp proto.Op, expectID string,
-	timeoutSec int,
+	timeout time.Duration,
 ) (*proto.Response, error) {
-	timer := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case r := <-w.responses:
 		return checkResponse(r, expectOp, expectID)
 	case <-timer.C:
-		return nil, fmt.Errorf("%w after %ds", ErrTimeout, timeoutSec)
+		return nil, fmt.Errorf("%w after %v", ErrTimeout, timeout)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("context cancelled: %w", ctx.Err())
 	}

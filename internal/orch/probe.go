@@ -129,10 +129,10 @@ func (r *runner) sendProbes(
 
 func (r *runner) decodeProbe(ctx context.Context, lang, testID string, b []byte) probeAnswer {
 	w := r.workers[lang]
-	resp, err := w.Send(ctx, proto.NewDeserializeRequest(testID, hex.EncodeToString(b)), r.opts.TimeoutSec)
+	resp, err := w.Send(ctx, proto.NewDeserializeRequest(testID, hex.EncodeToString(b)))
 	a := probeAnswer{answer: answer{resp, err}}
 	if lang == r.refLang && r.oracle == conf.OracleBytes && err == nil && resp.Status == proto.StatusOK {
-		back, err := w.Send(ctx, proto.NewSerializeRequest(testID, resp.Data), r.opts.TimeoutSec)
+		back, err := w.Send(ctx, proto.NewSerializeRequest(testID, resp.Data))
 		a.writeBack = &answer{back, err}
 	}
 	return a
@@ -145,7 +145,7 @@ func (c *caseRun) decodeAll(ctx context.Context, b []byte) (map[string]answer, e
 	g, gctx := errgroup.WithContext(ctx)
 	for _, lang := range c.langs {
 		g.Go(func() error {
-			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, hex.EncodeToString(b)), c.opts.TimeoutSec)
+			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, hex.EncodeToString(b)))
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
@@ -248,8 +248,8 @@ func (c *caseRun) judgeAcceptor(lang string, a answer, want any, what string, ca
 		status, detail = verdict(fmt.Sprintf("exited on %s, which the reference accepts%s",
 			what, c.workers[lang].OutputTail()), reason, known)
 	case errors.Is(a.err, worker.ErrTimeout):
-		status, detail = verdict(fmt.Sprintf("did not answer within %ds on %s, which the reference accepts",
-			c.opts.TimeoutSec, what), reason, known)
+		status, detail = verdict(fmt.Sprintf("did not answer within %v on %s, which the reference accepts",
+			c.workers[lang].Timeout, what), reason, known)
 	case a.err != nil:
 		status, detail = report.StatusError, a.err.Error()
 	case a.resp.Status == proto.StatusSkipped:
