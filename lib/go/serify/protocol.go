@@ -41,10 +41,9 @@ const float64ByteLen = 8
 // SchemaField describes one field from the bind message, or, without a Name,
 // the type under test. Fields carries the nested schema for struct types.
 type SchemaField struct {
-	Name    string        `json:"name,omitempty"`
-	Type    string        `json:"type"`
-	Fields  []SchemaField `json:"fields,omitempty"`   // nested schema for struct / list<struct> / optional<struct> / map<K,struct>
-	KeyType string        `json:"key_type,omitempty"` // map key type, e.g. "string"
+	Name   string        `json:"name,omitempty"`
+	Type   string        `json:"type"`
+	Fields []SchemaField `json:"fields,omitempty"` // nested schema for struct / list<struct> / optional<struct> / map<K,struct>
 	// Key is the key's own schema, for a map or an omap that travels as a list
 	// of [key, value] entries.
 	Key      *SchemaField      `json:"key,omitempty"`

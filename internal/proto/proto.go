@@ -86,10 +86,9 @@ type BindRequest struct {
 // Name, of the type under test. Nested struct fields are carried in Fields; Tags
 // holds arbitrary metadata.
 type SchemaField struct {
-	Name    string        `json:"name,omitempty"`
-	Type    string        `json:"type"`
-	Fields  []SchemaField `json:"fields,omitempty"`   // nested schema for struct / map<K,struct>
-	KeyType string        `json:"key_type,omitempty"` // map key type, e.g. "string"
+	Name   string        `json:"name,omitempty"`
+	Type   string        `json:"type"`
+	Fields []SchemaField `json:"fields,omitempty"` // nested schema for struct / map<K,struct>
 	// Key is the key's own schema, for a map or an omap that travels as a list
 	// of [key, value] entries (see conf.PairKeyed).
 	Key      *SchemaField      `json:"key,omitempty"`
@@ -555,7 +554,6 @@ func schemaFieldOfType(name string, ft conf.FieldType) SchemaField {
 			sf.Fields = SchemaFields(elem.Fields)
 		}
 	case kind.Map, kind.OMap:
-		sf.KeyType = ft.Key.String()
 		if conf.PairKeyed(ft) {
 			key := schemaFieldOfType("", *ft.Key)
 			sf.Key = &key

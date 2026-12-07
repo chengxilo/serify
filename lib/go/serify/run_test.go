@@ -60,7 +60,7 @@ func roundTrip(t *testing.T, suite Suite, bind, data string) {
 
 const u64Schema = `{"type":"struct","fields":[{"name":"user_id","type":"uint64"}]}`
 
-const fullSchema = `{"type":"struct","fields":[{"name":"user_id","type":"uint64"},{"name":"username","type":"string"},{"name":"score","type":"float32"},{"name":"active","type":"bool"},{"name":"metadata","type":"bytes"},{"name":"tags","type":"list<string>"},{"name":"profile","type":"optional<string>"},{"name":"counts","type":"array<uint32,4>"},{"name":"address","type":"struct","fields":[{"name":"street","type":"string"},{"name":"zip","type":"uint32"}]},{"name":"scores","type":"map<string,uint32>","key_type":"string"},{"name":"labels","type":"map<string,struct>","key_type":"string","fields":[{"name":"value","type":"string"},{"name":"priority","type":"uint32"}]}]}`
+const fullSchema = `{"type":"struct","fields":[{"name":"user_id","type":"uint64"},{"name":"username","type":"string"},{"name":"score","type":"float32"},{"name":"active","type":"bool"},{"name":"metadata","type":"bytes"},{"name":"tags","type":"list<string>"},{"name":"profile","type":"optional<string>"},{"name":"counts","type":"array<uint32,4>"},{"name":"address","type":"struct","fields":[{"name":"street","type":"string"},{"name":"zip","type":"uint32"}]},{"name":"scores","type":"map<string,uint32>"},{"name":"labels","type":"map<string,struct>","fields":[{"name":"value","type":"string"},{"name":"priority","type":"uint32"}]}]}`
 
 type u64Record struct {
 	UserID uint64 `serify:"user_id"`
