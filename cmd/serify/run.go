@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -172,7 +173,8 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 		return nil
 	}
 
-	workers, err := startWorkers(ctx, workerInfos, opts.startupTimeoutSec)
+	workers, err := startWorkers(ctx, workerInfos,
+		time.Duration(opts.startupTimeoutSec)*time.Second, time.Duration(opts.timeoutSec)*time.Second)
 	if err != nil {
 		return err
 	}
@@ -212,7 +214,6 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 
 	if err := orch.RunSuite(ctx, set, workers, rep, orch.Options{
 		FullMatrix: opts.fullMatrix,
-		TimeoutSec: opts.timeoutSec,
 		Audit:      opts.audit,
 		Malformed:  opts.malformed,
 		Seed:       opts.seed,
@@ -280,25 +281,21 @@ func detectAndBuild(ctx context.Context, workerDirs []string, noBuild bool) ([]*
 	return infos, nil
 }
 
-// startWorkers launches every worker and completes its ping handshake, bounded
-// by --startup-timeout rather than --timeout.
-//
-// The two measure different things: --timeout is a property of the worker's
-// code, while coming up is a property of its runtime (`dotnet run` loads MSBuild
-// and JITs first). One shared number either false-fails csharp on
-// start-up or blunts hang detection everywhere.
+// startWorkers launches every worker and completes its ping handshake.
 func startWorkers(
 	ctx context.Context,
 	infos []*builder.WorkerInfo,
-	startupTimeoutSec int,
+	startupTimeout, timeout time.Duration,
 ) (map[string]*worker.Worker, error) {
 	workers := make(map[string]*worker.Worker, len(infos))
 	for _, info := range infos {
 		w, err := worker.Start(ctx, worker.StartInfo{
-			Dir:      info.Dir,
-			RunCmd:   info.Run,
-			Language: info.Language,
-		}, startupTimeoutSec)
+			Dir:            info.Dir,
+			RunCmd:         info.Run,
+			Language:       info.Language,
+			StartupTimeout: startupTimeout,
+			Timeout:        timeout,
+		})
 		if err != nil {
 			for _, w := range workers {
 				_ = w.Stop()
@@ -381,7 +378,7 @@ func shrinkOne(ctx context.Context, set *conf.Suite, workers map[string]*worker.
 	i := slices.IndexFunc(set.Types, func(ty *conf.TypeTest) bool { return ty.Name == typeName })
 	ty := set.Types[i]
 	sub := map[string]*worker.Worker{set.ReferenceLanguage: workers[set.ReferenceLanguage], f.Language: workers[f.Language]}
-	rc, err := orch.NewRechecker(ctx, set, ty, format, sub, orch.Options{TimeoutSec: opts.timeoutSec})
+	rc, err := orch.NewRechecker(ctx, set, ty, format, sub)
 	if err != nil {
 		return "  could not shrink it: " + err.Error()
 	}

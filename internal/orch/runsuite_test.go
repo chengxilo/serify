@@ -60,10 +60,10 @@ var (
 	dyingWorker = stub(`    bind) exit 1 ;;`)
 )
 
-func startStubWorker(t *testing.T, lang, script string) *worker.Worker {
+func startStubWorker(t *testing.T, lang, script string, timeout time.Duration) *worker.Worker {
 	t.Helper()
-	w, err := worker.Start(context.Background(),
-		worker.StartInfo{Dir: t.TempDir(), RunCmd: testutil.StubCommand(t, script), Language: lang}, 5)
+	w, err := worker.Start(context.Background(), worker.StartInfo{Dir: t.TempDir(), RunCmd: testutil.StubCommand(t, script),
+		Language: lang, StartupTimeout: 5 * time.Second, Timeout: timeout})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.Stop() })
 	return w
@@ -122,13 +122,13 @@ func TestRunSuite(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			workers := map[string]*worker.Worker{
-				"ref":   startStubWorker(t, "ref", tc.ref),
-				"other": startStubWorker(t, "other", tc.other),
+				"ref":   startStubWorker(t, "ref", tc.ref, time.Duration(tc.timeout)*time.Second),
+				"other": startStubWorker(t, "other", tc.other, time.Duration(tc.timeout)*time.Second),
 			}
 			set := testCasesSet()
 			set.Types[0].Oracles = map[string]string{"binary": tc.oracle}
 			rep := newTestReport(set, []string{"ref", "other"})
-			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: tc.timeout}))
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{}))
 
 			got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
 			assert.Equal(t, report.StatusPass, got["ref"][report.OpSerialize].Status, "ref serialize: %s", got["ref"][report.OpSerialize].Detail)
@@ -148,14 +148,14 @@ func TestRunSuite_OneWay(t *testing.T) {
     deserialize) exit 1 ;;`, serHex))
 	}
 	workers := map[string]*worker.Worker{
-		"ref":   startStubWorker(t, "ref", crashOnDecode("deadbeef")),
-		"other": startStubWorker(t, "other", crashOnDecode("deadbeee")),
+		"ref":   startStubWorker(t, "ref", crashOnDecode("deadbeef"), 5*time.Second),
+		"other": startStubWorker(t, "other", crashOnDecode("deadbeee"), 5*time.Second),
 	}
 	set := testCasesSet()
 	set.Types[0].OneWay = map[string]bool{"binary": true}
 	set.Types[0].Cases[0].Expects = map[string]*idl.CaseBytes{"binary": {Bytes: []byte{0xde, 0xad, 0xbe, 0xef}}}
 	rep := newTestReport(set, []string{"ref", "other"})
-	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5, FullMatrix: true}))
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{FullMatrix: true}))
 
 	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
 	assert.Equal(t, report.StatusPass, got["ref"][report.OpSerialize].Status, got["ref"][report.OpSerialize].Detail)
@@ -169,13 +169,13 @@ func TestRunSuite_OneWay(t *testing.T) {
 // cell it decodes, not an XPASS: the value is compared before the verdict.
 func TestRunSuite_MatrixKnownFailure(t *testing.T) {
 	workers := map[string]*worker.Worker{
-		"ref":   startStubWorker(t, "ref", okWorker("aaaa", `{\"x\":1}`)),
-		"other": startStubWorker(t, "other", okWorker("aaaa", `{\"x\":2}`)),
+		"ref":   startStubWorker(t, "ref", okWorker("aaaa", `{\"x\":1}`), 5*time.Second),
+		"other": startStubWorker(t, "other", okWorker("aaaa", `{\"x\":2}`), 5*time.Second),
 	}
 	set := testCasesSet()
 	set.KnownFails = map[string]map[string]string{"other": {"thing/binary/basic": "decodes x wrong"}}
 	rep := newTestReport(set, []string{"ref", "other"})
-	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5, FullMatrix: true}))
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{FullMatrix: true}))
 
 	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
 	for _, pair := range []string{"ref→other", "other→other"} {
@@ -188,12 +188,12 @@ func TestRunSuite_MatrixKnownFailure(t *testing.T) {
 // kind gap then settles.
 func TestRunSuite_UnsupportedKind(t *testing.T) {
 	workers := map[string]*worker.Worker{
-		"ref":   startStubWorker(t, "ref", healthyWorker),
-		"other": startStubWorker(t, "other", stub(`    bind) echo '{"op":"bind","status":"UNSUPPORTED","kinds":["uint32"]}' ;;`)),
+		"ref":   startStubWorker(t, "ref", healthyWorker, 5*time.Second),
+		"other": startStubWorker(t, "other", stub(`    bind) echo '{"op":"bind","status":"UNSUPPORTED","kinds":["uint32"]}' ;;`), 5*time.Second),
 	}
 	set := testCasesSet()
 	rep := newTestReport(set, []string{"ref", "other"})
-	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}))
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{}))
 
 	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]["other"]
 	for _, op := range []string{report.OpSerialize, report.OpDeserialize} {
@@ -209,7 +209,7 @@ func TestRunSuite_UnsupportedKind(t *testing.T) {
 
 func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {
 	workers := map[string]*worker.Worker{
-		"ref": startStubWorker(t, "ref", hangingWorker),
+		"ref": startStubWorker(t, "ref", hangingWorker, 30*time.Second),
 	}
 	set := testCasesSet()
 	rep := newTestReport(set, []string{"ref"})
@@ -219,7 +219,7 @@ func TestRunSuite_CancelledContextReturnsPromptly(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- RunSuite(ctx, set, workers, rep, Options{TimeoutSec: 30})
+		done <- RunSuite(ctx, set, workers, rep, Options{})
 	}()
 
 	select {
@@ -278,8 +278,8 @@ func TestRunSuite_CaseBytes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			workers := map[string]*worker.Worker{
-				"ref":   startStubWorker(t, "ref", tc.ref),
-				"other": startStubWorker(t, "other", tc.other),
+				"ref":   startStubWorker(t, "ref", tc.ref, 5*time.Second),
+				"other": startStubWorker(t, "other", tc.other, 5*time.Second),
 			}
 			set := testCasesSet()
 			set.Types[0].Oracles = map[string]string{"binary": tc.oracle}
@@ -289,7 +289,7 @@ func TestRunSuite_CaseBytes(t *testing.T) {
 				Format: "binary", Bytes: raw, Spans: []idl.Span{{Off: 0, Len: len(raw), Label: "x"}},
 			}}
 			rep := newTestReport(set, []string{"ref", "other"})
-			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5}))
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{}))
 
 			got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
 			var details []string
@@ -374,8 +374,8 @@ func TestRunSuite_RejectCase(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			workers := map[string]*worker.Worker{
-				"ref":   startStubWorker(t, "ref", tc.ref),
-				"other": startStubWorker(t, "other", tc.other),
+				"ref":   startStubWorker(t, "ref", tc.ref, time.Duration(cmp.Or(tc.timeout, 5))*time.Second),
+				"other": startStubWorker(t, "other", tc.other, time.Duration(cmp.Or(tc.timeout, 5))*time.Second),
 			}
 			set := testCasesSet()
 			truncated := conf.TestCase{Name: "truncated", Rejects: map[string]*idl.CaseBytes{"binary": {
@@ -386,7 +386,7 @@ func TestRunSuite_RejectCase(t *testing.T) {
 				set.KnownFails = map[string]map[string]string{"other": {"thing/binary/truncated": "lenient"}}
 			}
 			rep := newTestReport(set, []string{"ref", "other"})
-			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: cmp.Or(tc.timeout, 5)}))
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{}))
 
 			got := rep.Results[conf.TestIDFmt("thing", "binary", "truncated")]
 			assert.NotContains(t, got["ref"], report.OpSerialize, "a case that rejects bytes is never serialized")

@@ -21,16 +21,16 @@ type Rechecker struct {
 
 // NewRechecker binds workers, the reference among them, to ty in format.
 func NewRechecker(ctx context.Context, set *conf.Suite, ty *conf.TypeTest, format string,
-	workers map[string]*worker.Worker, opts Options) (*Rechecker, error) {
+	workers map[string]*worker.Worker) (*Rechecker, error) {
 	if workers[set.ReferenceLanguage] == nil {
 		return nil, fmt.Errorf("rechecking %s/%s needs the reference, %s", ty.Name, format, set.ReferenceLanguage)
 	}
 	for lang, w := range workers {
-		if err := w.Bind(ctx, ty.Root, ty.Name, format, opts.TimeoutSec, false); err != nil {
+		if err := w.Bind(ctx, ty.Root, ty.Name, format, false); err != nil {
 			return nil, fmt.Errorf("rechecking %s/%s: bind %s: %w", ty.Name, format, lang, err)
 		}
 	}
-	r, err := newRunner(set, ty, format, workers, nil, Options{TimeoutSec: opts.TimeoutSec})
+	r, err := newRunner(set, ty, format, workers, nil, Options{})
 	if err != nil {
 		return nil, err
 	}

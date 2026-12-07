@@ -31,7 +31,6 @@ import (
 // Options controls orchestration behaviour.
 type Options struct {
 	FullMatrix bool
-	TimeoutSec int
 	Audit      bool
 	// Malformed is the most byte strings one change away from the reference's
 	// encodings that each (type, format) is probed with; none when 0. Seed picks
@@ -85,7 +84,7 @@ func runTypeFormat(
 	sub := make(map[string]*worker.Worker, len(workers))
 	for lang, w := range workers {
 		var unsupported *worker.UnsupportedKindsError
-		err := w.Bind(ctx, ty.Root, ty.Name, format, opts.TimeoutSec, opts.Audit)
+		err := w.Bind(ctx, ty.Root, ty.Name, format, opts.Audit)
 		switch {
 		case err == nil:
 			sub[lang] = w
@@ -363,7 +362,7 @@ func (c *caseRun) serialize(ctx context.Context) (map[string]string, error) {
 	g, gctx := errgroup.WithContext(ctx)
 	for _, lang := range c.langs {
 		g.Go(func() error {
-			resp, err := c.workers[lang].Send(gctx, proto.NewSerializeRequest(c.testID, c.encoded), c.opts.TimeoutSec)
+			resp, err := c.workers[lang].Send(gctx, proto.NewSerializeRequest(c.testID, c.encoded))
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
@@ -479,7 +478,7 @@ func (c *caseRun) located(gotHex string) string {
 // candidate's output did not conform.
 func (c *caseRun) semanticSerializeDiff(ctx context.Context, srcLang, srcHex string) string {
 	req := proto.NewDeserializeRequest(fmt.Sprintf("%s/semantic-%s", c.testID, srcLang), srcHex)
-	resp, err := c.workers[c.refLang].Send(ctx, req, c.opts.TimeoutSec)
+	resp, err := c.workers[c.refLang].Send(ctx, req)
 	if err != nil {
 		return fmt.Sprintf("reference could not deserialize %s output: %v", srcLang, err)
 	}
@@ -501,7 +500,7 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 	g, gctx := errgroup.WithContext(ctx)
 	for _, lang := range c.langs {
 		g.Go(func() error {
-			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, refHex), c.opts.TimeoutSec)
+			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, refHex))
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
@@ -566,8 +565,8 @@ func (c *caseRun) refusal(lang string, resp *proto.Response, err error, what str
 		return verdict(fmt.Sprintf("exited instead of rejecting %s: "+
 			"a decoder must return an error, not crash the worker%s", what, c.workers[lang].OutputTail()), reason, known)
 	case errors.Is(err, worker.ErrTimeout):
-		return verdict(fmt.Sprintf("did not answer within %ds instead of rejecting %s",
-			c.opts.TimeoutSec, what), reason, known)
+		return verdict(fmt.Sprintf("did not answer within %v instead of rejecting %s",
+			c.workers[lang].Timeout, what), reason, known)
 	case err != nil:
 		return report.StatusError, err.Error()
 	}
@@ -600,7 +599,7 @@ func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
 			}
 			g.Go(func() error {
 				req := proto.NewDeserializeRequest(fmt.Sprintf("%s/matrix-%s", c.testID, pair), srcHex)
-				resp, err := c.workers[dstLang].Send(gctx, req, c.opts.TimeoutSec)
+				resp, err := c.workers[dstLang].Send(gctx, req)
 				if gctx.Err() != nil {
 					return gctx.Err()
 				}
