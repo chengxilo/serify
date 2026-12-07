@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 
 /**
  * Round-trips the vectors every library shares: decoding each wire value and
@@ -64,6 +65,24 @@ public final class VectorsCheck {
             var ok = mapper.readTree(mapper.writeValueAsString(out)).equals(v.get("data"));
             failures += report(ok, name + " (partial) round-trips", out);
         }
+
+        for (String getter : List.of("getU32", "getListU32", "getStruct", "getOptionalString", "getMap")) {
+            String message;
+            try {
+                WorkerLib.FieldMap.class.getMethod(getter, String.class).invoke(new WorkerLib.FieldMap(), "gone");
+                message = "returned";
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                message = e.getCause().getMessage();
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+            failures += report("field \"gone\" not found".equals(message),
+                    getter + " of a missing field throws, naming it", message);
+        }
+        var withNone = new WorkerLib.FieldMap();
+        withNone.setOptionalString("note", null);
+        failures += report(withNone.getOptionalString("note").isEmpty(),
+                "an optional getter is empty for a present none", withNone.getOptionalString("note"));
 
         // Every float16 and bfloat16 pattern but a NaN's survives decoding and
         // rounding back, and 0.1 rounds to the nearest float16.

@@ -94,6 +94,32 @@ failures += Report(model == new Shape.Circle(9), "a sum under test reaches its r
 var back = JsonSerializer.Serialize(Worker.EncodeValue(shape, SerifyModel.ToValue(model)));
 failures += Report(back == """{"circle":9}""", "a record hierarchy goes back out as its variant", new[] { back });
 
+foreach (var (name, get) in new (string, Action<FieldMap>)[]
+{
+    ("GetU32", fm => fm.GetU32("gone")),
+    ("GetListU32", fm => fm.GetListU32("gone")),
+    ("GetStruct", fm => fm.GetStruct("gone")),
+    ("GetOptionalString", fm => fm.GetOptionalString("gone")),
+    ("GetMap", fm => fm.GetMap("gone")),
+})
+{
+    string message;
+    try
+    {
+        get(new FieldMap());
+        message = "returned";
+    }
+    catch (KeyNotFoundException e)
+    {
+        message = e.Message;
+    }
+    failures += Report(message == "field \"gone\" not found", $"{name} of a missing field throws, naming it", new[] { message });
+}
+var withNone = new FieldMap();
+withNone.SetOptionalString("note", null);
+failures += Report(withNone.GetOptionalString("note") is null, "an optional getter returns null for a present none",
+    new[] { $"{withNone.GetOptionalString("note")}" });
+
 if (failures > 0)
 {
     Console.WriteLine($"{failures} vector(s) failed");

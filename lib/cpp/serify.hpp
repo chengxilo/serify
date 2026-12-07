@@ -330,23 +330,21 @@ struct Variant {
     }
 };
 
-// FieldMap
-
 class FieldMap {
     std::map<std::string, FieldValue> _f;
     std::map<std::string, MapStore>  _maps;
     std::map<std::string, Variant>   _variants;
 public:
-    template<typename T> T get(const std::string& k) const {
-        auto it = _f.find(k);
-        if (it == _f.end()) throw std::runtime_error("field not found: " + k);
-        return std::get<T>(it->second);
+    static std::runtime_error not_found(const std::string& k) {
+        return std::runtime_error("field \"" + k + "\" not found");
     }
-    template<typename T> const T& ref(const std::string& k) const {
+    const FieldValue& at(const std::string& k) const {
         auto it = _f.find(k);
-        if (it == _f.end()) throw std::runtime_error("field not found: " + k);
-        return std::get<T>(it->second);
+        if (it == _f.end()) throw not_found(k);
+        return it->second;
     }
+    template<typename T> T get(const std::string& k) const { return std::get<T>(at(k)); }
+    template<typename T> const T& ref(const std::string& k) const { return std::get<T>(at(k)); }
     template<typename T> void set(const std::string& k, T v) { _f[k] = std::move(v); }
     bool has(const std::string& k) const {
         return _f.count(k) > 0 || _maps.count(k) > 0 || _variants.count(k) > 0;
@@ -457,9 +455,9 @@ public:
     void set_optional_struct(const std::string& k, std::optional<StructPtr> v) { _f[k] = std::move(v); }
     void set_map(const std::string& k, MapStore v) { _maps[k] = std::move(v); }
     const MapStore& get_map(const std::string& k) const {
-        static const MapStore empty;
         auto it = _maps.find(k);
-        return it != _maps.end() ? it->second : empty;
+        if (it == _maps.end()) throw not_found(k);
+        return it->second;
     }
 
     // Store a sum value: the active variant's tag and payload.
@@ -473,7 +471,7 @@ public:
     // Return the sum value stored at k.
     const Variant& get_variant(const std::string& k) const {
         auto it = _variants.find(k);
-        if (it == _variants.end()) throw std::runtime_error("sum field not found: " + k);
+        if (it == _variants.end()) throw not_found(k);
         return it->second;
     }
 };
@@ -2270,10 +2268,7 @@ inline void get_sum(const FieldMap& fm, const std::string& key, V& v,
     serify::set_sum(fm, #name, obj.name, serify_sum_tags((const SumType*)nullptr));
 
 #define SERIFY_FROM_FIELD_SUM(name, SumType) \
-    if (fm.has_variant(#name)) \
-        serify::get_sum(fm, #name, obj.name, serify_sum_tags((const SumType*)nullptr));
-
-// -- to_field_map block -------------------------------------------------
+    serify::get_sum(fm, #name, obj.name, serify_sum_tags((const SumType*)nullptr));
 
 #define SERIFY_TO(Type, ...) \
     inline serify::FieldMap to_field_map(const Type& obj) { \
@@ -2347,29 +2342,24 @@ inline void get_sum(const FieldMap& fm, const std::string& key, V& v,
     }
 
 #define SERIFY_FROM_FIELD(name, kind) \
-    if (fm.has(#name)) obj.name = fm.get_##kind(#name);
+    obj.name = fm.get_##kind(#name);
 
 #define SERIFY_FROM_FIELD_RENAMED(name, kind, key) \
-    if (fm.has(key)) obj.name = fm.get_##kind(key);
+    obj.name = fm.get_##kind(key);
 
 #define SERIFY_FROM_FIELD_STRUCT(name, NestedType) \
-    if (fm.has(#name)) { \
-        from_field_map(*fm.get_struct(#name), obj.name); \
-    }
+    from_field_map(*fm.get_struct(#name), obj.name);
 
 #define SERIFY_FROM_FIELD_OPTIONAL(name, kind) \
-    if (fm.raw().count(#name) \
-        && !std::holds_alternative<std::monostate>(fm.raw().at(#name))) \
+    if (!std::holds_alternative<std::monostate>(fm.at(#name))) \
         obj.name = fm.get_##kind(#name); \
     else obj.name = std::nullopt;
 
 #define SERIFY_FROM_FIELD_LIST_STRUCT(name, NestedType) \
-    if (fm.has(#name)) { \
-        for (auto& _i : fm.get_list_struct(#name)) { \
-            NestedType _e{}; \
-            from_field_map(*_i, _e); \
-            obj.name.push_back(std::move(_e)); \
-        } \
+    for (auto& _i : fm.get_list_struct(#name)) { \
+        NestedType _e{}; \
+        from_field_map(*_i, _e); \
+        obj.name.push_back(std::move(_e)); \
     }
 
 #define SERIFY_FROM_FIELD_OPTIONAL_STRUCT(name, NestedType) \
@@ -2385,13 +2375,9 @@ inline void get_sum(const FieldMap& fm, const std::string& key, V& v,
     } while(0)
 
 #define SERIFY_FROM_FIELD_MAP_SCALAR(name, kind) \
-    if (fm.has_map(#name)) { \
-        for (auto& [k_,v_] : fm.get_map(#name)) obj.name[k_] = std::get<kind>(v_); \
-    }
+    for (auto& [k_,v_] : fm.get_map(#name)) obj.name[k_] = std::get<kind>(v_);
 
 #define SERIFY_FROM_FIELD_MAP_STRUCT(name, NestedType) \
-    if (fm.has_map(#name)) { \
-        for (auto& [k_,v_] : fm.get_map(#name)) { \
-            from_field_map(*std::get<serify::StructPtr>(v_), obj.name[k_]); \
-        } \
+    for (auto& [k_,v_] : fm.get_map(#name)) { \
+        from_field_map(*std::get<serify::StructPtr>(v_), obj.name[k_]); \
     }

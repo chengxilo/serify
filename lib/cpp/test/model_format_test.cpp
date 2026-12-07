@@ -272,6 +272,24 @@ static void run_tagged_tests() {
     }
 }
 
+static void run_missing_field_tests() {
+    const std::vector<std::pair<const char*, std::function<void(const FieldMap&)>>> getters = {
+        {"get_u32", [](const FieldMap& fm) { fm.get_u32("gone"); }},
+        {"get_list_u32", [](const FieldMap& fm) { fm.get_list_u32("gone"); }},
+        {"get_struct", [](const FieldMap& fm) { fm.get_struct("gone"); }},
+        {"get_optional_string", [](const FieldMap& fm) { fm.get_optional_string("gone"); }},
+        {"get_map", [](const FieldMap& fm) { fm.get_map("gone"); }},
+    };
+    for (const auto& [name, get] : getters) {
+        std::string message = "returned";
+        try { get(FieldMap{}); } catch (const std::runtime_error& e) { message = e.what(); }
+        check(message == "field \"gone\" not found", (std::string(name) + " of a missing field throws, naming it").c_str());
+    }
+    FieldMap with_none;
+    with_none.set_optional_string("note", std::nullopt);
+    check(!with_none.get_optional_string("note").has_value(), "an optional getter is empty for a present none");
+}
+
 int main() {
     // FieldMap getters throw on a missing key, and a broken conversion is
     // exactly the thing that leaves one missing. Catching here turns that into
@@ -285,6 +303,7 @@ int main() {
         run_partial_vector_tests();
         run_int_tests();
         run_half_tests();
+        run_missing_field_tests();
     } catch (const std::exception& e) {
         std::printf("FAIL threw: %s\n", e.what());
         failures++;

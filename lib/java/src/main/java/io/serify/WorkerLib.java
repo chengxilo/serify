@@ -23,47 +23,48 @@ import java.util.Objects;
  */
 public final class WorkerLib {
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // FieldMap
-    // ─────────────────────────────────────────────────────────────────────────
-
     public static final class FieldMap {
         private final Map<String, Object> fields = new LinkedHashMap<>();
 
-        public byte     getU8(String k)  { return (Byte) fields.get(k); }
-        public short    getU16(String k) { return (Short) fields.get(k); }
-        public int      getU32(String k) { return (Integer) fields.get(k); }
-        public long     getU64(String k) { return (Long) fields.get(k); }
+        private Object field(String k) {
+            if (!fields.containsKey(k)) throw new NoSuchElementException("field \"" + k + "\" not found");
+            return fields.get(k);
+        }
+
+        public byte     getU8(String k)  { return (Byte) field(k); }
+        public short    getU16(String k) { return (Short) field(k); }
+        public int      getU32(String k) { return (Integer) field(k); }
+        public long     getU64(String k) { return (Long) field(k); }
         /** uint128/int128: Java has no 128-bit primitive, so both are carried as
          *  BigInteger — a long truncates every value above 2^64. */
-        public BigInteger getBig(String k) { return (BigInteger) fields.get(k); }
-        public byte     getI8(String k)  { return (Byte) fields.get(k); }
-        public short    getI16(String k) { return (Short) fields.get(k); }
-        public int      getI32(String k) { return (Integer) fields.get(k); }
-        public long     getI64(String k) { return (Long) fields.get(k); }
-        public float    getF32(String k) { return (Float) fields.get(k); }
-        public double   getF64(String k) { return (Double) fields.get(k); }
-        public boolean  getBool(String k) { return (Boolean) fields.get(k); }
-        public String   getString(String k) { return (String) fields.get(k); }
-        public byte[]   getBytes(String k)  { return (byte[]) fields.get(k); }
+        public BigInteger getBig(String k) { return (BigInteger) field(k); }
+        public byte     getI8(String k)  { return (Byte) field(k); }
+        public short    getI16(String k) { return (Short) field(k); }
+        public int      getI32(String k) { return (Integer) field(k); }
+        public long     getI64(String k) { return (Long) field(k); }
+        public float    getF32(String k) { return (Float) field(k); }
+        public double   getF64(String k) { return (Double) field(k); }
+        public boolean  getBool(String k) { return (Boolean) field(k); }
+        public String   getString(String k) { return (String) field(k); }
+        public byte[]   getBytes(String k)  { return (byte[]) field(k); }
         @SuppressWarnings("unchecked")
-        public List<String>  getListString(String k) { return (List<String>) fields.get(k); }
+        public List<String>  getListString(String k) { return (List<String>) field(k); }
         public Optional<String> getOptionalString(String k) {
-            return Optional.ofNullable((String) fields.get(k));
+            return Optional.ofNullable((String) field(k));
         }
-        public FieldMap getStruct(String k) { return (FieldMap) fields.get(k); }
-        public FieldMap getOptionalStruct(String k) { return (FieldMap) fields.get(k); }
+        public FieldMap getStruct(String k) { return (FieldMap) field(k); }
+        public FieldMap getOptionalStruct(String k) { return (FieldMap) field(k); }
         @SuppressWarnings("unchecked")
-        public List<FieldMap> getListStruct(String k) { return (List<FieldMap>) fields.get(k); }
+        public List<FieldMap> getListStruct(String k) { return (List<FieldMap>) field(k); }
         @SuppressWarnings("unchecked")
-        public List<Integer> getListU32(String k) { return (List<Integer>) fields.get(k); }
+        public List<Integer> getListU32(String k) { return (List<Integer>) field(k); }
         @SuppressWarnings("unchecked")
-        public List<Long> getListU64(String k) { return (List<Long>) fields.get(k); }
+        public List<Long> getListU64(String k) { return (List<Long>) field(k); }
         @SuppressWarnings("unchecked")
-        public List<Float> getListF32(String k) { return (List<Float>) fields.get(k); }
+        public List<Float> getListF32(String k) { return (List<Float>) field(k); }
         @SuppressWarnings("unchecked")
         public Map<String, Object> getMap(String k) {
-            return (Map<String, Object>) fields.getOrDefault(k, Map.of());
+            return (Map<String, Object>) field(k);
         }
 
         public void setU8(String k, byte v)     { fields.put(k, v); }
@@ -96,7 +97,7 @@ public final class WorkerLib {
 
         /** Returns the sum value stored at {@code k}. */
         public Variant getVariant(String k) {
-            var v = fields.get(k);
+            var v = field(k);
             if (!(v instanceof Variant variant)) {
                 throw new IllegalArgumentException("field \"" + k + "\" is not a variant");
             }
@@ -1466,7 +1467,9 @@ public final class WorkerLib {
                     if (!field.isAnnotationPresent(SerifyField.class)) continue;
                     var ann = field.getAnnotation(SerifyField.class);
                     var key = !ann.value().isEmpty() ? ann.value() : defaultKey(field.getName());
-                    if (!fm.raw().containsKey(key)) continue;
+                    if (!fm.raw().containsKey(key)) {
+                        throw new NoSuchElementException("field \"" + key + "\" not found");
+                    }
                     var val = fm.raw().get(key);
                     field.setAccessible(true);
                     if (field.getType().isSealed() && val instanceof Variant v) {
@@ -1476,13 +1479,11 @@ public final class WorkerLib {
                     }
                 }
                 return obj;
-            } catch (Exception e) {
+            } catch (ReflectiveOperationException e) {
                 throw new RuntimeException("Failed to construct " + cls.getName(), e);
             }
         }
 
-        // ── sum ───────────────────────────────────────────────────────────
-        //
         // A sealed interface is Java's sum type, and it is all the binding needs:
         // getPermittedSubclasses() names the arms and each arm's record
         // components give its payload. No converter, no registration.
@@ -1557,7 +1558,12 @@ public final class WorkerLib {
                                 "variant \"" + v.tag + "\" needs a struct payload");
                     }
                     for (int i = 0; i < rcs.length; i++) {
-                        args[i] = payload.raw().get(defaultKey(rcs[i].getName()));
+                        var key = defaultKey(rcs[i].getName());
+                        if (!payload.raw().containsKey(key)) {
+                            throw new NoSuchElementException(
+                                    "variant \"" + v.tag + "\": field \"" + key + "\" not found");
+                        }
+                        args[i] = payload.raw().get(key);
                     }
                 }
                 try {

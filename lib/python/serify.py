@@ -34,28 +34,33 @@ class FieldMap:
     def __init__(self) -> None:
         self._fields: dict[str, Any] = {}
 
-    def get_u8(self, key: str) -> int:           return cast(int,             self._fields[key])
-    def get_u16(self, key: str) -> int:          return cast(int,             self._fields[key])
-    def get_u32(self, key: str) -> int:          return cast(int,             self._fields[key])
-    def get_u64(self, key: str) -> int:          return cast(int,             self._fields[key])
-    def get_i8(self, key: str) -> int:           return cast(int,             self._fields[key])
-    def get_i16(self, key: str) -> int:          return cast(int,             self._fields[key])
-    def get_i32(self, key: str) -> int:          return cast(int,             self._fields[key])
-    def get_i64(self, key: str) -> int:          return cast(int,             self._fields[key])
-    def get_f32(self, key: str) -> float:        return cast(float,           self._fields[key])
-    def get_f64(self, key: str) -> float:        return cast(float,           self._fields[key])
-    def get_bool(self, key: str) -> bool:        return cast(bool,            self._fields[key])
-    def get_string(self, key: str) -> str:       return cast(str,             self._fields[key])
-    def get_bytes(self, key: str) -> bytes:      return cast(bytes,           self._fields[key])
-    def get_list_string(self, key: str) -> list[str]:    return cast(list[str],   self._fields[key])
-    def get_list_u32(self, key: str) -> list[int]:       return cast(list[int],   self._fields.get(key, []))
-    def get_list_u64(self, key: str) -> list[int]:       return cast(list[int],   self._fields.get(key, []))
-    def get_list_f32(self, key: str) -> list[float]:     return cast(list[float], self._fields.get(key, []))
-    def get_list_struct(self, key: str) -> list[FieldMap]:   return cast(list[FieldMap], self._fields.get(key, []))
-    def get_optional_string(self, key: str) -> str | None:   return cast(str | None,     self._fields.get(key))
-    def get_struct(self, key: str) -> FieldMap | None:        return cast(FieldMap | None, self._fields.get(key))
-    def get_optional_struct(self, key: str) -> FieldMap | None: return cast(FieldMap | None, self._fields.get(key))
-    def get_map(self, key: str) -> dict[str, Any]:              return cast(dict[str, Any], self._fields.get(key, {}))
+    def _field(self, key: str) -> Any:
+        if key not in self._fields:
+            raise KeyError(f"field {key!r} not found")
+        return self._fields[key]
+
+    def get_u8(self, key: str) -> int:           return cast(int,             self._field(key))
+    def get_u16(self, key: str) -> int:          return cast(int,             self._field(key))
+    def get_u32(self, key: str) -> int:          return cast(int,             self._field(key))
+    def get_u64(self, key: str) -> int:          return cast(int,             self._field(key))
+    def get_i8(self, key: str) -> int:           return cast(int,             self._field(key))
+    def get_i16(self, key: str) -> int:          return cast(int,             self._field(key))
+    def get_i32(self, key: str) -> int:          return cast(int,             self._field(key))
+    def get_i64(self, key: str) -> int:          return cast(int,             self._field(key))
+    def get_f32(self, key: str) -> float:        return cast(float,           self._field(key))
+    def get_f64(self, key: str) -> float:        return cast(float,           self._field(key))
+    def get_bool(self, key: str) -> bool:        return cast(bool,            self._field(key))
+    def get_string(self, key: str) -> str:       return cast(str,             self._field(key))
+    def get_bytes(self, key: str) -> bytes:      return cast(bytes,           self._field(key))
+    def get_list_string(self, key: str) -> list[str]:    return cast(list[str],   self._field(key))
+    def get_list_u32(self, key: str) -> list[int]:       return cast(list[int],   self._field(key))
+    def get_list_u64(self, key: str) -> list[int]:       return cast(list[int],   self._field(key))
+    def get_list_f32(self, key: str) -> list[float]:     return cast(list[float], self._field(key))
+    def get_list_struct(self, key: str) -> list[FieldMap]:   return cast(list[FieldMap], self._field(key))
+    def get_optional_string(self, key: str) -> str | None:   return cast(str | None,     self._field(key))
+    def get_struct(self, key: str) -> FieldMap:               return cast(FieldMap,        self._field(key))
+    def get_optional_struct(self, key: str) -> FieldMap | None: return cast(FieldMap | None, self._field(key))
+    def get_map(self, key: str) -> dict[str, Any]:              return cast(dict[str, Any], self._field(key))
 
     def set_u8(self, key: str, v: int) -> None:           self._fields[key] = v
     def set_u16(self, key: str, v: int) -> None:          self._fields[key] = v
@@ -86,7 +91,7 @@ class FieldMap:
 
     def get_variant(self, key: str) -> "Variant":
         """Return the sum value stored at key."""
-        v = self._fields[key]
+        v = self._field(key)
         if not isinstance(v, Variant):
             raise ValueError(f"field {key!r} is not a variant (got {type(v).__name__})")
         return v
@@ -473,7 +478,7 @@ def encode_field_map(fm: FieldMap, schema: _Schema) -> dict[str, Any]:
         name: str = sf["name"]
         if name not in fm._fields:
             continue
-        out[name] = _encode_field(sf["type"], sf, fm._fields[name])
+        out[name] = _encode_field(sf["type"], sf, fm._field(name))
     return out
 
 
@@ -897,34 +902,30 @@ def _map_val(v: Any, val_hint: Any) -> Any:
 def _get_fm(fm: FieldMap, key: str, hint: Any) -> Any:
     """Get value from *fm* at *key* based on *hint*."""
     kind, extra = _type_info(hint)
-    if kind in ("uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64"):
-        return getattr(fm, f"get_{_ACCESSOR_SUFFIX[kind]}")(key) if key in fm._fields else 0
-    if kind in ("float32", "float64"):
-        return getattr(fm, f"get_{_ACCESSOR_SUFFIX[kind]}")(key) if key in fm._fields else 0.0
+    if kind in ("uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "float32", "float64"):
+        return getattr(fm, f"get_{_ACCESSOR_SUFFIX[kind]}")(key)
     if kind == "bool":
-        return fm.get_bool(key) if key in fm._fields else False
+        return fm.get_bool(key)
     if kind == "string":
-        return fm.get_string(key) if key in fm._fields else ""
+        return fm.get_string(key)
     if kind == "bytes":
-        return fm.get_bytes(key) if key in fm._fields else b""
+        return fm.get_bytes(key)
     if kind == "list_scalar":
-        return list(fm._fields.get(key) or [])
+        return list(fm._field(key))
     if kind == "optional_string":
         return fm.get_optional_string(key)
     if kind == "struct" and extra:
-        inner = fm.get_struct(key)
-        return extra.from_field_map(inner) if inner else extra()
+        return extra.from_field_map(fm.get_struct(key))
     if kind == "list_struct" and extra:
-        items = fm.get_list_struct(key)
-        return [extra.from_field_map(x) for x in items]
+        return [extra.from_field_map(x) for x in fm.get_list_struct(key)]
     if kind == "optional_struct" and extra:
         inner = fm.get_optional_struct(key)
-        return extra.from_field_map(inner) if inner else None
+        return extra.from_field_map(inner) if inner is not None else None
     if kind == "map":
         return _get_map_fm(fm, key, extra)
     if kind == "sum" and extra:
         return _get_sum(fm, key, extra)
-    return fm.get_string(key) if key in fm._fields else ""
+    return fm.get_string(key)
 
 
 def _get_map_fm(fm: FieldMap, key: str, val_hint: Any) -> dict[str, Any]:

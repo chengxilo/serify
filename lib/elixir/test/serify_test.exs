@@ -101,6 +101,10 @@ defmodule WorkerLibTest do
     assert deser.(<<9, 0, 0, 0>>) == %{"n" => 9}
   end
 
+  test "a model read from a field map that lacks one of its fields raises, naming it" do
+    assert_raise KeyError, ~s(field "n" not found), fn -> Rec.from_field_map(%{}) end
+  end
+
   test "a %Type{} with no model hands the functions the field map itself" do
     suite = %{
       "raw" => %Type{

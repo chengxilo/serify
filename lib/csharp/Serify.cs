@@ -15,48 +15,49 @@ using System.Text.Json;
 
 namespace Serify;
 
-// FieldMap
-
 public sealed class FieldMap
 {
     private readonly Dictionary<string, object?> _fields = new();
 
-    public byte     GetU8(string key)   => (byte)_fields[key]!;
-    public ushort   GetU16(string key)  => (ushort)_fields[key]!;
-    public uint     GetU32(string key)  => (uint)_fields[key]!;
-    public ulong    GetU64(string key)  => (ulong)_fields[key]!;
-    public UInt128  GetU128(string key) => (UInt128)_fields[key]!;
-    public sbyte    GetI8(string key)   => (sbyte)_fields[key]!;
-    public short    GetI16(string key)  => (short)_fields[key]!;
-    public int      GetI32(string key)  => (int)_fields[key]!;
-    public long     GetI64(string key)  => (long)_fields[key]!;
-    public Int128   GetI128(string key) => (Int128)_fields[key]!;
-    public float    GetF32(string key)  => (float)_fields[key]!;
-    public double   GetF64(string key)  => (double)_fields[key]!;
-    public bool     GetBool(string key) => (bool)_fields[key]!;
-    public string   GetString(string key) => (string)_fields[key]!;
-    public byte[]   GetBytes(string key)  => (byte[])_fields[key]!;
-    public string[] GetListString(string key) => (string[])_fields[key]!;
-    public byte[]   GetListU8(string key) => (byte[])_fields[key]!;
-    public int[]    GetListI32(string key) => (int[])_fields[key]!;
-    public long[]   GetListI64(string key) => (long[])_fields[key]!;
-    public UInt128[] GetListU128(string key) => (UInt128[])_fields[key]!;
-    public Int128[]  GetListI128(string key) => (Int128[])_fields[key]!;
-    public bool[]   GetListBool(string key) => (bool[])_fields[key]!;
-    public string?  GetOptionalString(string key) => _fields.TryGetValue(key, out var v) ? (string?)v : null;
-    public FieldMap GetStruct(string key) => (FieldMap)_fields[key]!;
-    public FieldMap? GetOptionalStruct(string key) => _fields.TryGetValue(key, out var v) ? (FieldMap?)v : null;
-    public FieldMap[] GetListStruct(string key) => (FieldMap[])_fields[key]!;
-    public uint[]   GetListU32(string key) => (uint[])_fields[key]!;
-    public ulong[]  GetListU64(string key) => (ulong[])_fields[key]!;
-    public float[]  GetListF32(string key) => (float[])_fields[key]!;
-    public double[] GetListF64(string key) => (double[])_fields[key]!;
-    public ushort[] GetListU16(string key) => (ushort[])_fields[key]!;
-    public sbyte[]  GetListI8(string key) => (sbyte[])_fields[key]!;
-    public short[]  GetListI16(string key) => (short[])_fields[key]!;
-    public byte[][] GetListBytes(string key) => (byte[][])_fields[key]!;
+    private object? Field(string key) =>
+        _fields.TryGetValue(key, out var v) ? v : throw new KeyNotFoundException($"field \"{key}\" not found");
+
+    public byte     GetU8(string key)   => (byte)Field(key)!;
+    public ushort   GetU16(string key)  => (ushort)Field(key)!;
+    public uint     GetU32(string key)  => (uint)Field(key)!;
+    public ulong    GetU64(string key)  => (ulong)Field(key)!;
+    public UInt128  GetU128(string key) => (UInt128)Field(key)!;
+    public sbyte    GetI8(string key)   => (sbyte)Field(key)!;
+    public short    GetI16(string key)  => (short)Field(key)!;
+    public int      GetI32(string key)  => (int)Field(key)!;
+    public long     GetI64(string key)  => (long)Field(key)!;
+    public Int128   GetI128(string key) => (Int128)Field(key)!;
+    public float    GetF32(string key)  => (float)Field(key)!;
+    public double   GetF64(string key)  => (double)Field(key)!;
+    public bool     GetBool(string key) => (bool)Field(key)!;
+    public string   GetString(string key) => (string)Field(key)!;
+    public byte[]   GetBytes(string key)  => (byte[])Field(key)!;
+    public string[] GetListString(string key) => (string[])Field(key)!;
+    public byte[]   GetListU8(string key) => (byte[])Field(key)!;
+    public int[]    GetListI32(string key) => (int[])Field(key)!;
+    public long[]   GetListI64(string key) => (long[])Field(key)!;
+    public UInt128[] GetListU128(string key) => (UInt128[])Field(key)!;
+    public Int128[]  GetListI128(string key) => (Int128[])Field(key)!;
+    public bool[]   GetListBool(string key) => (bool[])Field(key)!;
+    public string?  GetOptionalString(string key) => (string?)Field(key);
+    public FieldMap GetStruct(string key) => (FieldMap)Field(key)!;
+    public FieldMap? GetOptionalStruct(string key) => (FieldMap?)Field(key);
+    public FieldMap[] GetListStruct(string key) => (FieldMap[])Field(key)!;
+    public uint[]   GetListU32(string key) => (uint[])Field(key)!;
+    public ulong[]  GetListU64(string key) => (ulong[])Field(key)!;
+    public float[]  GetListF32(string key) => (float[])Field(key)!;
+    public double[] GetListF64(string key) => (double[])Field(key)!;
+    public ushort[] GetListU16(string key) => (ushort[])Field(key)!;
+    public sbyte[]  GetListI8(string key) => (sbyte[])Field(key)!;
+    public short[]  GetListI16(string key) => (short[])Field(key)!;
+    public byte[][] GetListBytes(string key) => (byte[][])Field(key)!;
     public Dictionary<string, object?> GetMap(string key) =>
-        _fields.TryGetValue(key, out var v) ? (Dictionary<string, object?>?)v ?? new() : new();
+        (Dictionary<string, object?>)Field(key)!;
 
     public void SetU8(string key, byte v)     => _fields[key] = v;
     public void SetU16(string key, ushort v)  => _fields[key] = v;
@@ -106,7 +107,7 @@ public sealed class FieldMap
     /// </summary>
     public Variant GetVariant(string key)
     {
-        if (_fields.TryGetValue(key, out var v) && v is Variant variant) return variant;
+        if (Field(key) is Variant variant) return variant;
         throw new InvalidOperationException($"field \"{key}\" is not a variant");
     }
 
@@ -1477,27 +1478,25 @@ public static class SerifyModel
         {
             if (!Attribute.IsDefined(prop, typeof(SerifyFieldAttribute))) continue;
             var key = (Attribute.GetCustomAttribute(prop, typeof(SerifyFieldAttribute)) as SerifyFieldAttribute)?.Name ?? DefaultKey(prop.Name);
-            if (fm.Fields.TryGetValue(key, out var val))
-            {
-                if (!prop.CanWrite) continue;
-                if (SumArms(prop.PropertyType) is { } arms && val is Variant variant)
-                    prop.SetValue(obj, FromVariant(arms, prop.PropertyType, variant));
-                else
-                    prop.SetValue(obj, ConvertValue(val, prop.PropertyType));
-            }
+            if (!prop.CanWrite) continue;
+            var val = ModelField(fm, key);
+            if (SumArms(prop.PropertyType) is { } arms && val is Variant variant)
+                prop.SetValue(obj, FromVariant(arms, prop.PropertyType, variant));
+            else
+                prop.SetValue(obj, ConvertValue(val, prop.PropertyType));
         }
         foreach (var fld in type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
         {
             if (!Attribute.IsDefined(fld, typeof(SerifyFieldAttribute))) continue;
             var key = (Attribute.GetCustomAttribute(fld, typeof(SerifyFieldAttribute)) as SerifyFieldAttribute)?.Name ?? DefaultKey(fld.Name);
-            if (fm.Fields.TryGetValue(key, out var val))
-                fld.SetValue(obj, ConvertValue(val, fld.FieldType));
+            fld.SetValue(obj, ConvertValue(ModelField(fm, key), fld.FieldType));
         }
         return obj;
     }
 
-    // ── sum ───────────────────────────────────────────────────────────────
-    //
+    private static object? ModelField(FieldMap fm, string key) =>
+        fm.Fields.TryGetValue(key, out var v) ? v : throw new KeyNotFoundException($"field \"{key}\" not found");
+
     // C# has no discriminated union keyword, but an abstract record with a
     // private constructor and nested sealed records is the closed hierarchy that
     // stands in for one — and it is all the binding needs: the nested types name
@@ -1578,8 +1577,7 @@ public static class SerifyModel
                     throw new InvalidOperationException($"variant \"{v.Tag}\" needs a struct payload");
                 for (int i = 0; i < ps.Length; i++)
                 {
-                    payload.Fields.TryGetValue(DefaultKey(ps[i].Name!), out var raw);
-                    args[i] = ConvertValue(raw, ps[i].ParameterType);
+                    args[i] = ConvertValue(ModelField(payload, DefaultKey(ps[i].Name!)), ps[i].ParameterType);
                 }
             }
             return Activator.CreateInstance(arm, args)!;

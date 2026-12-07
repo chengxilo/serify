@@ -134,6 +134,18 @@ for ($bits = 0; $bits < 1 << 16; $bits++) {
 }
 check($halfMismatches === 0, "every 16-bit float pattern round-trips ($halfMismatches mismatches)");
 check(Worker::float16Bits(0.1) === 0x2e66, '0.1 rounds to float16 0x2e66');
+
+foreach (['getU32', 'getListU32', 'getStruct', 'getOptionalString', 'getMap'] as $getter) {
+    try {
+        (new FieldMap())->$getter('gone');
+        check(false, "$getter of a missing field throws");
+    } catch (\OutOfBoundsException $e) {
+        check($e->getMessage() === 'field "gone" not found', "$getter of a missing field throws, naming it");
+    }
+}
+$withNone = new FieldMap();
+$withNone->setOptionalString('note', null);
+check($withNone->getOptionalString('note') === null, 'an optional getter returns null for a present none');
 check(Worker::float16Bits(65520.0) === 0x7c00, '65520 rounds past the largest float16');
 
 // An option travels as the sum none | some(T) and an enum as {arm: null}; the

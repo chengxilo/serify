@@ -64,6 +64,25 @@ def test_forward_refs_resolve():
     assert hints["tags"] == list[str]
 
 
+@pytest.mark.parametrize("getter", ["get_u32", "get_list_u32", "get_struct", "get_optional_string", "get_map"])
+def test_getter_of_a_missing_field_raises(getter: str) -> None:
+    with pytest.raises(KeyError, match="field 'gone' not found"):
+        getattr(FieldMap(), getter)("gone")
+
+
+def test_optional_getter_returns_none_for_a_present_none() -> None:
+    fm = FieldMap()
+    fm.set_optional_string("note", None)
+    assert fm.get_optional_string("note") is None
+
+
+def test_model_with_a_field_the_field_map_lacks_raises() -> None:
+    fm = FieldMap()
+    fm.set_u64("amount", 5)
+    with pytest.raises(KeyError, match="field 'currency' not found"):
+        Money.from_field_map(fm)
+
+
 def test_round_trip_scalars_and_rename():
     u = make_user()
     fm = u.to_field_map()

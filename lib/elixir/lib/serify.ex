@@ -770,7 +770,7 @@ defmodule WorkerLib.Serify.Model do
 
   defmacro __using__(_opts) do
     quote do
-      import unquote(__MODULE__)
+      import unquote(__MODULE__), only: :macros
       Module.register_attribute(__MODULE__, :serify_fields, accumulate: true)
       @before_compile unquote(__MODULE__)
     end
@@ -926,6 +926,14 @@ defmodule WorkerLib.Serify.Model do
   end
 
   @doc false
+  def field!(fm, key) do
+    case Map.fetch(fm, key) do
+      {:ok, v} -> v
+      :error -> raise KeyError, message: "field #{inspect(key)} not found"
+    end
+  end
+
+  @doc false
   # to_existing_atom, not to_atom: the worker's own code names every tag it can
   # handle, so those atoms exist by the time this runs — and an unknown tag from
   # the wire then raises instead of growing the atom table without bound.
@@ -941,65 +949,63 @@ defmodule WorkerLib.Serify.Model do
     ArgumentError -> reraise ArgumentError, [message: "unknown variant #{inspect(tag)}"], __STACKTRACE__
   end
 
-  # ── from_field_map helpers ────────────────────────────────────────────
-
   defp from_clause(name, :u8, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :u16, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :u32, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :u64, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :i8, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :i16, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :i32, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :i64, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :u128, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :i128, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :int, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :bits, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), [])))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :f32, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0.0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :f64, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), 0.0)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :bool, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), false)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :string, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), "")))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, :bytes, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), <<>>)))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, {:list, :struct}, key, opts) do
     mod = Keyword.get(opts, :module)
     quote do
       struct = Map.put(struct, unquote(name),
-        (Map.get(fm, unquote(key), []) || [])
+        WorkerLib.Serify.Model.field!(fm, unquote(key))
         |> Enum.map(&unquote(mod).from_field_map/1))
     end
   end
   # Mirror of the to_clause catch-all: one clause for every non-struct element
   # type, since the FieldMap already holds the list in its decoded form.
   defp from_clause(name, {:list, _elem}, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), [])))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, {:array, _elem}, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), [])))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, {:optional, :string}, key, _opts),
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key))))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, {:optional, elem}, key, _opts) when elem != :struct,
-    do: quote(do: struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key))))
+    do: quote(do: struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key))))
   defp from_clause(name, {:optional, :struct}, key, opts) do
     mod = Keyword.get(opts, :module)
     quote do
       struct = Map.put(struct, unquote(name),
-        case Map.get(fm, unquote(key)) do
+        case WorkerLib.Serify.Model.field!(fm, unquote(key)) do
           nil -> nil
           v   -> unquote(mod).from_field_map(v)
         end)
@@ -1009,14 +1015,14 @@ defmodule WorkerLib.Serify.Model do
     mod = Keyword.get(opts, :module)
     quote do
       struct = Map.put(struct, unquote(name),
-        unquote(mod).from_field_map(Map.get(fm, unquote(key), %{})))
+        unquote(mod).from_field_map(WorkerLib.Serify.Model.field!(fm, unquote(key))))
     end
   end
   defp from_clause(name, :sum, key, _opts) do
     quote do
       struct =
         Map.put(struct, unquote(name),
-          WorkerLib.Serify.Model.variant_to_term(Map.get(fm, unquote(key))))
+          WorkerLib.Serify.Model.variant_to_term(WorkerLib.Serify.Model.field!(fm, unquote(key))))
     end
   end
   defp from_clause(name, :map, key, opts) do
@@ -1025,12 +1031,12 @@ defmodule WorkerLib.Serify.Model do
       {:struct, mod} ->
         quote do
           struct = Map.put(struct, unquote(name),
-            (Map.get(fm, unquote(key), %{}) || %{})
+            WorkerLib.Serify.Model.field!(fm, unquote(key))
             |> Map.new(fn {k, v} -> {k, unquote(mod).from_field_map(v)} end))
         end
       _ ->
         quote do
-          struct = Map.put(struct, unquote(name), Map.get(fm, unquote(key), %{}))
+          struct = Map.put(struct, unquote(name), WorkerLib.Serify.Model.field!(fm, unquote(key)))
         end
     end
   end

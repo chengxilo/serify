@@ -6,29 +6,32 @@ import * as readline from 'readline';
 import * as process from 'process';
 import { detectZeroCopy, dictDiffs } from './audit';
 
-// FieldMap
-
 export class FieldMap {
   readonly _fields: Map<string, unknown> = new Map();
 
-  getU8(key: string): number    { return this._fields.get(key) as number; }
-  getU16(key: string): number   { return this._fields.get(key) as number; }
-  getU32(key: string): number   { return this._fields.get(key) as number; }
-  getU64(key: string): bigint   { return this._fields.get(key) as bigint; }
-  getI8(key: string): number    { return this._fields.get(key) as number; }
-  getI16(key: string): number   { return this._fields.get(key) as number; }
-  getI32(key: string): number   { return this._fields.get(key) as number; }
-  getI64(key: string): bigint   { return this._fields.get(key) as bigint; }
-  getF32(key: string): number   { return this._fields.get(key) as number; }
-  getF64(key: string): number   { return this._fields.get(key) as number; }
-  getBool(key: string): boolean { return this._fields.get(key) as boolean; }
-  getString(key: string): string { return this._fields.get(key) as string; }
-  getBytes(key: string): Buffer  { return this._fields.get(key) as Buffer; }
-  getListString(key: string): string[] { return this._fields.get(key) as string[]; }
-  getOptionalString(key: string): string | null { return (this._fields.get(key) ?? null) as string | null; }
-  getStruct(key: string): FieldMap | null { return (this._fields.get(key) ?? null) as FieldMap | null; }
-  getListStruct(key: string): FieldMap[] { return (this._fields.get(key) ?? []) as FieldMap[]; }
-  getOptionalStruct(key: string): FieldMap | null { return (this._fields.get(key) ?? null) as FieldMap | null; }
+  private field(key: string): unknown {
+    if (!this._fields.has(key)) throw new Error(`field "${key}" not found`);
+    return this._fields.get(key);
+  }
+
+  getU8(key: string): number    { return this.field(key) as number; }
+  getU16(key: string): number   { return this.field(key) as number; }
+  getU32(key: string): number   { return this.field(key) as number; }
+  getU64(key: string): bigint   { return this.field(key) as bigint; }
+  getI8(key: string): number    { return this.field(key) as number; }
+  getI16(key: string): number   { return this.field(key) as number; }
+  getI32(key: string): number   { return this.field(key) as number; }
+  getI64(key: string): bigint   { return this.field(key) as bigint; }
+  getF32(key: string): number   { return this.field(key) as number; }
+  getF64(key: string): number   { return this.field(key) as number; }
+  getBool(key: string): boolean { return this.field(key) as boolean; }
+  getString(key: string): string { return this.field(key) as string; }
+  getBytes(key: string): Buffer  { return this.field(key) as Buffer; }
+  getListString(key: string): string[] { return this.field(key) as string[]; }
+  getOptionalString(key: string): string | null { return this.field(key) as string | null; }
+  getStruct(key: string): FieldMap { return this.field(key) as FieldMap; }
+  getListStruct(key: string): FieldMap[] { return this.field(key) as FieldMap[]; }
+  getOptionalStruct(key: string): FieldMap | null { return this.field(key) as FieldMap | null; }
   /**
    * An `optional<T>` of any element type: the value, or null when the case data
    * carried a null. getOptionalString and getOptionalStruct are just the named
@@ -36,22 +39,22 @@ export class FieldMap {
    * `optional<float64>` — goes through here rather than needing an accessor of
    * its own.
    */
-  getOptional<T>(key: string): T | null { return (this._fields.get(key) ?? null) as T | null; }
-  getListU8(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListU16(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListU32(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListU64(key: string): bigint[] { return (this._fields.get(key) ?? []) as bigint[]; }
-  getListU128(key: string): bigint[] { return (this._fields.get(key) ?? []) as bigint[]; }
-  getListI8(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListI16(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListI32(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListI64(key: string): bigint[] { return (this._fields.get(key) ?? []) as bigint[]; }
-  getListI128(key: string): bigint[] { return (this._fields.get(key) ?? []) as bigint[]; }
-  getListF32(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListF64(key: string): number[] { return (this._fields.get(key) ?? []) as number[]; }
-  getListBool(key: string): boolean[] { return (this._fields.get(key) ?? []) as boolean[]; }
-  getListBytes(key: string): Buffer[] { return (this._fields.get(key) ?? []) as Buffer[]; }
-  getMap(key: string): Map<string, unknown> { return (this._fields.get(key) ?? new Map()) as Map<string, unknown>; }
+  getOptional<T>(key: string): T | null { return this.field(key) as T | null; }
+  getListU8(key: string): number[] { return this.field(key) as number[]; }
+  getListU16(key: string): number[] { return this.field(key) as number[]; }
+  getListU32(key: string): number[] { return this.field(key) as number[]; }
+  getListU64(key: string): bigint[] { return this.field(key) as bigint[]; }
+  getListU128(key: string): bigint[] { return this.field(key) as bigint[]; }
+  getListI8(key: string): number[] { return this.field(key) as number[]; }
+  getListI16(key: string): number[] { return this.field(key) as number[]; }
+  getListI32(key: string): number[] { return this.field(key) as number[]; }
+  getListI64(key: string): bigint[] { return this.field(key) as bigint[]; }
+  getListI128(key: string): bigint[] { return this.field(key) as bigint[]; }
+  getListF32(key: string): number[] { return this.field(key) as number[]; }
+  getListF64(key: string): number[] { return this.field(key) as number[]; }
+  getListBool(key: string): boolean[] { return this.field(key) as boolean[]; }
+  getListBytes(key: string): Buffer[] { return this.field(key) as Buffer[]; }
+  getMap(key: string): Map<string, unknown> { return this.field(key) as Map<string, unknown>; }
 
   setU8(key: string, v: number)    { this._fields.set(key, v); }
   setU16(key: string, v: number)   { this._fields.set(key, v); }
@@ -92,7 +95,7 @@ export class FieldMap {
 
   /** Read the sum value stored at key. */
   getVariant(key: string): Variant {
-    const v = this._fields.get(key);
+    const v = this.field(key);
     if (!(v instanceof Variant)) {
       throw new Error(`field "${key}" is not a variant`);
     }
@@ -917,15 +920,14 @@ export namespace Serify {
     const proto = Object.getPrototypeOf(instance);
     for (const prop of getKeys(proto)) {
       const serKey = getSerKey(proto, prop);
-      if (fm._fields.has(serKey)) {
-        const val = fm._fields.get(serKey);
-        const arms = _serifyArms.get(proto)?.get(prop);
-        const model = _serifyModels.get(proto)?.get(prop);
-        (instance as any)[prop] =
-          arms && val instanceof Variant ? fromVariant(arms, val)
-            : model ? reviveModel(model, val)
-              : val;
-      }
+      if (!fm._fields.has(serKey)) throw new Error(`field "${serKey}" not found`);
+      const val = fm._fields.get(serKey);
+      const arms = _serifyArms.get(proto)?.get(prop);
+      const model = _serifyModels.get(proto)?.get(prop);
+      (instance as any)[prop] =
+        arms && val instanceof Variant ? fromVariant(arms, val)
+          : model ? reviveModel(model, val)
+            : val;
     }
     return instance;
   }
