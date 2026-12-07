@@ -127,8 +127,6 @@ def test_large_int_precision():
     assert User.from_field_map(fm).user_id == 18446744073709551615
 
 
-# --- sum ------------------------------------------------------------------
-
 
 def sum_schema():
     """A sum carrying a bytes payload — the shape zero-copy detection must see."""
@@ -163,8 +161,6 @@ def test_sum_detect_zero_copy_ignores_owned_payload():
 
     assert _detect_zero_copy(fm, buf) == []
 
-
-# ─── list element types ─────────────────────────────────────────────────────
 
 def test_vectors():
     """The vectors every library shares: decoding each wire value and encoding
@@ -277,8 +273,6 @@ def test_unknown_field_type_raises_both_directions():
         raise AssertionError("expected ValueError encoding an unknown type")
 
 
-# ─── Type / Format registration ──────────────────────────────────────────────
-#
 # run_suite accepts a Type carrying a model, and also the older
 # format -> (serialize, deserialize) dict that the test fixtures still use.
 # A conformance run passes under either spelling, so the difference between

@@ -11,8 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-
-	"github.com/chengxilo/serify/internal/conf"
 )
 
 // WorkerInfo describes a detected worker and the commands that build and run
@@ -44,7 +42,7 @@ func Detect(dir string) (*WorkerInfo, error) {
 	}
 	info := &WorkerInfo{Dir: abs, Language: lang, Build: defaults.Build, Run: defaults.Run}
 
-	manifest, err := conf.LoadWorkerManifest(abs)
+	manifest, err := loadManifest(abs)
 	if err != nil {
 		return nil, fmt.Errorf("read worker.yaml in %s: %w", abs, err)
 	}

@@ -200,7 +200,7 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 
 	langs := orch.OrderedLangs(workers, set.ReferenceLanguage)
 	testIDs := set.TestIDs()
-	rep := report.New(langs, testIDs, opts.outputFmt)
+	rep := report.New(langs, testIDs)
 
 	fmt.Fprintln(os.Stderr, "Suite:")
 	for _, ty := range set.Types {
@@ -213,8 +213,6 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	if err := orch.RunSuite(ctx, set, workers, rep, orch.Options{
 		FullMatrix: opts.fullMatrix,
 		TimeoutSec: opts.timeoutSec,
-		KnownFails: set.KnownFails,
-		Gaps:       set.Gaps,
 		Audit:      opts.audit,
 		Malformed:  opts.malformed,
 		Seed:       opts.seed,
@@ -222,13 +220,13 @@ func runTests(ctx context.Context, workerDirs []string, opts runOpts) error {
 	}); err != nil {
 		return err
 	}
-	orch.CheckGaps(rep, set, set.Gaps)
-	orch.CheckKnownFailures(rep, set.KnownFails)
+	orch.CheckGaps(rep, set)
+	orch.CheckKnownFailures(rep, set)
 	if random != nil && opts.shrink > 0 {
 		shrinkFailures(ctx, set, workers, rep, random, opts)
 	}
 
-	if err := rep.Print(); err != nil {
+	if err := rep.Print(os.Stdout, opts.outputFmt); err != nil {
 		return fmt.Errorf("print report: %w", err)
 	}
 
@@ -330,11 +328,11 @@ func joinLangs(workers map[string]*worker.Worker) string {
 
 // keepTypes drops every type but the named ones, failing on a name the suite
 // does not test.
-func keepTypes(set *conf.CasesSet, names []string) error {
+func keepTypes(set *conf.Suite, names []string) error {
 	if len(names) == 0 {
 		return nil
 	}
-	kept := make([]*conf.CasesFile, 0, len(names))
+	kept := make([]*conf.TypeTest, 0, len(names))
 	for _, name := range names {
 		ty := set.Type(name)
 		if ty == nil {
@@ -358,7 +356,7 @@ func workerDomains(workers map[string]*worker.Worker) []conf.Domains {
 // shrinkFailures shrinks the first random case that fails for each type,
 // format, language and operation, and adds the simplest case found that fails
 // the same way to that failure. A shrink that cannot go on says so there.
-func shrinkFailures(ctx context.Context, set *conf.CasesSet, workers map[string]*worker.Worker,
+func shrinkFailures(ctx context.Context, set *conf.Suite, workers map[string]*worker.Worker,
 	rep *report.Report, random *gen.Random, opts runOpts) {
 	seen := map[string]bool{}
 	for _, f := range slices.Clone(rep.Failures) {
@@ -377,10 +375,10 @@ func shrinkFailures(ctx context.Context, set *conf.CasesSet, workers map[string]
 	}
 }
 
-func shrinkOne(ctx context.Context, set *conf.CasesSet, workers map[string]*worker.Worker,
+func shrinkOne(ctx context.Context, set *conf.Suite, workers map[string]*worker.Worker,
 	random *gen.Random, f report.Result, opts runOpts) string {
 	typeName, format, caseName := conf.ParseTestID(f.TestID)
-	i := slices.IndexFunc(set.Types, func(ty *conf.CasesFile) bool { return ty.Name == typeName })
+	i := slices.IndexFunc(set.Types, func(ty *conf.TypeTest) bool { return ty.Name == typeName })
 	ty := set.Types[i]
 	sub := map[string]*worker.Worker{set.ReferenceLanguage: workers[set.ReferenceLanguage], f.Language: workers[f.Language]}
 	rc, err := orch.NewRechecker(ctx, set, ty, format, sub, orch.Options{TimeoutSec: opts.timeoutSec})

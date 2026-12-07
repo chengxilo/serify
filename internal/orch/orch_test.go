@@ -4,7 +4,6 @@
 package orch
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -41,7 +40,7 @@ func TestResolveResult(t *testing.T) {
 	}
 }
 
-func TestRun_RejectsUnknownOracle(t *testing.T) {
-	err := Run(context.Background(), &conf.CasesFile{}, nil, nil, Options{})
+func TestNewRunner_RejectsUnknownOracle(t *testing.T) {
+	_, err := newRunner(&conf.Suite{}, &conf.TypeTest{Name: "t"}, "f", nil, nil, Options{})
 	assert.ErrorContains(t, err, "unknown oracle")
 }

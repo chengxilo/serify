@@ -264,8 +264,6 @@ impl SerifyPayload for Vec<u8> {
     }
 }
 
-// FieldValue / FieldMap
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldValue {
     U8(u8),
@@ -639,8 +637,6 @@ fn unsupported_kinds(schema: &SchemaField, defs: &HashMap<String, SchemaField>) 
     }
     missing.into_iter().collect()
 }
-
-// decode_field_map / encode_field_map
 
 /// Decodes a map or an omap that travels as [key, value] entries, in their
 /// order: an omap's order is part of its value, and a map with keys no JSON
@@ -1768,8 +1764,6 @@ impl Default for Suite {
 /// The protocol revision this library speaks. The runner requires an exact
 /// match and refuses to start a worker reporting anything else.
 const PROTOCOL_VERSION: u32 = 3;
-
-// --- audit helpers ----------------------------------------------------------
 
 /// XOR every byte in `buf` with 0xFF. Calling it twice restores the original
 /// content (involution).

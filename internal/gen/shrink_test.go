@@ -25,7 +25,7 @@ test Bag {
 func items(tc conf.TestCase) []any { return tc.Data.(map[string]any)["items"].([]any) }
 
 // firstWith draws cases until one has at least n items, and returns its name.
-func firstWith(t *testing.T, set *conf.CasesSet, n int) string {
+func firstWith(t *testing.T, set *conf.Suite, n int) string {
 	t.Helper()
 	for _, c := range set.Type("Bag").Cases {
 		if len(items(c)) >= n {

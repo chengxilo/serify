@@ -217,10 +217,9 @@ type Writer struct{ w io.Writer }
 // NewWriter returns a Writer that writes to w.
 func NewWriter(w io.Writer) *Writer { return &Writer{w: w} }
 
-// Write emits one NDJSON message. It deliberately avoids json.Marshal, whose
-// HTML escaping would send optional<string> as "optional\u003cstring\u003e":
-// the hand-rolled JSON parsers in several worker libs see a mangled type name
-// and silently match no schema type.
+// Write emits one NDJSON message, without the HTML escaping of json.Marshal:
+// type names such as optional<string> reach a worker as written, not as
+// optional\u003cstring\u003e, which only a full JSON decoder reads back.
 func (w *Writer) Write(v any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

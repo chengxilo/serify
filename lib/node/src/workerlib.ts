@@ -120,8 +120,6 @@ export class Some {
   constructor(readonly value: unknown) {}
 }
 
-// Schema
-
 /** A schema node: a named field, or, named "", the type under test. */
 export interface SchemaField {
   name: string;
@@ -287,8 +285,6 @@ export function bfloat16Value(bits: number): number {
   view.setUint32(0, bits << 16 >>> 0);
   return view.getFloat32(0);
 }
-
-// JSON decode/encode
 
 /** Reads the one-key object a sum, an option or an enum travels as. */
 function singleTag(v: unknown): [string, unknown] {
@@ -709,14 +705,11 @@ type ModelProbedDeser = ((data: Buffer) => FieldMap) & {
   serifyModelProbe?: () => FieldMap | null;
 };
 
-// run()
-
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
 const PROTOCOL_VERSION = 3;
 
-// --- Serify decorators (requires experimentalDecorators, no reflect-metadata) ---
-
+// The decorators below need experimentalDecorators, and no reflect-metadata.
 const _serifyKeys  = new WeakMap<object, string[]>();
 const _serifyKeyMap = new WeakMap<object, Map<string, string>>();
 const _serifyModels = new WeakMap<object, Map<string, { new (): any }>>();
@@ -775,8 +768,6 @@ export namespace Serify {
     };
   }
 
-  // ── sum ─────────────────────────────────────────────────────────────
-  //
   // Every other serify binding reads the arms off the language's own sum type.
   // TypeScript cannot: a union type is erased before the code runs — even
   // emitDecoratorMetadata reports nothing for `Silent | Sms` — so the arms are

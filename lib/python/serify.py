@@ -570,8 +570,6 @@ def _encode_list(elem_type: str, nested_schema: _Schema, arr: Any) -> Any:
     return [_encode_field(elem_type, sf, x) for x in arr]
 
 
-# ─── serify_model decorator ─────────────────────────────────────────────────
-
 def serify_model(cls: type | None = None, *, rename: dict[str, str] | None = None) -> Any:
     """
     Class decorator that augments a @dataclass with to_field_map() and

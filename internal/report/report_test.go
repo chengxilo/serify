@@ -19,7 +19,7 @@ import (
 func sampleReport() *Report {
 	langs := []string{lang.Go, lang.Rust}
 	ids := []string{"user/binary/basic", "user/json/basic"}
-	r := New(langs, ids, "table")
+	r := New(langs, ids)
 	for _, id := range ids {
 		for _, lang := range langs {
 			for _, op := range []string{OpSerialize, OpDeserialize} {
@@ -70,7 +70,7 @@ func TestRenderTableFromRecords(t *testing.T) {
 // A case that rejects bytes has only a deserialize round, so the table gives it
 // one row and JUnit asks for no serialize result.
 func TestRejectCaseHasOneRound(t *testing.T) {
-	r := New([]string{lang.Go}, []string{"user/binary/basic", "user/binary/truncated"}, "junit")
+	r := New([]string{lang.Go}, []string{"user/binary/basic", "user/binary/truncated"})
 	for _, op := range []string{OpSerialize, OpDeserialize} {
 		r.Add(Result{TestID: "user/binary/basic", Language: lang.Go, Operation: op, Status: StatusPass})
 	}
@@ -100,7 +100,7 @@ func TestRejectCaseHasOneRound(t *testing.T) {
 // exactly like a healthy run: the suite reports exit 0 having compared nothing
 // about it at all.
 func TestUnimplementedTypes(t *testing.T) {
-	r := New([]string{lang.Go, lang.Rust}, nil, "table")
+	r := New([]string{lang.Go, lang.Rust}, nil)
 
 	// ledger: implemented by go, skipped by rust — a normal partial suite.
 	r.Add(Result{TestID: "ledger/binary/deposit", Language: lang.Go, Operation: OpSerialize, Status: StatusPass})
@@ -121,7 +121,7 @@ func TestUnimplementedTypes(t *testing.T) {
 // A type with a FAIL is implemented — it ran and disagreed, which is the
 // opposite of untested.
 func TestUnimplementedTypes_FailureCounts(t *testing.T) {
-	r := New([]string{lang.Go}, nil, "table")
+	r := New([]string{lang.Go}, nil)
 	r.Add(Result{TestID: "wrong/binary/x", Language: lang.Go, Operation: OpSerialize, Status: StatusFail})
 	got := r.unimplementedTypes()
 	assert.Empty(t, got, "a failing type is implemented, got %v", got)
@@ -139,7 +139,7 @@ func TestReadCSV_RejectsUnknownStatus(t *testing.T) {
 // and format.
 func TestGeneratedCasesShareARow(t *testing.T) {
 	r := New([]string{lang.Go}, []string{"user/binary/basic", "user/binary/random_1", "user/binary/random_2",
-		"zone/binary/basic"}, "table")
+		"zone/binary/basic"})
 	r.AddTestIDs("user", "binary", []string{"user/binary/malformed_1", "user/binary/malformed_2"})
 	assert.Equal(t, []string{"user/binary/basic", "user/binary/random_1", "user/binary/random_2",
 		"user/binary/malformed_1", "user/binary/malformed_2", "zone/binary/basic"}, r.TestIDs)

@@ -46,3 +46,24 @@ func TestCanonical(t *testing.T) {
 	b["omap"] = []any{[]any{1.0, 0.0}, []any{2.0, 0.0}}
 	assert.NotEqual(t, canonical(a, root), canonical(b, root), "an omap's order is part of its value")
 }
+
+// Which NaN a float holds is not part of its value, at any depth.
+func TestCanonical_NaN(t *testing.T) {
+	f32 := conf.FieldType{Base: kind.Float32}
+	f16 := conf.FieldType{Base: kind.Float16}
+	root := conf.FieldType{Base: kind.Struct, Fields: []conf.Field{
+		{Name: "f", Type: f32},
+		{Name: "list", Type: conf.FieldType{Base: kind.List, Elem: &f32}},
+		{Name: "half", Type: f16},
+	}}
+	a := map[string]any{"f": "0000c07f", "list": []any{"0000c07f"}, "half": "007e"}
+	b := map[string]any{"f": "0100807f", "list": []any{"0100807f"}, "half": "017c"}
+	assert.Equal(t, canonical(a, root), canonical(b, root))
+
+	b["f"] = "00000040"
+	assert.NotEqual(t, canonical(a, root), canonical(b, root), "2.0 is no NaN")
+
+	bytesField := conf.FieldType{Base: kind.Struct, Fields: []conf.Field{{Name: "b", Type: conf.FieldType{Base: kind.Bytes}}}}
+	assert.NotEqual(t, canonical(map[string]any{"b": "0000c07f"}, bytesField),
+		canonical(map[string]any{"b": "0100807f"}, bytesField), "bytes stay bit-exact")
+}

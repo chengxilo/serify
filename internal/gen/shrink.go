@@ -27,7 +27,7 @@ type Shrunk struct {
 // them, and lowers each one, keeping any change after which the replayed case
 // still fails. A sequence is simpler when it is shorter, or as
 // long and smaller at its first difference.
-func (r *Random) Shrink(ty *conf.CasesFile, name string, budget int,
+func (r *Random) Shrink(ty *conf.TypeTest, name string, budget int,
 	fails func(conf.TestCase) (bool, error)) (Shrunk, error) {
 	best, ok := r.choices[ty.TypeName+"/"+name]
 	if !ok {

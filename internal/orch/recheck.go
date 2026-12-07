@@ -15,16 +15,12 @@ import (
 // Rechecker runs single cases of one (type, format) again, on a few workers,
 // as shrinking a failing case does.
 type Rechecker struct {
-	ctx     context.Context
-	ty      *conf.CasesFile
-	format  string
-	ref     string
-	workers map[string]*worker.Worker
-	opts    Options
+	ctx context.Context
+	r   *runner
 }
 
 // NewRechecker binds workers, the reference among them, to ty in format.
-func NewRechecker(ctx context.Context, set *conf.CasesSet, ty *conf.CasesFile, format string,
+func NewRechecker(ctx context.Context, set *conf.Suite, ty *conf.TypeTest, format string,
 	workers map[string]*worker.Worker, opts Options) (*Rechecker, error) {
 	if workers[set.ReferenceLanguage] == nil {
 		return nil, fmt.Errorf("rechecking %s/%s needs the reference, %s", ty.Name, format, set.ReferenceLanguage)
@@ -34,20 +30,20 @@ func NewRechecker(ctx context.Context, set *conf.CasesSet, ty *conf.CasesFile, f
 			return nil, fmt.Errorf("rechecking %s/%s: bind %s: %w", ty.Name, format, lang, err)
 		}
 	}
-	opts.Oracle = ty.Oracles[format]
-	opts.OneWay = ty.OneWay[format]
-	opts.Audit, opts.FullMatrix, opts.Malformed = false, false, 0
-	return &Rechecker{ctx: ctx, ty: ty, format: format, ref: set.ReferenceLanguage, workers: workers, opts: opts}, nil
+	r, err := newRunner(set, ty, format, workers, nil, Options{TimeoutSec: opts.TimeoutSec})
+	if err != nil {
+		return nil, err
+	}
+	return &Rechecker{ctx: ctx, r: r}, nil
 }
 
 // Check runs tc and returns its results, by language, then operation.
-func (r *Rechecker) Check(tc conf.TestCase) (map[string]map[string]report.Result, error) {
-	tc.Name = conf.TestIDFmt(r.ty.Name, r.format, tc.Name)
-	rep := report.New(OrderedLangs(r.workers, r.ref), []string{tc.Name}, "table")
-	cf := &conf.CasesFile{Name: r.ty.Name, Formats: []string{r.format}, ReferenceLanguage: r.ref,
-		Root: r.ty.Root, Cases: []conf.TestCase{tc}}
-	if err := Run(r.ctx, cf, r.workers, rep, r.opts); err != nil {
+func (rc *Rechecker) Check(tc conf.TestCase) (map[string]map[string]report.Result, error) {
+	tc.Name = conf.TestIDFmt(rc.r.typeName, rc.r.format, tc.Name)
+	r := *rc.r
+	r.rep = report.New(OrderedLangs(r.workers, r.refLang), []string{tc.Name})
+	if err := r.run(rc.ctx, []conf.TestCase{tc}); err != nil {
 		return nil, err
 	}
-	return rep.Results[tc.Name], nil
+	return r.rep.Results[tc.Name], nil
 }

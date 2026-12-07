@@ -4,19 +4,13 @@
 package conf
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/iancoleman/strcase"
-	"gopkg.in/yaml.v3"
 
 	"github.com/chengxilo/serify/internal/idl"
 	"github.com/chengxilo/serify/internal/kind"
@@ -33,7 +27,7 @@ var ErrNoSuite = errors.New("not a suite")
 // lower in schema.go). Name and Refine are for the runner alone and never reach
 // a worker.
 type FieldType struct {
-	Base     string     // uint8/16/32/64, int8/16/32/64, float32, float64, bool, string, bytes, optional, list, array, struct, map, enum, sum
+	Base     string     // one of kind.AllBases
 	Elem     *FieldType // for optional<T>, list<T>, array<T,N>, map value type
 	Key      *FieldType // for map<K,V> key type
 	ArrayN   int        // for array<T,N>
@@ -152,17 +146,15 @@ type Field struct {
 	Tags map[string]string // arbitrary metadata forwarded to workers via bind
 }
 
-// CasesFile is one case file: the type it tests, the formats it is tested in,
+// TypeTest is one test block: the type it tests, the formats it is tested in,
 // and its cases.
-type CasesFile struct {
+type TypeTest struct {
 	// Name is the type's name on the wire, in the bind message and in test ids:
 	// the declared name in snake_case (LineItem → line_item), the convention
 	// the worker libraries' model bindings already follow for sum tags.
-	Name              string
-	TypeName          string   // the type as declared in the suite's .serify files
-	Path              string   // the case file it was loaded from
-	Formats           []string // the formats its test block names
-	ReferenceLanguage string   // set by the caller (--ref, or the suite block)
+	Name     string
+	TypeName string   // the type as declared in the suite's .serify files
+	Formats  []string // the formats its test block names
 	// Root is the type under test, a record or a sum: the bind message carries
 	// it as the schema, and each case's value travels as a value of it.
 	Root  FieldType
@@ -199,13 +191,13 @@ func Generated(caseName string) (prefix string, ok bool) {
 	return "", false
 }
 
-// CasesSet is a collection of types tested together in one run, sharing a
-// reference language. Each Type is the type one case file tests.
-type CasesSet struct {
+// Suite is a collection of types tested together in one run, sharing a
+// reference language.
+type Suite struct {
 	ReferenceLanguage string
-	// Types holds a CasesFile for every test block, the ones without cases
+	// Types holds a TypeTest for every test block, the ones without cases
 	// included until Prune drops them: random cases may still be added to them.
-	Types []*CasesFile
+	Types []*TypeTest
 	// Schema is the suite's .serify files as parsed.
 	Schema *idl.Schema
 	// Formats is every format the suite declares.
@@ -232,7 +224,7 @@ func ParseTestID(id string) (typeName, format, caseName string) {
 // TestIDs returns every namespaced test id across all types in the set. Ordered
 // type → case → format so each case's formats sit adjacently (this drives the
 // report's row grouping); authored case order and declared format order are kept.
-func (s *CasesSet) TestIDs() []string {
+func (s *Suite) TestIDs() []string {
 	var ids []string
 	for _, ty := range s.Types {
 		for _, tc := range ty.Cases {
@@ -274,26 +266,15 @@ func (tc TestCase) RunsIn(format string) bool {
 	return !tc.Rejecting() || tc.Rejects[format] != nil
 }
 
-// WorkerManifest is worker.yaml (optional). If present it may override the
-// default build/run commands for the auto-detected language. The language
-// itself is always detected from marker files in the worker directory.
-//
-// Build is a pointer so an explicit `build: ""` (no build step) stays
-// distinguishable from an absent key (use the language default).
-type WorkerManifest struct {
-	Build *string `yaml:"build"`
-	Run   string  `yaml:"run"`
-}
-
 // LoadSuite loads the suite in dir: its .serify files, checked, every test's
 // cases decoded against its type, and the gaps and known failures its
 // languages declare. A test with no cases yet contributes nothing to run.
-func LoadSuite(dir string) (*CasesSet, error) {
+func LoadSuite(dir string) (*Suite, error) {
 	s, err := loadSchema(dir)
 	if err != nil {
 		return nil, err
 	}
-	set := &CasesSet{Schema: s}
+	set := &Suite{Schema: s}
 	if s.Suite != nil {
 		if s.Suite.Reference != "" && !slices.Contains(lang.All, s.Suite.Reference) {
 			return nil, fmt.Errorf("%s: reference %q is not a language (languages: %s)",
@@ -311,7 +292,7 @@ func LoadSuite(dir string) (*CasesSet, error) {
 		}
 		set.Types = append(set.Types, cf)
 	}
-	slices.SortFunc(set.Types, func(a, b *CasesFile) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(set.Types, func(a, b *TypeTest) int { return cmp.Compare(a.Name, b.Name) })
 	if set.Gaps, err = gapsOf(s, set.Types); err != nil {
 		return nil, err
 	}
@@ -322,26 +303,26 @@ func LoadSuite(dir string) (*CasesSet, error) {
 }
 
 // Prune drops the types with no cases, and fails when none is left.
-func (s *CasesSet) Prune() error {
-	s.Types = slices.DeleteFunc(s.Types, func(ty *CasesFile) bool { return len(ty.Cases) == 0 })
+func (s *Suite) Prune() error {
+	s.Types = slices.DeleteFunc(s.Types, func(ty *TypeTest) bool { return len(ty.Cases) == 0 })
 	if len(s.Types) == 0 {
 		return ErrNoTypesFound
 	}
 	return nil
 }
 
-// Type returns the CasesFile of the type declared as name, or nil.
-func (s *CasesSet) Type(name string) *CasesFile {
-	i := slices.IndexFunc(s.Types, func(ty *CasesFile) bool { return ty.TypeName == name })
+// Type returns the TypeTest of the type declared as name, or nil.
+func (s *Suite) Type(name string) *TypeTest {
+	i := slices.IndexFunc(s.Types, func(ty *TypeTest) bool { return ty.TypeName == name })
 	if i < 0 {
 		return nil
 	}
 	return s.Types[i]
 }
 
-// loadTest builds the CasesFile for one test block: its formats, and its cases
+// loadTest builds the TypeTest for one test block: its formats, and its cases
 // decoded against the type it tests.
-func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
+func loadTest(s *idl.Schema, t *idl.Test) (*TypeTest, error) {
 	root := lowerDecl(s, s.Lookup(t.Type))
 	switch root.Base {
 	case kind.Struct, kind.Sum, kind.Enum:
@@ -369,10 +350,9 @@ func loadTest(s *idl.Schema, t *idl.Test) (*CasesFile, error) {
 		cases[i].Data = data
 		cases[i].Expects = byFormat(c.Expects)
 	}
-	cf := &CasesFile{
+	cf := &TypeTest{
 		Name:     strcase.ToSnake(t.Type),
 		TypeName: t.Type,
-		Path:     t.Pos.File,
 		Oracles:  map[string]string{},
 		Faults:   map[string]bool{},
 		OneWay:   map[string]bool{},
@@ -398,26 +378,6 @@ func byFormat(blocks []*idl.CaseBytes) map[string]*idl.CaseBytes {
 		m[b.Format] = b
 	}
 	return m
-}
-
-// LoadWorkerManifest reads worker.yaml from a directory, or returns nil if
-// there is none. A key other than build or run is an error.
-func LoadWorkerManifest(dir string) (*WorkerManifest, error) {
-	path := filepath.Join(dir, "worker.yaml")
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil //nolint:nilnil // a worker.yaml is optional
-	}
-	if err != nil {
-		return nil, err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	var m WorkerManifest
-	if err := dec.Decode(&m); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	return &m, nil
 }
 
 // Oracle names the comparison strategy applied to a format's serialize output.

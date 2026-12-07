@@ -20,16 +20,13 @@ import (
 	"github.com/chengxilo/serify/internal/worker"
 )
 
-// SkipRefProbeFailed is the cascade skip of the workers a probe cannot judge,
-// because the reference gave no verdict on its bytes.
-const SkipRefProbeFailed = "the reference gave no verdict on these bytes"
-
 // probe sends every worker byte strings one change away from the bases, the
 // bytes decoded for the (type, format)'s cases, and holds each to the
 // reference's verdict on them: bytes it rejects every decoder must reject, and
 // bytes it accepts and writes back unchanged every decoder must accept and
 // decode to the same value.
-func (r *runner) probe(ctx context.Context, typeName, format string, langs []string) error {
+func (r *runner) probe(ctx context.Context, langs []string) error {
+	typeName, format := r.typeName, r.format
 	if len(r.bases) == 0 {
 		return fmt.Errorf("%s/%s: no case decoded, so --malformed has no bytes to change: "+
 			"add values with --random, or leave the type out with --type", typeName, format)
@@ -40,17 +37,17 @@ func (r *runner) probe(ctx context.Context, typeName, format string, langs []str
 		ids[i] = conf.TestIDFmt(typeName, format, fmt.Sprintf("%s%d", conf.MalformedPrefix, i+1))
 	}
 	r.rep.AddTestIDs(typeName, format, ids)
-	if err := r.notePlan(typeName, format, plan); err != nil {
+	if err := r.notePlan(plan); err != nil {
 		return err
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
 	answers := r.sendProbes(gctx, g, ids, plan.Probes, langs)
-	g.Go(func() error { return r.judgeProbes(gctx, format, ids, plan.Probes, langs, answers) })
+	g.Go(func() error { return r.judgeProbes(gctx, ids, plan.Probes, langs, answers) })
 	return g.Wait()
 }
 
-func (r *runner) notePlan(typeName, format string, plan mutate.Plan) error {
+func (r *runner) notePlan(plan mutate.Plan) error {
 	if r.opts.Notes == nil {
 		return nil
 	}
@@ -59,14 +56,14 @@ func (r *runner) notePlan(typeName, format string, plan mutate.Plan) error {
 		sampled = ", a sample: raise --malformed to try more"
 	}
 	_, err := fmt.Fprintf(r.opts.Notes, "  %s/%s: %d probes from %d of the %d changes to %d encoding(s)%s\n",
-		typeName, format, len(plan.Probes), plan.Tried, plan.Total, plan.Bases, sampled)
+		r.typeName, r.format, len(plan.Probes), plan.Tried, plan.Total, plan.Bases, sampled)
 	return err
 }
 
 // judgeProbes judges each probe, in order, once every worker has answered it.
 // A channel closed early means sendProbes stopped because ctx was cancelled.
 func (r *runner) judgeProbes(
-	ctx context.Context, format string, ids []string, probes []mutate.Probe, langs []string,
+	ctx context.Context, ids []string, probes []mutate.Probe, langs []string,
 	answers map[string]<-chan probeAnswer,
 ) error {
 	for i, p := range probes {
@@ -79,7 +76,7 @@ func (r *runner) judgeProbes(
 			got[lang] = a
 		}
 		c := &caseRun{runner: r, testID: ids[i], langs: langs}
-		if err := c.probe(format, p, got); err != nil {
+		if err := c.probe(p, got); err != nil {
 			return err
 		}
 	}
@@ -134,7 +131,7 @@ func (r *runner) decodeProbe(ctx context.Context, lang, testID string, b []byte)
 	w := r.workers[lang]
 	resp, err := w.Send(ctx, proto.NewDeserializeRequest(testID, hex.EncodeToString(b)), r.opts.TimeoutSec)
 	a := probeAnswer{answer: answer{resp, err}}
-	if lang == r.refLang && r.opts.Oracle == conf.OracleBytes && err == nil && resp.Status == proto.StatusOK {
+	if lang == r.refLang && r.oracle == conf.OracleBytes && err == nil && resp.Status == proto.StatusOK {
 		back, err := w.Send(ctx, proto.NewSerializeRequest(testID, resp.Data), r.opts.TimeoutSec)
 		a.writeBack = &answer{back, err}
 	}
@@ -148,8 +145,7 @@ func (c *caseRun) decodeAll(ctx context.Context, b []byte) (map[string]answer, e
 	g, gctx := errgroup.WithContext(ctx)
 	for _, lang := range c.langs {
 		g.Go(func() error {
-			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, hex.EncodeToString(b)),
-				c.opts.TimeoutSec)
+			resp, err := c.workers[lang].Send(gctx, proto.NewDeserializeRequest(c.testID, hex.EncodeToString(b)), c.opts.TimeoutSec)
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
@@ -162,7 +158,7 @@ func (c *caseRun) decodeAll(ctx context.Context, b []byte) (map[string]answer, e
 	return answers, g.Wait()
 }
 
-func (c *caseRun) probe(format string, p mutate.Probe, answers map[string]probeAnswer) error {
+func (c *caseRun) probe(p mutate.Probe, answers map[string]probeAnswer) error {
 	b := p.Bytes()
 	what := p.String()
 	ref := answers[c.refLang]
@@ -171,12 +167,12 @@ func (c *caseRun) probe(format string, p mutate.Probe, answers map[string]probeA
 		status, detail := c.refusal(c.refLang, ref.resp, ref.err, what)
 		c.add(c.refLang, report.OpDeserialize, status, detail)
 		for _, lang := range c.others() {
-			c.add(lang, report.OpDeserialize, report.StatusSkip, SkipRefProbeFailed)
+			c.addCascadeSkip(lang, report.OpDeserialize, skipRefProbeFailed)
 		}
 
 	case ref.resp.Status == proto.StatusError:
 		c.add(c.refLang, report.OpDeserialize, report.StatusPass, "rejected: "+ref.resp.Error)
-		c.source = rejectSource(c.testID, p, ref.resp.Error, format, b)
+		c.source = rejectSource(c.testID, p, ref.resp.Error, c.format, b)
 		for _, lang := range c.others() {
 			a := answers[lang]
 			status, detail := c.refusal(lang, a.resp, a.err, what)
@@ -193,7 +189,7 @@ func (c *caseRun) probe(format string, p mutate.Probe, answers map[string]probeA
 			if err != nil {
 				return fmt.Errorf("%s: the reference's value: %w", c.testID, err)
 			}
-			c.source = acceptSource(c.testID, p, lit, format, b)
+			c.source = acceptSource(c.testID, p, lit, c.format, b)
 		}
 		for _, lang := range c.others() {
 			c.judgeAcceptor(lang, answers[lang].answer, ref.resp.Data, what, canonical)
@@ -217,7 +213,7 @@ func (c *caseRun) others() []string {
 // answers: one value with two encodings is a decoder that should have rejected
 // one, and other workers that reject them are right to.
 func (c *caseRun) judgeAccepted(b []byte, writeBack *answer, what string) bool {
-	if c.opts.Oracle != conf.OracleBytes {
+	if c.oracle != conf.OracleBytes {
 		c.add(c.refLang, report.OpDeserialize, report.StatusPass, "")
 		return true
 	}
@@ -244,7 +240,7 @@ func (c *caseRun) judgeAccepted(b []byte, writeBack *answer, what string) bool {
 // them to the reference's value. When the reference wrote them back otherwise,
 // rejecting them is right too.
 func (c *caseRun) judgeAcceptor(lang string, a answer, want any, what string, canonical bool) {
-	reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
+	reason, known := c.known(lang, c.testID)
 	var status report.Status
 	var detail string
 	switch {

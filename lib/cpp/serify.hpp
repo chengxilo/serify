@@ -56,13 +56,9 @@
 
 namespace serify {
 
-// Forward declarations for recursive types
-
 class FieldMap;
 using StructPtr   = std::shared_ptr<FieldMap>;
 using ListStruct  = std::vector<StructPtr>;
-
-// FieldValue variant
 
 using Bytes      = std::vector<uint8_t>;
 using ListString = std::vector<std::string>;
@@ -517,8 +513,6 @@ struct Json {
     bool is_arr()  const { return kind == Array; }
 };
 
-// JSON serializer
-
 static void json_write(std::ostream& o, const Json& j) {
     switch (j.kind) {
         case Json::Null:   o << "null"; break;
@@ -754,10 +748,6 @@ struct Parser {
                 case 'n': s+='\n'; break; case 'r': s+='\r'; break;
                 case 't': s+='\t'; break;
                 case 'u': {
-                    // \uXXXX -> UTF-8. Go's encoding/json escapes <, > and &
-                    // this way by default, so schema types arrive as
-                    // "optional\u003cstring\u003e"; dropping the escape here
-                    // mangles every composite type name.
                     if (end - p < 5) fail("unterminated string");
                     uint32_t cp = parse_hex4(p);
                     if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 < end &&
@@ -849,8 +839,6 @@ static Json parse_json(const std::string& s) {
     if (par.p != par.end) par.fail("trailing characters after the value");
     return j;
 }
-
-// Hex utilities
 
 static std::string to_hex(const uint8_t* data, size_t len) {
     static const char* h = "0123456789abcdef";
@@ -1025,8 +1013,6 @@ static bool serify_is_list_elem(const std::string& e) {
     };
     return kElems.count(e) > 0;
 }
-
-// Decode / Encode - forward declarations
 
 // Value type of a map<K,V> type string. The comma has to be found at nesting
 // depth 0: a map's value may itself be parameterized (map<string, list<uint8>>),
@@ -1647,8 +1633,6 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
     return out;
 }
 
-// run()
-
 // The protocol revision this library speaks. The runner requires an exact
 // match and refuses to start a worker reporting anything else.
 static const int PROTOCOL_VERSION = 3;
@@ -2133,8 +2117,6 @@ inline void run_suite(const SuiteMap& suite) {
 
 } // namespace serify
 
-// ─── SERIFY_MODEL macros ────────────────────────────────────────────────
-//
 // C++ macros to generate to_field_map / from_field_map for a struct.
 // Two separate blocks: one for serialize, one for deserialize.
 //
@@ -2177,8 +2159,6 @@ inline void run_suite(const SuiteMap& suite) {
 //   SERIFY_FIELD_SUM(channel, Channel)
 //   SERIFY_FROM_FIELD_SUM(channel, Channel)
 
-// -- sum --------------------------------------------------------------
-//
 // std::variant is C++'s sum type and supplies the arms. What it cannot supply
 // is their *names*: C++ has no reflection, so the tags are the one thing the
 // user has to write, and SERIFY_SUM is the whole of it. Everything else —
@@ -2323,8 +2303,6 @@ inline void get_sum(const FieldMap& fm, const std::string& key, V& v,
             _m_##name[k_] = std::make_shared<serify::FieldMap>(to_field_map(v_)); \
         fm.set_map(#name, std::move(_m_##name)); \
     } while(0)
-
-// -- from_field_map block -----------------------------------------------
 
 // Takes the destination by reference rather than returning it: two models in
 // one translation unit would otherwise declare functions differing only in

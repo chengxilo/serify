@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"os"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -68,6 +68,10 @@ type Result struct {
 	// Kinds are what a SKIP's worker named as missing from its library, for
 	// the gaps check; they are not part of the records.
 	Kinds []string
+	// Cascade marks a SKIP that follows from a failure of the reference's,
+	// reported already: it says nothing of the worker's coverage, so the gaps
+	// check leaves it alone.
+	Cascade bool
 }
 
 // Report aggregates all results for printing.
@@ -78,17 +82,14 @@ type Report struct {
 	Results   map[string]map[string]map[string]Result // testID → lang → Operation → Result
 	Failures  []Result
 	Warnings  []Result
-	OutputFmt string
 }
 
-// New returns an empty report over langs and testIDs, printed as outputFmt
-// (table, json or junit).
-func New(langs, testIDs []string, outputFmt string) *Report {
+// New returns an empty report over langs and testIDs.
+func New(langs, testIDs []string) *Report {
 	return &Report{
 		Languages: langs,
 		TestIDs:   testIDs,
 		Results:   make(map[string]map[string]map[string]Result),
-		OutputFmt: outputFmt,
 	}
 }
 
@@ -140,17 +141,17 @@ func (r *Report) Add(res Result) {
 	}
 }
 
-// Print writes the report to stdout in its output format.
-func (r *Report) Print() error {
-	switch r.OutputFmt {
+// Print writes the report to w in format: table, json or junit.
+func (r *Report) Print(w io.Writer, format string) error {
+	switch format {
 	case "table":
-		return r.printTable()
+		return r.printTable(w)
 	case "json":
-		return r.printJSON()
+		return r.printJSON(w)
 	case "junit":
-		return r.printJUnit()
+		return r.printJUnit(w)
 	}
-	return fmt.Errorf("unknown output format %q (formats: table, json, junit)", r.OutputFmt)
+	return fmt.Errorf("unknown output format %q (formats: table, json, junit)", format)
 }
 
 var (
@@ -186,100 +187,77 @@ func statusColored(s Status) string {
 	panic(fmt.Sprintf("statusColored: unknown status %q", s))
 }
 
-//nolint:gocognit // prints the failure and warning sections, then tallies every status
-func (r *Report) printTable() error {
+func (r *Report) printTable(w io.Writer) error {
 	records, err := r.Records()
 	if err != nil {
 		return err
 	}
-	if err := RenderTable(os.Stdout, records); err != nil {
+	var b strings.Builder
+	if err := RenderTable(&b, records); err != nil {
 		return err
 	}
-
-	if len(r.Failures) > 0 {
-		fmt.Println()
-		fmt.Println(failColor.Sprint("FAILURES:"))
-		fmt.Println(strings.Repeat("-", sectionRuleWidth))
-		for _, f := range r.Failures {
-			fmt.Printf("[%s / %s / %s]\n", f.TestID, f.Language, f.Operation)
-			if f.Detail != "" {
-				fmt.Print(cmp.ColorizeDiff("  "+f.Detail,
-					failColor.Sprint("-"), failColor.Sprint("+")))
-			}
-			fmt.Println()
-		}
-	}
-
-	if len(r.Warnings) > 0 {
-		fmt.Println()
-		fmt.Println(warnColor.Sprint("WARNINGS:"))
-		fmt.Println(strings.Repeat("-", sectionRuleWidth))
-		for _, w := range r.Warnings {
-			fmt.Printf("[%s / %s / %s]\n", w.TestID, w.Language, w.Operation)
-			if w.Detail != "" {
-				fmt.Print(cmp.ColorizeDiff("  "+w.Detail,
-					warnColor.Sprint("-"), warnColor.Sprint("+")))
-			}
-			fmt.Println()
-		}
-	}
+	printResults(&b, failColor, "FAILURES:", r.Failures)
+	printResults(&b, warnColor, "WARNINGS:", r.Warnings)
 
 	if gaps := r.gapLines(); len(gaps) > 0 {
-		fmt.Println()
-		fmt.Println(gapColor.Sprint("GAPS (declared in gaps blocks, not compared):"))
-		fmt.Println(strings.Repeat("-", sectionRuleWidth))
+		printHeading(&b, gapColor, "GAPS (declared in gaps blocks, not compared):")
 		for _, g := range gaps {
-			fmt.Println(g)
+			fmt.Fprintln(&b, g)
 		}
 	}
 
 	if unimplemented := r.unimplementedTypes(); len(unimplemented) > 0 {
-		fmt.Println()
-		fmt.Println(warnColor.Sprintf(
-			"No worker implements: %s", strings.Join(unimplemented, ", ")))
-		fmt.Println("  Every result for these is SKIP, which in the grid above reads the same as a")
-		fmt.Println("  healthy run — nothing about them was actually compared.")
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, warnColor.Sprintf("No worker implements: %s", strings.Join(unimplemented, ", ")))
+		fmt.Fprintln(&b, "  Every result for these is SKIP, which in the grid above reads the same as a")
+		fmt.Fprintln(&b, "  healthy run — nothing about them was actually compared.")
 	}
 
-	var pass, fail, xfail, xpass, skip, gap, warn int
+	counts := map[Status]int{}
 	for _, byLang := range r.Results {
 		for _, byOperation := range byLang {
 			for _, res := range byOperation {
-				switch res.Status {
-				case StatusPass:
-					pass++
-				case StatusFail, StatusError:
-					fail++
-				case StatusXFail:
-					xfail++
-				case StatusXPass:
-					xpass++
-				case StatusSkip:
-					skip++
-				case StatusGap:
-					gap++
-				case StatusWarn:
-					warn++
-				}
+				counts[res.Status]++
 			}
 		}
 	}
+	fail := counts[StatusFail] + counts[StatusError]
 	exitStr := "(exit code 0)"
 	if fail > 0 {
 		exitStr = "(exit code 1)"
 	}
-
-	fmt.Printf("%v  %v  %v  %v  %v  %v  %v  %s\n",
+	fmt.Fprintf(&b, "%v  %v  %v  %v  %v  %v  %v  %s\n",
 		failColor.Sprintf("FAIL: %d", fail),
-		xfailColor.Sprintf("XFAIL: %d", xfail),
-		xpassColor.Sprintf("XPASS: %d", xpass),
-		skipColor.Sprintf("SKIPPED: %d", skip),
-		gapColor.Sprintf("GAP: %d", gap),
-		warnColor.Sprintf("WARN: %d", warn),
-		passColor.Sprintf("PASSED: %d", pass),
+		xfailColor.Sprintf("XFAIL: %d", counts[StatusXFail]),
+		xpassColor.Sprintf("XPASS: %d", counts[StatusXPass]),
+		skipColor.Sprintf("SKIPPED: %d", counts[StatusSkip]),
+		gapColor.Sprintf("GAP: %d", counts[StatusGap]),
+		warnColor.Sprintf("WARN: %d", counts[StatusWarn]),
+		passColor.Sprintf("PASSED: %d", counts[StatusPass]),
 		exitStr,
 	)
-	return nil
+	_, err = io.WriteString(w, b.String())
+	return err
+}
+
+func printHeading(w *strings.Builder, c *color.Color, heading string) {
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, c.Sprint(heading))
+	fmt.Fprintln(w, strings.Repeat("-", sectionRuleWidth))
+}
+
+func printResults(w *strings.Builder, c *color.Color, heading string, results []Result) {
+	if len(results) == 0 {
+		return
+	}
+	printHeading(w, c, heading)
+	for _, res := range results {
+		fmt.Fprintf(w, "[%s / %s / %s]\n", res.TestID, res.Language, res.Operation)
+		if res.Detail != "" {
+			fmt.Fprint(w, cmp.ColorizeDiff("  "+res.Detail, c.Sprint("-"), c.Sprint("+")))
+		}
+		fmt.Fprintln(w)
+	}
 }
 
 // gapLines lists each declared gap once per language, type and reason, in
@@ -381,17 +359,17 @@ func (r *Report) rounds(testID string) []string {
 	return roundsOf(present)
 }
 
-func (r *Report) printJSON() error {
+func (r *Report) printJSON(w io.Writer) error {
 	records, err := r.Records()
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(records)
 }
 
-func (r *Report) printJUnit() error {
+func (r *Report) printJUnit(w io.Writer) error {
 	suites := junitSuites{}
 	for _, lang := range r.Languages {
 		suite := junitSuite{Name: lang}
@@ -424,6 +402,6 @@ func (r *Report) printJUnit() error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(xml.Header + string(out))
-	return nil
+	_, err = fmt.Fprintln(w, xml.Header+string(out))
+	return err
 }
