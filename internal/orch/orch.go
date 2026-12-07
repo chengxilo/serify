@@ -32,18 +32,7 @@ import (
 type Options struct {
 	FullMatrix bool
 	TimeoutSec int
-	KnownFails map[string]map[string]string // lang → testID → reason
-	// Gaps is each language's declared coverage gaps. Run consults only the
-	// case gaps, which it does not send; CheckGaps settles the rest afterwards.
-	Gaps  map[string]conf.Gaps
-	Audit bool
-	// Oracle is the comparison strategy for the format currently under test
-	// (conf.OracleBytes or conf.OracleSemantic). RunSuite sets it per format
-	// before calling Run.
-	Oracle string
-	// OneWay is whether that format's output cannot be read back (a hash):
-	// RunSuite sets it per format too, and its cases are only serialized.
-	OneWay bool
+	Audit      bool
 	// Malformed is the most byte strings one change away from the reference's
 	// encodings that each (type, format) is probed with; none when 0. Seed picks
 	// them, and Notes, when set, is told what each (type, format) came to.
@@ -55,16 +44,16 @@ type Options struct {
 // RunSuite tests every type in the set against the workers, across each of the
 // type's serialization formats. For each (type, format) it binds the workers to
 // that schema and format, then runs that type's cases (ids namespaced as
-// "type/format/case") via Run. Workers that cannot bind a (type, format)
-// combination are marked SKIP for it.
+// "type/format/case"). Workers that cannot bind a (type, format) combination
+// are marked SKIP for it.
 func RunSuite(
 	ctx context.Context,
-	set *conf.CasesSet,
+	set *conf.Suite,
 	workers map[string]*worker.Worker,
 	rep *report.Report,
 	opts Options,
 ) error {
-	if err := CheckDomains(set, workers, opts.Gaps); err != nil {
+	if err := CheckDomains(set, workers); err != nil {
 		return err
 	}
 	var firstErr error
@@ -73,15 +62,9 @@ func RunSuite(
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			fmtOpts := opts
-			fmtOpts.Oracle = ty.Oracles[format]
-			fmtOpts.OneWay = ty.OneWay[format]
-			if ty.Faults[format] {
-				fmtOpts.Malformed = 0
-			}
 			// The error is already recorded as ERROR rows, so the other
 			// (type, format) pairs still run.
-			if err := runTypeFormat(ctx, set, ty, format, workers, rep, fmtOpts); err != nil && firstErr == nil {
+			if err := runTypeFormat(ctx, set, ty, format, workers, rep, opts); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -92,8 +75,8 @@ func RunSuite(
 // runTypeFormat binds all workers to one (type, format) and runs its cases.
 func runTypeFormat(
 	ctx context.Context,
-	set *conf.CasesSet,
-	ty *conf.CasesFile,
+	set *conf.Suite,
+	ty *conf.TypeTest,
 	format string,
 	workers map[string]*worker.Worker,
 	rep *report.Report,
@@ -124,20 +107,19 @@ func runTypeFormat(
 	if sub[set.ReferenceLanguage] == nil {
 		for lang := range workers {
 			if _, ok := sub[lang]; ok {
-				markType(rep, lang, ty, format, report.StatusSkip, SkipRefUnsupported)
+				for _, tc := range namespacedCases(ty, format) {
+					addCascadeSkips(rep, tc, ty.OneWay[format], lang, skipRefUnsupported)
+				}
 			}
 		}
 		return nil
 	}
 
-	cf := &conf.CasesFile{
-		Name:              ty.Name,
-		Formats:           []string{format},
-		ReferenceLanguage: set.ReferenceLanguage,
-		Root:              ty.Root,
-		Cases:             namespacedCases(ty, format),
+	r, err := newRunner(set, ty, format, sub, rep, opts)
+	if err != nil {
+		return err
 	}
-	if err := Run(ctx, cf, sub, rep, opts); err != nil {
+	if err := r.run(ctx, namespacedCases(ty, format)); err != nil {
 		return fmt.Errorf("type %s (%s): %w", ty.Name, format, err)
 	}
 	return nil
@@ -145,7 +127,7 @@ func runTypeFormat(
 
 // namespacedCases returns the cases that run in format, each id prefixed with
 // the type and format for global uniqueness.
-func namespacedCases(ty *conf.CasesFile, format string) []conf.TestCase {
+func namespacedCases(ty *conf.TypeTest, format string) []conf.TestCase {
 	var out []conf.TestCase
 	for _, tc := range ty.Cases {
 		if tc.RunsIn(format) {
@@ -158,7 +140,7 @@ func namespacedCases(ty *conf.CasesFile, format string) []conf.TestCase {
 
 // markType records one status for every round of every case of a (type,
 // format) for one language.
-func markType(rep *report.Report, lang string, ty *conf.CasesFile, format string, status report.Status, reason string) {
+func markType(rep *report.Report, lang string, ty *conf.TypeTest, format string, status report.Status, reason string) {
 	for _, tc := range namespacedCases(ty, format) {
 		addRounds(rep, tc, ty.OneWay[format], lang, status, reason)
 	}
@@ -183,103 +165,117 @@ func addRounds(rep *report.Report, tc conf.TestCase, oneWay bool, lang string, s
 	}
 }
 
-// Run executes all test rounds and populates rep.
-func Run(
-	ctx context.Context,
-	cases *conf.CasesFile,
-	workers map[string]*worker.Worker,
-	rep *report.Report,
-	opts Options,
-) error {
-	if opts.Oracle != conf.OracleBytes && opts.Oracle != conf.OracleSemantic {
-		return fmt.Errorf("unknown oracle %q (oracles: %s, %s)", opts.Oracle, conf.OracleBytes, conf.OracleSemantic)
+func addCascadeSkips(rep *report.Report, tc conf.TestCase, oneWay bool, lang, detail string) {
+	for _, op := range rounds(tc, oneWay) {
+		rep.Add(report.Result{TestID: tc.Name, Language: lang, Operation: op, Status: report.StatusSkip,
+			Detail: detail, Cascade: true})
 	}
-	r := &runner{
-		workers: workers,
-		rep:     rep,
-		opts:    opts,
-		refLang: cases.ReferenceLanguage,
-	}
-	r.root = cases.Root
-	r.record = cases.Root.Base == kind.Struct
-	r.fieldNames = make([]string, len(cases.Root.Fields))
-	r.floatFields = make(map[string]bool)
-	for i, f := range cases.Root.Fields {
-		r.fieldNames[i] = f.Name
-		if f.Type.Base == kind.Float32 || f.Type.Base == kind.Float64 {
-			r.floatFields[f.Name] = true
-		}
-	}
-	allLangs := OrderedLangs(workers, r.refLang)
+}
 
+// runner runs the cases of one (type, format) on the workers bound to it.
+type runner struct {
+	workers    map[string]*worker.Worker
+	rep        *report.Report
+	opts       Options
+	refLang    string
+	knownFails map[string]map[string]string
+	gaps       map[string]conf.Gaps
+	typeName   string
+	format     string
+	root       conf.FieldType
+	oracle     string
+	// oneWay is whether the format's output cannot be read back (a hash): its
+	// cases are only serialized, and it is never probed.
+	oneWay bool
+	// bases are the bytes every worker decoded for each case, kept when
+	// Options.Malformed asks for probes of them.
+	bases []mutate.Base
+}
+
+func newRunner(
+	set *conf.Suite, ty *conf.TypeTest, format string,
+	workers map[string]*worker.Worker, rep *report.Report, opts Options,
+) (*runner, error) {
+	oracle := ty.Oracles[format]
+	if oracle != conf.OracleBytes && oracle != conf.OracleSemantic {
+		return nil, fmt.Errorf("%s/%s: unknown oracle %q (oracles: %s, %s)",
+			ty.Name, format, oracle, conf.OracleBytes, conf.OracleSemantic)
+	}
+	if ty.Faults[format] || ty.OneWay[format] {
+		opts.Malformed = 0
+	}
+	return &runner{
+		workers:    workers,
+		rep:        rep,
+		opts:       opts,
+		refLang:    set.ReferenceLanguage,
+		knownFails: set.KnownFails,
+		gaps:       set.Gaps,
+		typeName:   ty.Name,
+		format:     format,
+		root:       ty.Root,
+		oracle:     oracle,
+		oneWay:     ty.OneWay[format],
+	}, nil
+}
+
+// run executes every round of cases, then the probes Options.Malformed asks
+// for.
+func (r *runner) run(ctx context.Context, cases []conf.TestCase) error {
+	allLangs := OrderedLangs(r.workers, r.refLang)
 	var firstErr error
-	for _, tc := range cases.Cases {
-		langs := withoutCaseGaps(rep, tc, opts.OneWay, allLangs, opts.Gaps)
-		_, format, _ := conf.ParseTestID(tc.Name)
+	for _, tc := range cases {
+		langs := r.withoutCaseGaps(tc, allLangs)
 		if tc.Rejecting() {
 			c := &caseRun{runner: r, testID: tc.Name, langs: langs, source: tc.Source}
-			if err := c.reject(ctx, tc.Rejects[format]); err != nil {
+			if err := c.reject(ctx, tc.Rejects[r.format]); err != nil {
 				return err
 			}
 			continue
 		}
-		encoded, err := encodeCase(tc, cases.Root)
+		encoded, err := encodeCase(tc, r.root)
 		if err != nil {
 			err = fmt.Errorf("test case %s: %w", tc.Name, err)
 			if firstErr == nil {
 				firstErr = err
 			}
 			for _, lang := range langs {
-				addRounds(rep, tc, opts.OneWay, lang, report.StatusError, err.Error())
+				addRounds(r.rep, tc, r.oneWay, lang, report.StatusError, err.Error())
 			}
 			continue
 		}
-		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs, want: tc.Expects[format],
+		c := &caseRun{runner: r, testID: tc.Name, encoded: encoded, langs: langs, want: tc.Expects[r.format],
 			source: tc.Source}
 		if err := c.run(ctx); err != nil {
 			return err
 		}
 	}
-	if opts.Malformed > 0 && !opts.OneWay {
-		if len(cases.Formats) != 1 {
-			return fmt.Errorf("probing %s needs the one format its cases run in, got %v", cases.Name, cases.Formats)
-		}
-		if err := r.probe(ctx, cases.Name, cases.Formats[0], allLangs); err != nil {
+	if r.opts.Malformed > 0 {
+		if err := r.probe(ctx, allLangs); err != nil {
 			return err
 		}
 	}
 	return firstErr
 }
 
-// runner holds what every case of one (type, format) shares.
-type runner struct {
-	workers map[string]*worker.Worker
-	rep     *report.Report
-	opts    Options
-	refLang string
-	// record is whether the type under test is a record, compared field by
-	// field. fieldNames orders that comparison. floatFields carry their value as
-	// IEEE-754 hex on the wire, where DataDiff treats any two NaN encodings as
-	// equal (see cmp.DataDiff).
-	root        conf.FieldType
-	record      bool
-	fieldNames  []string
-	floatFields map[string]bool
-	// bases are the bytes every worker decoded for each case, kept when
-	// Options.Malformed asks for probes of them.
-	bases []mutate.Base
+func (r *runner) known(lang, testID string) (string, bool) {
+	return knownFailure(r.knownFails, lang, testID)
 }
 
 func (r *runner) dataDiff(expected, got any) string {
 	expected, got = canonical(expected, r.root), canonical(got, r.root)
-	if !r.record {
+	if r.root.Base != kind.Struct {
 		return cmp.ValueDiff(expected, got)
 	}
 	fields, ok := got.(map[string]any)
 	if !ok {
 		return fmt.Sprintf("  expected a record, got %v", got)
 	}
-	return cmp.DataDiff(expected.(map[string]any), fields, r.fieldNames, r.floatFields)
+	names := make([]string, len(r.root.Fields))
+	for i, f := range r.root.Fields {
+		names[i] = f.Name
+	}
+	return cmp.DataDiff(expected.(map[string]any), fields, names)
 }
 
 // caseRun is one case's rounds across the languages that run it.
@@ -300,7 +296,7 @@ type caseRun struct {
 // judgesReference reports whether the reference's serialize output is judged
 // against something, rather than passing whenever it answers OK.
 func (c *caseRun) judgesReference() bool {
-	return c.want != nil && c.opts.Oracle == conf.OracleBytes
+	return c.want != nil && c.oracle == conf.OracleBytes
 }
 
 func (c *caseRun) add(lang, op string, status report.Status, detail string) {
@@ -316,13 +312,20 @@ func (c *caseRun) add(lang, op string, status report.Status, detail string) {
 	c.rep.Add(report.Result{TestID: c.testID, Language: lang, Operation: op, Status: status, Detail: detail})
 }
 
+// addCascadeSkip records a skip that follows from a failure of the reference's,
+// which is reported already.
+func (c *caseRun) addCascadeSkip(lang, op, detail string) {
+	c.rep.Add(report.Result{TestID: c.testID, Language: lang, Operation: op, Status: report.StatusSkip,
+		Detail: detail, Cascade: true})
+}
+
 func (c *caseRun) run(ctx context.Context) error {
 	hexes, err := c.serialize(ctx)
 	if err != nil {
 		return err
 	}
 	c.judgeSerialized(ctx, hexes)
-	if c.opts.OneWay {
+	if c.oneWay {
 		return nil
 	}
 	input, ok := hexes[c.refLang]
@@ -375,7 +378,7 @@ func (c *caseRun) serialize(ctx context.Context) (map[string]string, error) {
 					return nil
 				}
 			}
-			status, detail := resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
+			status, detail := resolveResult(lang, c.testID, resp, err, c.knownFails)
 			c.add(lang, report.OpSerialize, status, detail)
 			return nil
 		})
@@ -402,13 +405,13 @@ func (c *caseRun) judgeSerialized(ctx context.Context, hexes map[string]string) 
 			continue
 		}
 		var diff string
-		switch c.opts.Oracle {
+		switch c.oracle {
 		case conf.OracleSemantic:
 			diff = c.semanticSerializeDiff(ctx, lang, hex)
 		case conf.OracleBytes:
 			diff = cmp.HexDiff(refHex, hex)
 		}
-		reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
+		reason, known := c.known(lang, c.testID)
 		status, detail := verdict(diff, reason, known)
 		c.add(lang, report.OpSerialize, status, detail)
 	}
@@ -441,7 +444,7 @@ func (c *caseRun) judgeAgainstCaseBytes(hexes map[string]string) {
 				diff = fmt.Sprintf("all %d workers that serialized produce these bytes, which differ from the case bytes: check the case bytes first\n%s", len(hexes), diff)
 			}
 		}
-		reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
+		reason, known := c.known(lang, c.testID)
 		status, detail := verdict(diff, reason, known)
 		c.add(lang, report.OpSerialize, status, detail)
 	}
@@ -488,7 +491,7 @@ func (c *caseRun) semanticSerializeDiff(ctx context.Context, srcLang, srcHex str
 
 func (c *caseRun) skipDeserialize() {
 	for _, lang := range c.langs {
-		c.add(lang, report.OpDeserialize, report.StatusSkip, SkipRefSerializeFailed)
+		c.addCascadeSkip(lang, report.OpDeserialize, skipRefSerializeFailed)
 	}
 }
 
@@ -521,10 +524,10 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 // answered OK an XPASS before anything was compared.
 func (c *caseRun) judgeDecoded(lang string, resp *proto.Response, err error) (report.Status, string) {
 	if err == nil && resp.Status == proto.StatusOK {
-		reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
+		reason, known := c.known(lang, c.testID)
 		return verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
 	}
-	return resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
+	return resolveResult(lang, c.testID, resp, err, c.knownFails)
 }
 
 // reject has every worker decode bytes that every decoder must reject. The
@@ -557,7 +560,7 @@ func (c *caseRun) reject(ctx context.Context, bad *idl.CaseBytes) error {
 // PASS keeps it, so the report shows each decoder's reason. Exiting or hanging
 // instead of answering fails like accepting them does.
 func (c *caseRun) refusal(lang string, resp *proto.Response, err error, what string) (report.Status, string) {
-	reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
+	reason, known := c.known(lang, c.testID)
 	switch {
 	case errors.Is(err, worker.ErrExited):
 		return verdict(fmt.Sprintf("exited instead of rejecting %s: "+
@@ -592,7 +595,7 @@ func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
 			pair := fmt.Sprintf("%s→%s", srcLang, dstLang)
 			srcHex, ok := hexes[srcLang]
 			if !ok {
-				c.add(pair, report.OpMatrix, report.StatusSkip, "source serialize failed")
+				c.addCascadeSkip(pair, report.OpMatrix, skipSourceFailed)
 				continue
 			}
 			g.Go(func() error {
@@ -648,16 +651,16 @@ func (c *caseRun) warn(lang, op, detail string) {
 // withoutCaseGaps records GAP for every language that declared this case a gap
 // and returns the languages that run it. The reference can declare no gaps
 // (conf.CheckReference), so it is always among them.
-func withoutCaseGaps(rep *report.Report, tc conf.TestCase, oneWay bool, langs []string, gaps map[string]conf.Gaps) []string {
+func (r *runner) withoutCaseGaps(tc conf.TestCase, langs []string) []string {
 	typeName, _, caseName := conf.ParseTestID(tc.Name)
 	active := make([]string, 0, len(langs))
 	for _, lang := range langs {
-		reason, ok := gaps[lang].CaseReason(typeName, caseName)
+		reason, ok := r.gaps[lang].CaseReason(typeName, caseName)
 		if !ok {
 			active = append(active, lang)
 			continue
 		}
-		addRounds(rep, tc, oneWay, lang, report.StatusGap, reason)
+		addRounds(r.rep, tc, r.oneWay, lang, report.StatusGap, reason)
 	}
 	return active
 }

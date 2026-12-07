@@ -57,7 +57,7 @@ test Point {
 }
 `
 
-func loadSuite(t *testing.T, src string) *conf.CasesSet {
+func loadSuite(t *testing.T, src string) *conf.Suite {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "suite")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -131,7 +131,7 @@ func TestAddRandom_Repeatable(t *testing.T) {
 
 	o.Seed = 9
 	set := loadSuite(t, everyKind)
-	set.Types = []*conf.CasesFile{set.Type("Point")}
+	set.Types = []*conf.TypeTest{set.Type("Point")}
 	_, err := AddRandom(set, o)
 	require.NoError(t, err)
 	var points strings.Builder
@@ -171,7 +171,7 @@ func TestAddRandom_Domains(t *testing.T) {
 	assert.Regexp(t, `f16: (nan|inf|-inf),`, out, "a scalar outside every domain keeps its specials")
 }
 
-func addErr(set *conf.CasesSet, o Options) error {
+func addErr(set *conf.Suite, o Options) error {
 	_, err := AddRandom(set, o)
 	return err
 }

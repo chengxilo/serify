@@ -18,11 +18,11 @@ import (
 // library reported in ping, before any case runs. A value a library cannot hold
 // stops the run unless the suite declares its case a gap for that language;
 // a case gap whose values the library can hold stops it too, as a stale entry.
-func CheckDomains(set *conf.CasesSet, workers map[string]*worker.Worker, gaps map[string]conf.Gaps) error {
+func CheckDomains(set *conf.Suite, workers map[string]*worker.Worker) error {
 	var problems []string
 	unheld := map[string][]string{} // lang → the cases it cannot hold, as gap entries name them
 	for _, lang := range slices.Sorted(maps.Keys(workers)) {
-		w, g := workers[lang], gaps[lang]
+		w, g := workers[lang], set.Gaps[lang]
 		for _, ty := range set.Types {
 			if _, gapped := g.Types[ty.Name]; gapped {
 				continue

@@ -8,11 +8,9 @@ package cmp
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -40,20 +38,10 @@ func HexDiff(expected, got string) string {
 // DataDiff compares two decoded data maps field by field, in fieldOrder, and
 // reports any field of got that expected lacks. It returns a description of the
 // differences, or "" if there are none.
-//
-// Fields named in floatFields hold a float32/float64 value in its IEEE-754
-// little-endian wire hex. For those, two values that both decode to NaN compare
-// equal — the bit pattern is not significant under a semantic comparison. Pass
-// nil to compare every field verbatim.
-func DataDiff(expected, got map[string]any, fieldOrder []string, floatFields map[string]bool) string {
+func DataDiff(expected, got map[string]any, fieldOrder []string) string {
 	var diffs []string
 	for _, k := range fieldOrder {
-		ev := expected[k]
-		gv := got[k]
-		if floatFields[k] && bothNaNHex(ev, gv) {
-			continue
-		}
-		if diff := valueDiff(ev, gv); diff != "" {
+		if diff := valueDiff(expected[k], got[k]); diff != "" {
 			diffs = append(diffs, fmt.Sprintf("  field %q:\n%s", k, diff))
 		}
 	}
@@ -81,31 +69,6 @@ func valueDiff(expected, got any) string {
 		return ""
 	}
 	return cmp.Diff(expected, got)
-}
-
-// bothNaNHex reports whether a and b are both float32/float64 wire hex strings
-// (4 or 8 bytes, little-endian) that decode to NaN.
-func bothNaNHex(a, b any) bool {
-	return isNaNHex(a) && isNaNHex(b)
-}
-
-func isNaNHex(v any) bool {
-	s, ok := v.(string)
-	if !ok {
-		return false
-	}
-	raw, err := hex.DecodeString(s)
-	if err != nil {
-		return false
-	}
-	switch len(raw) {
-	case 4:
-		return math.IsNaN(float64(math.Float32frombits(binary.LittleEndian.Uint32(raw))))
-	case 8:
-		return math.IsNaN(math.Float64frombits(binary.LittleEndian.Uint64(raw)))
-	default:
-		return false
-	}
 }
 
 const (

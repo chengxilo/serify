@@ -128,8 +128,6 @@ public sealed record Variant(string Tag, object? Value = null);
 /// </summary>
 public sealed record Some(object? Value);
 
-// Schema
-
 public sealed class SchemaField
 {
     public string Name   { get; }
@@ -349,8 +347,6 @@ internal sealed class ModelTypeEntry<M> : TypeEntry where M : class
             hook);
     }
 }
-
-// Worker - protocol runner
 
 public static class Worker
 {
@@ -1375,8 +1371,6 @@ public static class Worker
         return stream;
     }
 }
-
-// --- Model attributes --------------------------------------------------------
 
 /// <summary>Marks a class as a Serify model, enabling ToFieldMap / FromFieldMap.</summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]

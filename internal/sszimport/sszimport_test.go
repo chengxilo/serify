@@ -169,7 +169,7 @@ func TestImport(t *testing.T) {
 	set, err := conf.LoadSuite(out)
 	require.NoError(t, err)
 	require.Len(t, set.Types, 2)
-	byName := map[string]*conf.CasesFile{}
+	byName := map[string]*conf.TypeTest{}
 	for _, ty := range set.Types {
 		byName[ty.TypeName] = ty
 	}

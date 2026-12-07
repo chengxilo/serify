@@ -150,13 +150,13 @@ func TestProbe_KnownFailureOfTheKind(t *testing.T) {
 	set := testCasesSet()
 	langs := OrderedLangs(workers, "ref")
 	rep := newTestReport(set, langs)
-	known := map[string]map[string]string{
+	set.KnownFails = map[string]map[string]string{
 		"strict":  {"thing/binary/malformed": "was lenient once"},
 		"lenient": {"thing/binary/malformed": "accepts anything"},
 	}
 	require.NoError(t, RunSuite(context.Background(), set, workers, rep,
-		Options{TimeoutSec: 5, Malformed: 1000, Seed: 1, KnownFails: known}))
-	CheckKnownFailures(rep, known)
+		Options{TimeoutSec: 5, Malformed: 1000, Seed: 1}))
+	CheckKnownFailures(rep, set)
 
 	statuses := map[string]map[report.Status]int{}
 	for _, id := range probeIDs(t, rep) {

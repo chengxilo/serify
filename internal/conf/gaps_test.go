@@ -12,7 +12,7 @@ import (
 
 // gapsSuite is a two-case suite tested in two formats, with go as the
 // reference, plus the extra text given.
-func gapsSuite(t *testing.T, extra string) (*CasesSet, error) {
+func gapsSuite(t *testing.T, extra string) (*Suite, error) {
 	t.Helper()
 	return load(t, `
 type Reading = { v: float64 }
@@ -74,8 +74,8 @@ func TestGaps_Kind(t *testing.T) {
 	assert.Equal(t, "float64: no IEEE floats", r)
 	_, ok = set.Gaps["elixir"].KindReason([]string{"float64", "string"})
 	assert.False(t, ok, "every kind a bind names must be declared")
-	assert.NoError(t, CheckReference(&CasesSet{ReferenceLanguage: "go", Gaps: set.Gaps}))
-	assert.Error(t, CheckReference(&CasesSet{ReferenceLanguage: "elixir", Gaps: set.Gaps}),
+	assert.NoError(t, CheckReference(&Suite{ReferenceLanguage: "go", Gaps: set.Gaps}))
+	assert.Error(t, CheckReference(&Suite{ReferenceLanguage: "elixir", Gaps: set.Gaps}),
 		"the reference cannot declare a kind gap either")
 }
 

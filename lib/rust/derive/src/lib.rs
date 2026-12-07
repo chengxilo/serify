@@ -8,8 +8,6 @@ use syn::{
     parse_macro_input, Data, DeriveInput, Expr, Fields, GenericArgument, Lit, PathArguments, Type,
 };
 
-// Public entry point
-
 /// Derive `SerifyModel` for a struct, an enum, or a newtype.
 ///
 /// - **Struct with named fields** — a record. Each field is mapped to a schema
@@ -194,8 +192,6 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         }
     })
 }
-
-// Enum -> sum
 
 /// `Numeric` -> `numeric`, `PartitionId` -> `partition_id`, `MessagesKey` ->
 /// `messages_key`. Matches how the schema spells its variant tags.
@@ -470,8 +466,6 @@ fn variant_attrs(variant: &syn::Variant) -> syn::Result<VariantAttrs> {
     Ok(out)
 }
 
-// Attribute helpers
-
 /// `#[serify(transparent)]` / `#[serify(transparent, try_from = "Type::new")]`
 /// on a single-field tuple struct.
 struct TransparentAttrs {
@@ -622,8 +616,6 @@ fn field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
     }
     Ok(out)
 }
-
-// Type classification
 
 enum TypeKind {
     // u8 / u16 / u32 / u64 / i8 / i16 / i32 / i64 / f32 / f64 / bool
@@ -824,8 +816,6 @@ fn path_is_ident(ty: &Type, ident: &str) -> bool {
         false
     }
 }
-
-// Code generation
 
 /// Returns `(from_expr, to_stmt)` for one field. `receiver` is the value the
 /// to_field_map side reads from — `self` normally, `v` in remote mode.

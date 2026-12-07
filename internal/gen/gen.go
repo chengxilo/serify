@@ -43,7 +43,7 @@ type Random struct {
 // AddRandom adds o.Count random cases to every type in set. Each case keeps
 // its literal as its Source, decoded the way a case in a .serify file is, so
 // the value tested is the value a report shows.
-func AddRandom(set *conf.CasesSet, o Options) (*Random, error) {
+func AddRandom(set *conf.Suite, o Options) (*Random, error) {
 	if o.Count < 1 {
 		return nil, fmt.Errorf("count must be at least 1, got %d", o.Count)
 	}
@@ -76,7 +76,7 @@ type errDraw struct{ err error }
 
 func (e errDraw) Error() string { return e.err.Error() }
 
-func (r *Random) draw(ty *conf.CasesFile, name string, src *source) (conf.TestCase, error) {
+func (r *Random) draw(ty *conf.TypeTest, name string, src *source) (conf.TestCase, error) {
 	g := &generator{schema: r.schema, rand: src, maxLen: r.o.MaxLen, domains: r.o.Domains}
 	lit, err := g.value(&idl.Type{Kind: idl.Named, Name: ty.TypeName}, nil, 0)
 	if err != nil {

@@ -13,20 +13,14 @@ import (
 	"github.com/chengxilo/serify/internal/report"
 )
 
-// Cascade skips: recorded when the *reference* could not produce bytes, so every
-// worker's round is skipped as a consequence. These are fallout from a failure
-// that is already reported elsewhere, not a statement about a worker's coverage,
-// so the gaps files do not govern them.
+// Details of the cascade skips: recorded when the reference gave nothing to
+// judge a round by, so every worker's round is skipped as a consequence.
 const (
-	SkipRefSerializeFailed = "reference serialize failed"
-	SkipRefUnsupported     = "reference worker does not support this type/format"
+	skipRefSerializeFailed = "reference serialize failed"
+	skipRefUnsupported     = "reference worker does not support this type/format"
+	skipRefProbeFailed     = "the reference gave no verdict on these bytes"
+	skipSourceFailed       = "source serialize failed"
 )
-
-func isCascadeSkip(res report.Result) bool {
-	return res.Detail == SkipRefSerializeFailed || res.Detail == SkipRefUnsupported ||
-		res.Detail == SkipRefProbeFailed ||
-		res.Operation == report.OpMatrix
-}
 
 // CheckGaps holds every worker's skips to what its gaps file declares.
 //
@@ -40,7 +34,8 @@ func isCascadeSkip(res report.Result) bool {
 //
 // A language with no gaps file is expected to cover everything. Case gaps never
 // reach this check: Run does not send those cases at all.
-func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps) {
+func CheckGaps(rep *report.Report, set *conf.Suite) {
+	gaps := set.Gaps
 	faults := map[string]bool{} // "type/format"
 	for _, ty := range set.Types {
 		for f := range ty.Faults {
@@ -61,7 +56,7 @@ func CheckGaps(rep *report.Report, set *conf.CasesSet, gaps map[string]conf.Gaps
 		typeName, format, _ := conf.ParseTestID(testID)
 		for lang, byOp := range byLang {
 			for op, res := range byOp {
-				if res.Status != report.StatusSkip || isCascadeSkip(res) {
+				if res.Status != report.StatusSkip || res.Cascade || res.Operation == report.OpMatrix {
 					continue
 				}
 				g := gaps[lang]
@@ -170,7 +165,8 @@ func undeclaredSkip(res report.Result, g conf.Gaps, typeName, format, op, lang s
 // generated case, which caseRun.add leaves out of the per-case verdicts: when
 // the run generated cases of that kind and the language failed none of them as
 // expected, the declaration is an XPASS, once.
-func CheckKnownFailures(rep *report.Report, known map[string]map[string]string) {
+func CheckKnownFailures(rep *report.Report, set *conf.Suite) {
+	known := set.KnownFails
 	for _, lang := range rep.Languages {
 		var declared []string
 		for id := range known[lang] {

@@ -70,7 +70,7 @@ func (g Gaps) CaseReason(typeName, caseName string) (string, bool) {
 // gapsOf collects each language's `gaps` block, keyed as test ids are: the
 // tested type's wire name, then the format or case. A kind entry must name a
 // kind one of types holds.
-func gapsOf(s *idl.Schema, types []*CasesFile) (map[string]Gaps, error) {
+func gapsOf(s *idl.Schema, types []*TypeTest) (map[string]Gaps, error) {
 	var held []string
 	for _, ty := range types {
 		held = append(held, KindsIn(ty.Root)...)
@@ -138,7 +138,7 @@ func knownFailuresOf(s *idl.Schema) (map[string]map[string]string, error) {
 // CheckReference rejects gaps declared for the reference language: every other
 // worker is compared against it, so it must cover every case. It runs once the
 // reference is settled, after --ref.
-func CheckReference(set *CasesSet) error {
+func CheckReference(set *Suite) error {
 	if g, ok := set.Gaps[set.ReferenceLanguage]; ok && !g.empty() {
 		return fmt.Errorf("gaps %s: %s is the reference language and must cover every case, "+
 			"since every other worker is compared against it", set.ReferenceLanguage, set.ReferenceLanguage)

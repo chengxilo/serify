@@ -234,8 +234,6 @@ class Worker
         fclose($runner);
     }
 
-    // ── Schema parsing ────────────────────────────────────────────────────
-
     private static function parseSchemaFields(array $arr): array
     {
         $result = [];
@@ -358,8 +356,6 @@ class Worker
         throw new \RuntimeException("unknown variant \"$tag\"");
     }
 
-    // ── 16-bit floats ────────────────────────────────────────────────────
-    //
     // A float16 is rounded by hand, the way the Go and Rust libraries do it; a
     // bfloat16 is a float32's top 16 bits.
 
@@ -432,8 +428,6 @@ class Worker
         $half = 1 << ($s - 1);
         return $rem > $half || ($rem === $half && ($q & 1) === 1) ? $q + 1 : $q;
     }
-
-    // ── Decode ────────────────────────────────────────────────────────────
 
     /**
      * The one-key object a sum, an option or an enum travels as.
@@ -708,8 +702,6 @@ class Worker
         }
     }
 
-    // ── Encode ────────────────────────────────────────────────────────────
-
     public static function encodeFieldMap(FieldMap $fm, array $schema): array
     {
         $out = [];
@@ -837,8 +829,6 @@ class Worker
         }
     }
 
-    // ── Map helpers ───────────────────────────────────────────────────────
-
     /** The schemas of an entry's key and value, named "k" and "v". */
     private static function entrySchemas(array $sf): array
     {
@@ -924,8 +914,6 @@ class Worker
         return (object) $out;
     }
 
-    // ── Audit helpers ─────────────────────────────────────────────────────
-    //
     // The methods below are low-level audit helpers used only by the run loop
     // (below) when --audit is passed. A worker driven by the serify runner
     // never calls them directly: register serialize/deserialize in a suite and
@@ -1043,8 +1031,6 @@ class Worker
 
         return array_values(array_unique($aliased));
     }
-
-    // ── Emit ──────────────────────────────────────────────────────────────
 
     private const ADDR_ENV = 'SERIFY_ADDR';
     private const TOKEN_ENV = 'SERIFY_TOKEN';

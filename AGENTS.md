@@ -86,5 +86,5 @@ dotnet run --project lib/csharp/test -- lib/vectors/vectors.json
 
 - Library tests add no dependencies, so C# and Java have no test framework; Java's entry point is `VectorsCheck`, not `*Test`, so surefire skips it.
 - Pre-commit hook: `git config core.hooksPath .githooks` (addlicense + golangci-lint).
-- On Windows the builder rewrites `worker`→`worker.exe` and `python`→`py`; keep `worker.yaml` commands in unix form.
+- On Windows `worker.Start` runs `worker.exe` when the run command names a bare `worker` that does not exist; keep `worker.yaml` commands in unix form.
 - **Releases:** a `v*` tag runs `.github/workflows/release.yml`. The version lives in eight manifests nothing syncs (`scripts/check-versions.sh` gates it), and `serify-derive` must publish before `serify`.

@@ -5,7 +5,6 @@ package builder
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,21 +14,20 @@ import (
 type marker struct {
 	pattern  string
 	language string
-	isGlob   bool
 }
 
 var markers = []marker{
-	{"go.mod", lang.Go, false},
-	{"Cargo.toml", lang.Rust, false},
-	{"pom.xml", lang.Java, false},
-	{"mix.exs", lang.Elixir, false},
-	{"*.csproj", lang.CSharp, true},
-	{"package.json", lang.Node, false},
-	{"composer.json", lang.PHP, false},
-	{"*.py", lang.Python, true},
-	{"*.cpp", lang.Cpp, true},
-	{"*.php", lang.PHP, true},
-	{"*.go", lang.Go, true},
+	{"go.mod", lang.Go},
+	{"Cargo.toml", lang.Rust},
+	{"pom.xml", lang.Java},
+	{"mix.exs", lang.Elixir},
+	{"*.csproj", lang.CSharp},
+	{"package.json", lang.Node},
+	{"composer.json", lang.PHP},
+	{"*.py", lang.Python},
+	{"*.cpp", lang.Cpp},
+	{"*.php", lang.PHP},
+	{"*.go", lang.Go},
 }
 
 // DetectLanguage identifies the programming language of a worker directory
@@ -39,19 +37,11 @@ func DetectLanguage(dir string) (string, error) {
 	seen := make(map[string]bool)
 
 	for _, m := range markers {
-		var exists bool
-		if m.isGlob {
-			matches, err := filepath.Glob(filepath.Join(dir, m.pattern))
-			if err != nil {
-				return "", fmt.Errorf("glob %s in %s: %w", m.pattern, dir, err)
-			}
-			exists = len(matches) > 0
-		} else {
-			_, err := os.Stat(filepath.Join(dir, m.pattern))
-			exists = err == nil
+		matches, err := filepath.Glob(filepath.Join(dir, m.pattern))
+		if err != nil {
+			return "", fmt.Errorf("glob %s in %s: %w", m.pattern, dir, err)
 		}
-
-		if exists && !seen[m.language] {
+		if len(matches) > 0 && !seen[m.language] {
 			seen[m.language] = true
 			found = append(found, m.language)
 		}

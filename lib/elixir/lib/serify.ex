@@ -61,8 +61,6 @@ defmodule WorkerLib do
     defstruct [:model, formats: %{}]
   end
 
-  # run/2
-
   @doc """
   Single-type worker: handles whatever type/format the runner asks for.
   """
@@ -254,8 +252,6 @@ defmodule WorkerLib do
   # could alias it.
   defp detect_zero_copy(_fm, _buf), do: []
 
-  # --- protocol handlers ----------------------------------------------------
-
   defp handle(%{"op" => "serialize", "id" => id, "data" => data}, schema, ser, _deser, audit_enabled) do
     result =
       try do
@@ -365,8 +361,6 @@ defmodule WorkerLib do
     {schema, audit_enabled}
   end
 
-  # Schema parsing
-
   @doc false
   def parse_schema_fields(raw_fields) do
     Enum.map(raw_fields, fn f -> parse_schema_node(f, f["name"]) end)
@@ -454,8 +448,6 @@ defmodule WorkerLib do
       sv  -> sv
     end
   end
-
-  # Decode
 
   # The one-key object a sum, an option or an enum travels as.
   defp single_tag(v) when is_map(v) and map_size(v) == 1, do: v |> Map.to_list() |> hd()
@@ -666,8 +658,6 @@ defmodule WorkerLib do
     Bitwise.bsr(bits + 0x7FFF + Bitwise.band(Bitwise.bsr(bits, 16), 1), 16) |> Bitwise.band(0xFFFF)
   end
 
-  # Encode
-
   def encode_field_map(fm, schema) do
     Enum.reduce(schema, %{}, fn sf, acc ->
       case Map.fetch(fm, sf.name) do
@@ -737,15 +727,11 @@ defmodule WorkerLib do
   end
   defp encode_field(_sf, v), do: v
 
-  # Emit
-
   defp emit(obj) do
     :ok = :gen_tcp.send(Process.get(:serify_runner), [Jason.encode!(obj), "\n"])
   end
 
 end
-
-# ─── Serify.Model — compile-time schema macro ───────────────────────────
 
 defmodule WorkerLib.Serify.Model do
   @moduledoc """
@@ -820,8 +806,6 @@ defmodule WorkerLib.Serify.Model do
       end
     end
   end
-
-  # ── to_field_map helpers ──────────────────────────────────────────────
 
   defp to_clause(name, :u8, key, _opts),     do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))
   defp to_clause(name, :u16, key, _opts),    do: quote(do: fm = Map.put(fm, unquote(key), struct.unquote(name)))

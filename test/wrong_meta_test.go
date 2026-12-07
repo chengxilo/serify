@@ -27,7 +27,7 @@ import (
 	"github.com/chengxilo/serify/internal/report"
 )
 
-func loadWrongType(t *testing.T) *conf.CasesFile {
+func loadWrongType(t *testing.T) *conf.TypeTest {
 	t.Helper()
 	set, err := conf.LoadSuite(filepath.Join(testutil.RepoRoot(), "test", "cases", "wrong", "cases"))
 	require.NoError(t, err, "load the wrong suite")

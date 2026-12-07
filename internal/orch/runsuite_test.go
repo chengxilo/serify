@@ -73,10 +73,10 @@ func testRoot() conf.FieldType {
 	return conf.FieldType{Base: "struct", Fields: []conf.Field{{Name: "x", Type: conf.FieldType{Base: "uint32"}}}}
 }
 
-func testCasesSet() *conf.CasesSet {
-	return &conf.CasesSet{
+func testCasesSet() *conf.Suite {
+	return &conf.Suite{
 		ReferenceLanguage: "ref",
-		Types: []*conf.CasesFile{{
+		Types: []*conf.TypeTest{{
 			Name:    "thing",
 			Formats: []string{"binary"},
 			Oracles: map[string]string{"binary": conf.OracleBytes},
@@ -86,8 +86,8 @@ func testCasesSet() *conf.CasesSet {
 	}
 }
 
-func newTestReport(set *conf.CasesSet, langs []string) *report.Report {
-	return report.New(langs, set.TestIDs(), "table")
+func newTestReport(set *conf.Suite, langs []string) *report.Report {
+	return report.New(langs, set.TestIDs())
 }
 
 func TestRunSuite(t *testing.T) {
@@ -173,13 +173,9 @@ func TestRunSuite_MatrixKnownFailure(t *testing.T) {
 		"other": startStubWorker(t, "other", okWorker("aaaa", `{\"x\":2}`)),
 	}
 	set := testCasesSet()
+	set.KnownFails = map[string]map[string]string{"other": {"thing/binary/basic": "decodes x wrong"}}
 	rep := newTestReport(set, []string{"ref", "other"})
-	opts := Options{
-		TimeoutSec: 5,
-		FullMatrix: true,
-		KnownFails: map[string]map[string]string{"other": {"thing/binary/basic": "decodes x wrong"}},
-	}
-	require.NoError(t, RunSuite(context.Background(), set, workers, rep, opts))
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: 5, FullMatrix: true}))
 
 	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
 	for _, pair := range []string{"ref→other", "other→other"} {
@@ -205,7 +201,8 @@ func TestRunSuite_UnsupportedKind(t *testing.T) {
 		assert.Equal(t, []string{"uint32"}, got[op].Kinds)
 		assert.Contains(t, got[op].Detail, "does not implement uint32")
 	}
-	CheckGaps(rep, set, map[string]conf.Gaps{"other": {Kinds: map[string]string{"uint32": "no 32-bit integers"}}})
+	set.Gaps = map[string]conf.Gaps{"other": {Kinds: map[string]string{"uint32": "no 32-bit integers"}}}
+	CheckGaps(rep, set)
 	assert.Equal(t, report.StatusGap, rep.Results[conf.TestIDFmt("thing", "binary", "basic")]["other"][report.OpSerialize].Status)
 	assert.True(t, rep.Success())
 }
@@ -385,12 +382,11 @@ func TestRunSuite_RejectCase(t *testing.T) {
 				Pos: idl.Pos{File: "t.serify", Line: 3, Col: 5}, Format: "binary", Bytes: []byte{0x01},
 			}}}
 			set.Types[0].Cases = append([]conf.TestCase{truncated}, set.Types[0].Cases...)
-			opts := Options{TimeoutSec: cmp.Or(tc.timeout, 5)}
 			if tc.known {
-				opts.KnownFails = map[string]map[string]string{"other": {"thing/binary/truncated": "lenient"}}
+				set.KnownFails = map[string]map[string]string{"other": {"thing/binary/truncated": "lenient"}}
 			}
 			rep := newTestReport(set, []string{"ref", "other"})
-			require.NoError(t, RunSuite(context.Background(), set, workers, rep, opts))
+			require.NoError(t, RunSuite(context.Background(), set, workers, rep, Options{TimeoutSec: cmp.Or(tc.timeout, 5)}))
 
 			got := rep.Results[conf.TestIDFmt("thing", "binary", "truncated")]
 			assert.NotContains(t, got["ref"], report.OpSerialize, "a case that rejects bytes is never serialized")

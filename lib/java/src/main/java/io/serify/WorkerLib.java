@@ -129,10 +129,6 @@ public final class WorkerLib {
      */
     public record Some(Object value) {}
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Schema
-    // ─────────────────────────────────────────────────────────────────────────
-
     public static final class SchemaField {
         public final String name;
         public final String type;
@@ -211,10 +207,6 @@ public final class WorkerLib {
         }
         return result;
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // run()
-    // ─────────────────────────────────────────────────────────────────────────
 
     /**
      * The protocol revision this library speaks. The runner requires an exact
@@ -792,10 +784,6 @@ public final class WorkerLib {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Decode
-    // ─────────────────────────────────────────────────────────────────────────
-
     /** The one-key object a sum, an option or an enum travels as. */
     private static Map.Entry<String, JsonNode> singleTag(JsonNode el) {
         if (!el.isObject() || el.size() != 1)
@@ -1034,10 +1022,6 @@ public final class WorkerLib {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Kinds
-    // ─────────────────────────────────────────────────────────────────────────
-
     /** Every kind this library implements: the names a schema type string starts with. */
     private static final Set<String> KINDS = Set.of(
         "uint8", "uint16", "uint32", "uint64", "uint128", "int8", "int16", "int32", "int64", "int128",
@@ -1084,10 +1068,6 @@ public final class WorkerLib {
         var params = splitTopLevel(type.substring(open + 1, type.endsWith(">") ? type.length() - 1 : type.length()));
         for (var p : base.equals("array") ? params.subList(0, 1) : params) collectUnsupported(p.trim(), missing);
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Map helpers
-    // ─────────────────────────────────────────────────────────────────────────
 
     /** The schemas of an entry's key and value, named "k" and "v". */
     private static SchemaField[] entrySchemas(SchemaField sf) {
@@ -1170,10 +1150,6 @@ public final class WorkerLib {
         for (var k : keys) an.set(k, encodeField(valSf, src.get(k), mapper));
         return an;
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Encode
-    // ─────────────────────────────────────────────────────────────────────────
 
     public static ObjectNode encodeFieldMap(FieldMap fm, List<SchemaField> schema, ObjectMapper mapper) {
         var node = mapper.createObjectNode();
@@ -1285,10 +1261,6 @@ public final class WorkerLib {
         });
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Hex utilities
-    // ─────────────────────────────────────────────────────────────────────────
-
     private static int halfBits(JsonNode el) {
         byte[] b = hexToBytes(el.asText());
         if (b.length != 2) throw new IllegalArgumentException("expected 2 bytes of hex, got " + el);
@@ -1373,8 +1345,6 @@ public final class WorkerLib {
             throw new UncheckedIOException(e);
         }
     }
-
-    // --- Model annotations ---------------------------------------------------
 
     /** Marks a class as a Serify model. */
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)

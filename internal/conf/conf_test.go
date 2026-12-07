@@ -36,7 +36,7 @@ func suite(t *testing.T, body string, others map[string]string) string {
 	return dir
 }
 
-func load(t *testing.T, body string) (*CasesSet, error) {
+func load(t *testing.T, body string) (*Suite, error) {
 	t.Helper()
 	return LoadSuite(suite(t, body, nil))
 }
@@ -64,7 +64,6 @@ test Order {
 	order := set.Types[0]
 	assert.Equal(t, "order", order.Name)
 	assert.Equal(t, "Order", order.TypeName)
-	assert.Equal(t, filepath.Join(dir, "order.serify"), order.Path)
 	assert.Equal(t, []string{"binary", "json"}, order.Formats)
 	assert.Equal(t, OracleSemantic, order.Oracles["json"])
 	require.Len(t, order.Cases, 1)
@@ -261,17 +260,4 @@ test B {
 	assert.Equal(t, OracleSemantic, set.Types[1].Oracles["binary"])
 	assert.True(t, set.Types[1].Faults["binary"])
 	assert.False(t, set.Types[0].Faults["binary"])
-}
-
-func TestLoadWorkerManifest_RejectsUnknownKey(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "worker.yaml"), []byte("biuld: make\nrun: ./worker\n"), 0o644))
-	_, err := LoadWorkerManifest(dir)
-	require.ErrorContains(t, err, "biuld")
-}
-
-func TestLoadWorkerManifest_Absent(t *testing.T) {
-	m, err := LoadWorkerManifest(t.TempDir())
-	require.NoError(t, err)
-	assert.Nil(t, m)
 }
