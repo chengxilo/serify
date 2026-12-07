@@ -502,13 +502,7 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 			if gctx.Err() != nil {
 				return gctx.Err()
 			}
-			status, detail := resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
-			// resolveResult would call a known failure that answered OK an XPASS
-			// before anything was compared.
-			if err == nil && resp.Status == proto.StatusOK {
-				reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
-				status, detail = verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
-			}
+			status, detail := c.judgeDecoded(lang, resp, err)
 			if status == report.StatusFail && c.want != nil {
 				detail = "decoding the case bytes: " + detail
 			}
@@ -520,6 +514,17 @@ func (c *caseRun) deserialize(ctx context.Context, refHex string) error {
 		})
 	}
 	return g.Wait()
+}
+
+// judgeDecoded settles lang's answer to decoding the case's bytes by the value
+// it decoded them to. resolveResult alone would call a known failure that
+// answered OK an XPASS before anything was compared.
+func (c *caseRun) judgeDecoded(lang string, resp *proto.Response, err error) (report.Status, string) {
+	if err == nil && resp.Status == proto.StatusOK {
+		reason, known := knownFailure(c.opts.KnownFails, lang, c.testID)
+		return verdict(c.dataDiff(c.encoded, resp.Data), reason, known)
+	}
+	return resolveResult(lang, c.testID, resp, err, c.opts.KnownFails)
 }
 
 // reject has every worker decode bytes that every decoder must reject. The
@@ -593,12 +598,10 @@ func (c *caseRun) matrix(ctx context.Context, hexes map[string]string) error {
 			g.Go(func() error {
 				req := proto.NewDeserializeRequest(fmt.Sprintf("%s/matrix-%s", c.testID, pair), srcHex)
 				resp, err := c.workers[dstLang].Send(gctx, req, c.opts.TimeoutSec)
-				status, detail := resolveResult(dstLang, c.testID, resp, err, c.opts.KnownFails)
-				if status == report.StatusPass {
-					if diff := c.dataDiff(c.encoded, resp.Data); diff != "" {
-						status, detail = report.StatusFail, diff
-					}
+				if gctx.Err() != nil {
+					return gctx.Err()
 				}
+				status, detail := c.judgeDecoded(dstLang, resp, err)
 				c.add(pair, report.OpMatrix, status, detail)
 				return nil
 			})

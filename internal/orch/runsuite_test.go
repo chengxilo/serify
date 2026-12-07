@@ -165,6 +165,29 @@ func TestRunSuite_OneWay(t *testing.T) {
 	}
 }
 
+// A known failure that decodes to the wrong value is an XFAIL in every matrix
+// cell it decodes, not an XPASS: the value is compared before the verdict.
+func TestRunSuite_MatrixKnownFailure(t *testing.T) {
+	workers := map[string]*worker.Worker{
+		"ref":   startStubWorker(t, "ref", okWorker("aaaa", `{\"x\":1}`)),
+		"other": startStubWorker(t, "other", okWorker("aaaa", `{\"x\":2}`)),
+	}
+	set := testCasesSet()
+	rep := newTestReport(set, []string{"ref", "other"})
+	opts := Options{
+		TimeoutSec: 5,
+		FullMatrix: true,
+		KnownFails: map[string]map[string]string{"other": {"thing/binary/basic": "decodes x wrong"}},
+	}
+	require.NoError(t, RunSuite(context.Background(), set, workers, rep, opts))
+
+	got := rep.Results[conf.TestIDFmt("thing", "binary", "basic")]
+	for _, pair := range []string{"ref→other", "other→other"} {
+		assert.Equal(t, report.StatusXFail, got[pair][report.OpMatrix].Status, "%s: %s", pair, got[pair][report.OpMatrix].Detail)
+	}
+	assert.Equal(t, report.StatusPass, got["other→ref"][report.OpMatrix].Status)
+}
+
 // A worker whose library lacks a kind is a skip that carries the kind, which a
 // kind gap then settles.
 func TestRunSuite_UnsupportedKind(t *testing.T) {
