@@ -27,140 +27,148 @@ class FieldMap
         return array_key_exists($key, $this->fields);
     }
 
-    // ── Getters ──────────────────────────────────────────────────────────
+    private function field(string $k): mixed
+    {
+        if (!array_key_exists($k, $this->fields)) {
+            throw new \OutOfBoundsException("field \"$k\" not found");
+        }
+        return $this->fields[$k];
+    }
 
     public function getU8(string $k): int
     {
-        return (int) $this->fields[$k];
+        return (int) $this->field($k);
     }
     public function getU16(string $k): int
     {
-        return (int) $this->fields[$k];
+        return (int) $this->field($k);
     }
     public function getU32(string $k): int
     {
-        return (int) $this->fields[$k];
+        return (int) $this->field($k);
     }
     /** @return string Decimal string (may exceed PHP_INT_MAX). */
     public function getU64(string $k): string
     {
-        return (string) $this->fields[$k];
+        return (string) $this->field($k);
     }
     /** @return string Decimal string (may exceed PHP_INT_MAX). */
     public function getU128(string $k): string
     {
-        return (string) $this->fields[$k];
+        return (string) $this->field($k);
     }
     public function getI8(string $k): int
     {
-        return (int) $this->fields[$k];
+        return (int) $this->field($k);
     }
     public function getI16(string $k): int
     {
-        return (int) $this->fields[$k];
+        return (int) $this->field($k);
     }
     public function getI32(string $k): int
     {
-        return (int) $this->fields[$k];
+        return (int) $this->field($k);
     }
     /** @return string Decimal string (may be negative, exceeds PHP_INT_MIN). */
     public function getI64(string $k): string
     {
-        return (string) $this->fields[$k];
+        return (string) $this->field($k);
     }
     /** @return string Decimal string (may be negative, exceeds PHP_INT_MIN). */
     public function getI128(string $k): string
     {
-        return (string) $this->fields[$k];
+        return (string) $this->field($k);
     }
     public function getF32(string $k): float
     {
-        return (float) $this->fields[$k];
+        return (float) $this->field($k);
     }
     public function getF64(string $k): float
     {
-        return (float) $this->fields[$k];
+        return (float) $this->field($k);
     }
     public function getBool(string $k): bool
     {
-        return (bool) $this->fields[$k];
+        return (bool) $this->field($k);
     }
     public function getString(string $k): string
     {
-        return (string) $this->fields[$k];
+        return (string) $this->field($k);
     }
     public function getBytes(string $k): string
     {
-        return (string) $this->fields[$k];
+        return (string) $this->field($k);
     }
     public function getListString(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getOptionalString(string $k): ?string
     {
-        $v = $this->fields[$k] ?? null;
+        $v = $this->field($k);
         return $v === null ? null : (string) $v;
     }
-    public function getStruct(string $k): ?FieldMap
+    public function getStruct(string $k): FieldMap
     {
-        return ($this->fields[$k] ?? null) instanceof FieldMap ? $this->fields[$k] : null;
+        $v = $this->field($k);
+        if (!$v instanceof FieldMap) {
+            throw new \RuntimeException("field \"$k\" is not a struct");
+        }
+        return $v;
     }
     public function getListStruct(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getOptionalStruct(string $k): ?FieldMap
     {
-        $v = $this->fields[$k] ?? null;
+        $v = $this->field($k);
         return $v instanceof FieldMap ? $v : null;
     }
     public function getListU8(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getListU32(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     /** @return string[] Decimal strings. */
     public function getListU64(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     /** @return string[] Decimal strings. */
     public function getListU128(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getListI32(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     /** @return string[] Decimal strings. */
     public function getListI64(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     /** @return string[] Decimal strings. */
     public function getListI128(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getListF32(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getListBool(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
     public function getMap(string $k): array
     {
-        return (array) ($this->fields[$k] ?? []);
+        return (array) $this->field($k);
     }
-
-    // ── Setters ──────────────────────────────────────────────────────────
 
     public function setU8(string $k, int $v): void
     {
@@ -300,7 +308,7 @@ class FieldMap
     /** Return the sum value stored at $k. */
     public function getVariant(string $k): Variant
     {
-        $v = $this->fields[$k] ?? null;
+        $v = $this->field($k);
         if (!$v instanceof Variant) {
             throw new \RuntimeException("field \"$k\" is not a variant");
         }

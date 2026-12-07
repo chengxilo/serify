@@ -34,7 +34,7 @@ function readField(type: Type<unknown>, fm: FieldMap, key: string): unknown {
   if (type instanceof BooleanType) return fm.getBool(key);
   if (type instanceof ByteVectorType || type instanceof ByteListType) return new Uint8Array(fm.getBytes(key));
   if (type instanceof BitVectorType || type instanceof BitListType) return BitArray.fromBoolArray(fm.getListBool(key));
-  if (type instanceof ContainerType) return toValue(type, fm.getStruct(key) ?? missing(key));
+  if (type instanceof ContainerType) return toValue(type, fm.getStruct(key));
   if (type instanceof ListBasicType || type instanceof VectorBasicType) return readUint64s(type.elementType, fm, key);
   if (type instanceof ListCompositeType || type instanceof VectorCompositeType) {
     const elem = type.elementType as Type<unknown>;
@@ -81,6 +81,3 @@ function requireUint64(elem: Type<unknown>, key: string): void {
   }
 }
 
-function missing(key: string): never {
-  throw new Error(`missing ${key}`);
-}

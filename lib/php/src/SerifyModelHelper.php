@@ -79,24 +79,23 @@ class SerifyModelHelper
             $attr = $attrs[0]->newInstance();
             $key = $attr->name ?? self::defaultKey($prop->getName());
 
-            if ($fm->has($key)) {
-                $val = $fm->raw()[$key];
-                if ($prop->getType() instanceof \ReflectionUnionType && $val instanceof Variant) {
-                    $prop->setValue($obj, self::fromVariant($prop->getType(), $val));
-                    continue;
-                }
-                if ($prop->hasType() && !$prop->getType()->allowsNull() && $val === null) {
-                    continue;
-                }
-                $prop->setValue($obj, self::revive($prop, $attr->elem, $val));
+            if (!$fm->has($key)) {
+                throw new \OutOfBoundsException("field \"$key\" not found");
             }
+            $val = $fm->raw()[$key];
+            if ($prop->getType() instanceof \ReflectionUnionType && $val instanceof Variant) {
+                $prop->setValue($obj, self::fromVariant($prop->getType(), $val));
+                continue;
+            }
+            if ($prop->hasType() && !$prop->getType()->allowsNull() && $val === null) {
+                throw new \RuntimeException("field \"$key\" is none, but property \${$prop->getName()} is not nullable");
+            }
+            $prop->setValue($obj, self::revive($prop, $attr->elem, $val));
         }
 
         return $obj;
     }
 
-    // ── sum ───────────────────────────────────────────────────────────────
-    //
     // A property union type (`public Silent|Sms|Push|Invoice $channel`) is PHP's
     // sum type, and it is all the binding needs: ReflectionUnionType names the
     // arms and each arm's own public properties give its payload. No converter,
@@ -180,7 +179,11 @@ class SerifyModelHelper
                     throw new \RuntimeException("variant \"{$v->tag}\" needs a struct payload");
                 }
                 foreach ($props as $p) {
-                    $p->setValue($obj, $v->value->raw()[self::defaultKey($p->getName())] ?? null);
+                    $key = self::defaultKey($p->getName());
+                    if (!$v->value->has($key)) {
+                        throw new \OutOfBoundsException("variant \"{$v->tag}\": field \"$key\" not found");
+                    }
+                    $p->setValue($obj, $v->value->raw()[$key]);
                 }
             }
             return $obj;
