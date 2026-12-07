@@ -154,7 +154,6 @@ Each schema field:
 | `name` | string | Field name; absent on the type under test |
 | `type` | string | Type string (see [Type System](#type-system)) |
 | `fields` | array | Nested schema for struct/list\<struct\>/map\<K,struct\> |
-| `key_type` | string | Map key type (e.g. `"string"`) |
 | `key` | object | The key's own schema node, for a map or an `omap` that travels as `[key, value]` entries; absent otherwise |
 | `variants` | array | Arms of a `sum<...>`; absent for every other type |
 | `tags` | object | Arbitrary metadata from the suite |

@@ -4,7 +4,7 @@
     "schema": {"type": "struct", "fields": [
       {"name": "a", "type": "float128"},
       {"name": "b", "type": "list<uuid>"},
-      {"name": "c", "type": "map<string,tuple<uint8>>", "key_type": "string"},
+      {"name": "c", "type": "map<string,tuple<uint8>>"},
       {"name": "d", "type": "struct", "fields": [{"name": "e", "type": "float128"}]},
       {"name": "f", "type": "sum<x, y: decimal<2>>", "variants": [
         {"name": "x"},

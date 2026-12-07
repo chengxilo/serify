@@ -51,8 +51,7 @@
         },
         {
           "name": "m",
-          "type": "map\u003cstring,uint32\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint32\u003e"
         },
         {
           "name": "m_struct",
@@ -66,13 +65,11 @@
               "name": "s",
               "type": "string"
             }
-          ],
-          "key_type": "string"
+          ]
         },
         {
           "name": "m_u64",
-          "type": "map\u003cuint64,string\u003e",
-          "key_type": "uint64"
+          "type": "map\u003cuint64,string\u003e"
         },
         {
           "name": "color",
@@ -197,8 +194,7 @@
         },
         {
           "name": "m",
-          "type": "map\u003cstring,uint32\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint32\u003e"
         },
         {
           "name": "m_struct",
@@ -212,13 +208,11 @@
               "name": "s",
               "type": "string"
             }
-          ],
-          "key_type": "string"
+          ]
         },
         {
           "name": "m_u64",
-          "type": "map\u003cuint64,string\u003e",
-          "key_type": "uint64"
+          "type": "map\u003cuint64,string\u003e"
         },
         {
           "name": "color",
@@ -327,8 +321,7 @@
         },
         {
           "name": "m",
-          "type": "map\u003cstring,uint32\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint32\u003e"
         },
         {
           "name": "m_struct",
@@ -342,13 +335,11 @@
               "name": "s",
               "type": "string"
             }
-          ],
-          "key_type": "string"
+          ]
         },
         {
           "name": "m_u64",
-          "type": "map\u003cuint64,string\u003e",
-          "key_type": "uint64"
+          "type": "map\u003cuint64,string\u003e"
         },
         {
           "name": "color",
@@ -697,78 +688,63 @@
       "fields": [
         {
           "name": "mu8",
-          "type": "map\u003cstring,uint8\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint8\u003e"
         },
         {
           "name": "mu16",
-          "type": "map\u003cstring,uint16\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint16\u003e"
         },
         {
           "name": "mu32",
-          "type": "map\u003cstring,uint32\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint32\u003e"
         },
         {
           "name": "mu64",
-          "type": "map\u003cstring,uint64\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint64\u003e"
         },
         {
           "name": "mu128",
-          "type": "map\u003cstring,uint128\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,uint128\u003e"
         },
         {
           "name": "mi8",
-          "type": "map\u003cstring,int8\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int8\u003e"
         },
         {
           "name": "mi16",
-          "type": "map\u003cstring,int16\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int16\u003e"
         },
         {
           "name": "mi32",
-          "type": "map\u003cstring,int32\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int32\u003e"
         },
         {
           "name": "mi64",
-          "type": "map\u003cstring,int64\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int64\u003e"
         },
         {
           "name": "mi128",
-          "type": "map\u003cstring,int128\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int128\u003e"
         },
         {
           "name": "mf32",
-          "type": "map\u003cstring,float32\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,float32\u003e"
         },
         {
           "name": "mf64",
-          "type": "map\u003cstring,float64\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,float64\u003e"
         },
         {
           "name": "mb",
-          "type": "map\u003cstring,bool\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,bool\u003e"
         },
         {
           "name": "ms",
-          "type": "map\u003cstring,string\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,string\u003e"
         },
         {
           "name": "mby",
-          "type": "map\u003cstring,bytes\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,bytes\u003e"
         }
       ]
     },

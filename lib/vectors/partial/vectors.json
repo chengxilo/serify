@@ -42,13 +42,11 @@
         },
         {
           "name": "m_int",
-          "type": "map\u003cstring,int\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int\u003e"
         },
         {
           "name": "m_bits",
-          "type": "map\u003cstring,bits\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,bits\u003e"
         }
       ]
     },
@@ -125,13 +123,11 @@
         },
         {
           "name": "m_int",
-          "type": "map\u003cstring,int\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,int\u003e"
         },
         {
           "name": "m_bits",
-          "type": "map\u003cstring,bits\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,bits\u003e"
         }
       ]
     },
@@ -169,7 +165,6 @@
         {
           "name": "o",
           "type": "omap\u003cstring,uint64\u003e",
-          "key_type": "string",
           "key": {
             "type": "string"
           }
@@ -201,7 +196,6 @@
               "type": "int32"
             }
           ],
-          "key_type": "uint8",
           "key": {
             "type": "uint8"
           }
@@ -209,7 +203,6 @@
         {
           "name": "pm",
           "type": "map\u003cstruct,string\u003e",
-          "key_type": "struct",
           "key": {
             "type": "struct",
             "fields": [
@@ -303,7 +296,6 @@
         {
           "name": "o",
           "type": "omap\u003cstring,uint64\u003e",
-          "key_type": "string",
           "key": {
             "type": "string"
           }
@@ -335,7 +327,6 @@
               "type": "int32"
             }
           ],
-          "key_type": "uint8",
           "key": {
             "type": "uint8"
           }
@@ -343,7 +334,6 @@
         {
           "name": "pm",
           "type": "map\u003cstruct,string\u003e",
-          "key_type": "struct",
           "key": {
             "type": "struct",
             "fields": [
@@ -396,8 +386,7 @@
         },
         {
           "name": "mb",
-          "type": "map\u003cstring,bfloat16\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,bfloat16\u003e"
         }
       ]
     },
@@ -448,8 +437,7 @@
         },
         {
           "name": "mb",
-          "type": "map\u003cstring,bfloat16\u003e",
-          "key_type": "string"
+          "type": "map\u003cstring,bfloat16\u003e"
         }
       ]
     },
@@ -550,8 +538,7 @@
               "name": "children",
               "type": "list\u003cref\u003cTree\u003e\u003e"
             }
-          ],
-          "key_type": "string"
+          ]
         }
       ]
     },
