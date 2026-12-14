@@ -311,6 +311,9 @@ export function encodeValue(root: SchemaField, v: unknown): unknown {
 }
 
 export function decodeFieldMap(data: Record<string, unknown>, schema: SchemaField[]): FieldMap {
+  for (const k of Object.keys(data)) {
+    if (!schema.some((sf) => sf.name === k)) throw new Error(`field "${k}" is not in the schema`);
+  }
   const fm = new FieldMap();
   for (const sf of schema) {
     if (!(sf.name in data)) throw new Error(`field "${sf.name}" is missing from the data`);

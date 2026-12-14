@@ -818,6 +818,9 @@ pub fn encode_value(root: &SchemaField, v: &FieldValue) -> Result<Value, String>
 #[cfg(feature = "worker")]
 pub fn decode_field_map(data: &Value, schema: &[SchemaField]) -> Result<FieldMap, String> {
     let obj = data.as_object().ok_or("data is not an object")?;
+    if let Some(k) = obj.keys().find(|k| !schema.iter().any(|sf| &sf.name == *k)) {
+        return Err(format!("field {k:?} is not in the schema"));
+    }
     let mut fm = FieldMap::new();
     for sf in schema {
         let v = obj
@@ -2477,6 +2480,13 @@ mod tests {
         let schema = vec![sf("a", "uint32"), sf("b", "string")];
         let err = decode_field_map(&json!({"a": 5}), &schema).unwrap_err();
         assert_eq!(err, r#"field "b" is missing from the data"#);
+    }
+
+    #[test]
+    fn field_not_in_the_schema_errors() {
+        let schema = vec![sf("a", "uint32"), sf("b", "string")];
+        let err = decode_field_map(&json!({"a": 5, "b": "x", "c": 1}), &schema).unwrap_err();
+        assert_eq!(err, r#"field "c" is not in the schema"#);
     }
 
     #[test]

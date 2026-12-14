@@ -70,6 +70,12 @@ def test_decode_of_data_missing_a_field_raises() -> None:
         decode_field_map({"a": 5}, schema)
 
 
+def test_decode_of_data_with_a_field_not_in_the_schema_raises() -> None:
+    schema = [{"name": "a", "type": "uint32"}, {"name": "b", "type": "string"}]
+    with pytest.raises(ValueError, match="field 'c' is not in the schema"):
+        decode_field_map({"a": 5, "b": "x", "c": 1}, schema)
+
+
 def test_encode_of_a_field_map_missing_a_field_raises() -> None:
     schema = [{"name": "a", "type": "uint32"}, {"name": "b", "type": "string"}]
     fm = FieldMap()

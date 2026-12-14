@@ -270,7 +270,7 @@ func decodeEnum(typ string, r json.RawMessage) (string, error) {
 func DecodeFieldMap(raw map[string]json.RawMessage, schema []SchemaField) (*FieldMap, error) {
 	for k := range raw {
 		if !slices.ContainsFunc(schema, func(sf SchemaField) bool { return sf.Name == k }) {
-			return nil, fmt.Errorf("field %s is not in the schema", k)
+			return nil, fmt.Errorf("field %q is not in the schema", k)
 		}
 	}
 	fm := NewFieldMap()

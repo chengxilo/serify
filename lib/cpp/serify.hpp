@@ -1166,6 +1166,11 @@ inline std::string serify_bits_to_str(const ListBool& b) {
 }
 
 static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField>& schema) {
+    for (auto& p : data.obj) {
+        bool named = false;
+        for (auto& node : schema) if (node.name == p.first) { named = true; break; }
+        if (!named) throw std::runtime_error("field \"" + p.first + "\" is not in the schema");
+    }
     FieldMap fm;
     for (auto& node : schema) {
         SchemaField scratch;

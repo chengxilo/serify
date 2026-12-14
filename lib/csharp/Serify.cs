@@ -854,6 +854,9 @@ public static class Worker
 
     public static FieldMap DecodeFieldMap(JsonElement data, IReadOnlyList<SchemaField> schema)
     {
+        foreach (var prop in data.EnumerateObject())
+            if (!schema.Any(sf => sf.Name == prop.Name))
+                throw new KeyNotFoundException($"field \"{prop.Name}\" is not in the schema");
         var fm = new FieldMap();
         foreach (var sf in schema)
         {

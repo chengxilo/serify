@@ -150,6 +150,12 @@ try {
 } catch (\RuntimeException $e) {
     check($e->getMessage() === 'field "b" is missing from the data', 'decoding data that lacks a field throws, naming it');
 }
+try {
+    Worker::decodeFieldMap(['a' => 5, 'b' => 'x', 'c' => 1], $twoFields);
+    check(false, 'decoding data with a field not in the schema throws');
+} catch (\RuntimeException $e) {
+    check($e->getMessage() === 'field "c" is not in the schema', 'decoding data with a field not in the schema throws, naming it');
+}
 $onlyA = new FieldMap();
 $onlyA->setU32('a', 5);
 try {

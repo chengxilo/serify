@@ -463,6 +463,10 @@ defmodule WorkerLib do
   def encode_value(root, v), do: encode_field(root, v)
 
   def decode_field_map(data, schema) do
+    names = MapSet.new(schema, & &1.name)
+    if k = Enum.find(Map.keys(data), &(&1 not in names)) do
+      raise KeyError, message: "field #{inspect(k)} is not in the schema"
+    end
     Enum.reduce(schema, %{}, fn sf, acc ->
       case Map.fetch(data, sf.name) do
         {:ok, v} -> Map.put(acc, sf.name, decode_field(sf, v))

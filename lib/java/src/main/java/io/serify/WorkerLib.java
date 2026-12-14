@@ -807,6 +807,11 @@ public final class WorkerLib {
     }
 
     public static FieldMap decodeFieldMap(JsonNode data, List<SchemaField> schema) {
+        for (var it = data.fieldNames(); it.hasNext(); ) {
+            var k = it.next();
+            if (schema.stream().noneMatch(sf -> sf.name.equals(k)))
+                throw new NoSuchElementException("field \"" + k + "\" is not in the schema");
+        }
         var fm = new FieldMap();
         for (var sf : schema) {
             var el = data.get(sf.name);

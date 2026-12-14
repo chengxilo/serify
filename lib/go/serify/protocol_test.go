@@ -117,6 +117,6 @@ func TestDecodeFieldMap_RejectsWhatTheSchemaCannotHold(t *testing.T) {
 	}
 	t.Run("unknown field", func(t *testing.T) {
 		_, err := DecodeFieldMap(map[string]json.RawMessage{"n": json.RawMessage(`1`), "x": json.RawMessage(`1`)}, []SchemaField{{Name: "n", Type: "uint8"}})
-		require.ErrorContains(t, err, "field x is not in the schema")
+		require.ErrorContains(t, err, `field "x" is not in the schema`)
 	})
 }

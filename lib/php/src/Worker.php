@@ -462,6 +462,12 @@ class Worker
 
     public static function decodeFieldMap(array $data, array $schema): FieldMap
     {
+        $names = array_column($schema, 'name');
+        foreach (array_keys($data) as $k) {
+            if (!in_array((string) $k, $names, true)) {
+                throw new \RuntimeException("field \"$k\" is not in the schema");
+            }
+        }
         $fm = new FieldMap();
         foreach ($schema as $sf) {
             $name = $sf['name'];

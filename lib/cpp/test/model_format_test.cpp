@@ -290,6 +290,10 @@ static void run_missing_field_tests() {
     try { decode_field_map(parse_json(R"({"a":5})"), two_fields); }
     catch (const std::runtime_error& e) { decode_message = e.what(); }
     check(decode_message == "field \"b\" is missing from the data", "decoding data that lacks a field throws, naming it");
+    std::string unknown_message = "returned";
+    try { decode_field_map(parse_json(R"({"a":5,"b":"x","c":1})"), two_fields); }
+    catch (const std::runtime_error& e) { unknown_message = e.what(); }
+    check(unknown_message == "field \"c\" is not in the schema", "decoding data with a field not in the schema throws, naming it");
     FieldMap only_a;
     only_a.set_u32("a", 5);
     std::string encode_message = "returned";

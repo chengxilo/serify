@@ -105,6 +105,7 @@ defmodule WorkerLibTest do
     schema = WorkerLib.parse_schema_node(
       %{"type" => "struct", "fields" => [%{"name" => "a", "type" => "uint32"}, %{"name" => "b", "type" => "string"}]}, "").fields
     assert_raise KeyError, ~s(field "b" is missing from the data), fn -> WorkerLib.decode_field_map(%{"a" => 5}, schema) end
+    assert_raise KeyError, ~s(field "c" is not in the schema), fn -> WorkerLib.decode_field_map(%{"a" => 5, "b" => "x", "c" => 1}, schema) end
     assert_raise KeyError, ~s(field "b" is not set), fn -> WorkerLib.encode_field_map(%{"a" => 5}, schema) end
   end
 

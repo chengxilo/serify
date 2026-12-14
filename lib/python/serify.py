@@ -178,6 +178,10 @@ def encode_value(root: dict[str, Any], v: Any) -> Any:
 
 def decode_field_map(data: dict[str, Any], schema: _Schema) -> FieldMap:
     """Convert a JSON data dict to a FieldMap using the schema for type guidance."""
+    names = {sf["name"] for sf in schema}
+    for k in data:
+        if k not in names:
+            raise ValueError(f"field {k!r} is not in the schema")
     fm = FieldMap()
     for sf in schema:
         name: str = sf["name"]

@@ -241,7 +241,7 @@ anything about itself.
 |-------|------|-------------|
 | `id` | string | Test identifier (globally unique: `type/format/case`) |
 | `op` | string | Must be `"serialize"` |
-| `data` | any | The encoded value of the type under test: a record's fields as an object, every field present (an option without a value is `{"none": null}`), a sum's or an enum's value as its one-key object (see [Data Encoding](#data-encoding)). A library fails on a field missing from it, and on one its reply would leave out |
+| `data` | any | The encoded value of the type under test: a record's fields as an object, every field present (an option without a value is `{"none": null}`), a sum's or an enum's value as its one-key object (see [Data Encoding](#data-encoding)). A library fails on a field missing from it, on one the schema does not name, and on one its reply would leave out |
 
 ### Serialize response (worker → runner)
 

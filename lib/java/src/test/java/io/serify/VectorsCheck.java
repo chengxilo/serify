@@ -91,6 +91,15 @@ public final class VectorsCheck {
         }
         failures += report("field \"b\" is missing from the data".equals(decodeMessage),
                 "decoding data that lacks a field throws, naming it", decodeMessage);
+        String unknownMessage;
+        try {
+            WorkerLib.decodeFieldMap(mapper.readTree("{\"a\":5,\"b\":\"x\",\"c\":1}"), twoFields);
+            unknownMessage = "returned";
+        } catch (NoSuchElementException e) {
+            unknownMessage = e.getMessage();
+        }
+        failures += report("field \"c\" is not in the schema".equals(unknownMessage),
+                "decoding data with a field not in the schema throws, naming it", unknownMessage);
         var onlyA = new WorkerLib.FieldMap();
         onlyA.setU32("a", 5);
         String encodeMessage;
