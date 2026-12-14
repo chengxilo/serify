@@ -810,7 +810,7 @@ public final class WorkerLib {
         var fm = new FieldMap();
         for (var sf : schema) {
             var el = data.get(sf.name);
-            if (el == null || el.isMissingNode()) continue;
+            if (el == null) throw new NoSuchElementException("field \"" + sf.name + "\" is missing from the data");
             decodeField(fm, sf, el);
         }
         return fm;
@@ -1154,9 +1154,8 @@ public final class WorkerLib {
     public static ObjectNode encodeFieldMap(FieldMap fm, List<SchemaField> schema, ObjectMapper mapper) {
         var node = mapper.createObjectNode();
         for (var sf : schema) {
-            var v = fm.raw().get(sf.name);
-            if (v == null && !fm.raw().containsKey(sf.name)) continue;
-            node.set(sf.name, encodeField(sf, v, mapper));
+            if (!fm.raw().containsKey(sf.name)) throw new NoSuchElementException("field \"" + sf.name + "\" is not set");
+            node.set(sf.name, encodeField(sf, fm.raw().get(sf.name), mapper));
         }
         return node;
     }

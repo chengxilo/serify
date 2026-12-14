@@ -49,7 +49,10 @@ class SerifyModelHelper
             /** @var SerifyField $attr */
             $attr = $attrs[0]->newInstance();
             $key = $attr->name ?? self::defaultKey($prop->getName());
-            $val = $prop->isInitialized($obj) ? $prop->getValue($obj) : null;
+            if (!$prop->isInitialized($obj)) {
+                throw new \RuntimeException("field \"$key\": property \${$prop->getName()} is not initialized");
+            }
+            $val = $prop->getValue($obj);
             // A union type is PHP's sum type, so a property declared with one is
             // a sum — see toVariant.
             if ($prop->getType() instanceof \ReflectionUnionType) {

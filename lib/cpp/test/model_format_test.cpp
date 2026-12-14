@@ -285,6 +285,17 @@ static void run_missing_field_tests() {
         try { get(FieldMap{}); } catch (const std::runtime_error& e) { message = e.what(); }
         check(message == "field \"gone\" not found", (std::string(name) + " of a missing field throws, naming it").c_str());
     }
+    const std::vector<SchemaField> two_fields = {{"a", "uint32"}, {"b", "string"}};
+    std::string decode_message = "returned";
+    try { decode_field_map(parse_json(R"({"a":5})"), two_fields); }
+    catch (const std::runtime_error& e) { decode_message = e.what(); }
+    check(decode_message == "field \"b\" is missing from the data", "decoding data that lacks a field throws, naming it");
+    FieldMap only_a;
+    only_a.set_u32("a", 5);
+    std::string encode_message = "returned";
+    try { encode_field_map(only_a, two_fields); }
+    catch (const std::runtime_error& e) { encode_message = e.what(); }
+    check(encode_message == "field \"b\" is not set", "encoding a FieldMap that lacks a field throws, naming it");
     FieldMap with_none;
     with_none.set_optional_string("note", std::nullopt);
     check(!with_none.get_optional_string("note").has_value(), "an optional getter is empty for a present none");

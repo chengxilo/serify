@@ -313,9 +313,8 @@ export function encodeValue(root: SchemaField, v: unknown): unknown {
 export function decodeFieldMap(data: Record<string, unknown>, schema: SchemaField[]): FieldMap {
   const fm = new FieldMap();
   for (const sf of schema) {
-    const v = data[sf.name];
-    if (v === undefined) continue;
-    decodeField(fm, sf, v);
+    if (!(sf.name in data)) throw new Error(`field "${sf.name}" is missing from the data`);
+    decodeField(fm, sf, data[sf.name]);
   }
   return fm;
 }
@@ -573,9 +572,8 @@ function decodeOptional(fm: FieldMap, sf: SchemaField, elem: string, tagged: unk
 export function encodeFieldMap(fm: FieldMap, schema: SchemaField[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const sf of schema) {
-    const v = fm._fields.get(sf.name);
-    if (v === undefined) continue;
-    out[sf.name] = encodeField(sf, v);
+    if (!fm._fields.has(sf.name)) throw new Error(`field "${sf.name}" is not set`);
+    out[sf.name] = encodeField(sf, fm._fields.get(sf.name));
   }
   return out;
 }
@@ -939,9 +937,9 @@ export namespace Serify {
   }
 
   function setFieldMapValue(fm: FieldMap, key: string, val: any): void {
-    // An absent property is not a field; an explicit null is — it is how an
-    // `optional<T>` says "no value", and dropping it would silently omit the key.
-    if (val === undefined) { return; }
+    // An optional<T> without a value is null; undefined is a property the
+    // worker never set.
+    if (val === undefined) throw new Error(`field "${key}" is undefined`);
     if (val === null) { fm._fields.set(key, null); return; }
     const t = typeof val;
     if (t === 'bigint') {

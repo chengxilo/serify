@@ -101,6 +101,13 @@ defmodule WorkerLibTest do
     assert deser.(<<9, 0, 0, 0>>) == %{"n" => 9}
   end
 
+  test "decoding data that lacks a field, or encoding a field map that lacks one, raises" do
+    schema = WorkerLib.parse_schema_node(
+      %{"type" => "struct", "fields" => [%{"name" => "a", "type" => "uint32"}, %{"name" => "b", "type" => "string"}]}, "").fields
+    assert_raise KeyError, ~s(field "b" is missing from the data), fn -> WorkerLib.decode_field_map(%{"a" => 5}, schema) end
+    assert_raise KeyError, ~s(field "b" is not set), fn -> WorkerLib.encode_field_map(%{"a" => 5}, schema) end
+  end
+
   test "a model read from a field map that lacks one of its fields raises, naming it" do
     assert_raise KeyError, ~s(field "n" not found), fn -> Rec.from_field_map(%{}) end
   end

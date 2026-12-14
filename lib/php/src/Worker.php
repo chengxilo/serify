@@ -466,7 +466,7 @@ class Worker
         foreach ($schema as $sf) {
             $name = $sf['name'];
             if (!array_key_exists($name, $data)) {
-                continue;
+                throw new \RuntimeException("field \"$name\" is missing from the data");
             }
             self::decodeField($fm, $sf, $data[$name]);
         }
@@ -708,7 +708,7 @@ class Worker
         foreach ($schema as $sf) {
             $name = $sf['name'];
             if (!$fm->has($name)) {
-                continue;
+                throw new \RuntimeException("field \"$name\" is not set");
             }
             $out[$name] = self::encodeField($sf, $fm->raw()[$name]);
         }

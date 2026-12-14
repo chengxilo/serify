@@ -50,13 +50,6 @@ func mkRaw(t *testing.T, kv ...any) map[string]json.RawMessage {
 	return m
 }
 
-func mustDecode(t *testing.T, raw map[string]json.RawMessage, sc []SchemaField) *FieldMap {
-	t.Helper()
-	fm, err := DecodeFieldMap(raw, sc)
-	require.NoError(t, err)
-	return fm
-}
-
 // want returns a check for a getter's (value, error) result.
 func want[T any](t *testing.T, w T) func(T, error) {
 	return func(got T, err error) {

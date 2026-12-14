@@ -466,7 +466,7 @@ defmodule WorkerLib do
     Enum.reduce(schema, %{}, fn sf, acc ->
       case Map.fetch(data, sf.name) do
         {:ok, v} -> Map.put(acc, sf.name, decode_field(sf, v))
-        :error   -> acc
+        :error   -> raise KeyError, message: "field #{inspect(sf.name)} is missing from the data"
       end
     end)
   end
@@ -662,7 +662,7 @@ defmodule WorkerLib do
     Enum.reduce(schema, %{}, fn sf, acc ->
       case Map.fetch(fm, sf.name) do
         {:ok, v} -> Map.put(acc, sf.name, encode_field(sf, v))
-        :error   -> acc
+        :error   -> raise KeyError, message: "field #{inspect(sf.name)} is not set"
       end
     end)
   end

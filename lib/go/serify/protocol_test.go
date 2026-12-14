@@ -88,12 +88,18 @@ func TestUnsupportedKinds(t *testing.T) {
 	}
 }
 
-func TestProtocol_MissingField_Skipped(t *testing.T) {
+func TestDecodeFieldMap_MissingField(t *testing.T) {
 	sc := []SchemaField{{Name: "a", Type: "uint32"}, {Name: "b", Type: "string"}}
-	fm := mustDecode(t, mkRaw(t, "a", 5), sc)
-	want(t, uint32(5))(fm.GetU32("a"))
-	_, err := fm.GetString("b")
-	assert.Error(t, err)
+	_, err := DecodeFieldMap(mkRaw(t, "a", 5), sc)
+	assert.EqualError(t, err, `field "b" is missing from the data`)
+}
+
+func TestEncodeFieldMap_UnsetField(t *testing.T) {
+	sc := []SchemaField{{Name: "a", Type: "uint32"}, {Name: "b", Type: "string"}}
+	fm := NewFieldMap()
+	fm.SetU32("a", 5)
+	_, err := EncodeFieldMap(fm, sc)
+	assert.EqualError(t, err, `field "b" is not set`)
 }
 
 func TestDecodeFieldMap_RejectsWhatTheSchemaCannotHold(t *testing.T) {

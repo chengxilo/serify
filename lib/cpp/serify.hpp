@@ -1171,7 +1171,7 @@ static FieldMap decode_field_map(const Json& data, const std::vector<SchemaField
         SchemaField scratch;
         const SchemaField& sf = serify_resolve_ref(node, scratch);
         auto* el = data.get(sf.name);
-        if (!el) continue;
+        if (!el) throw std::runtime_error("field \"" + sf.name + "\" is missing from the data");
         auto& n = sf.name; auto& t = sf.type;
         if (t=="uint8")       fm.set_u8(n,(uint8_t)el->as_num());
         else if (t=="uint16") fm.set_u16(n,(uint16_t)el->as_num());
@@ -1405,7 +1405,7 @@ static Json encode_field_map(const FieldMap& fm, const std::vector<SchemaField>&
     for (auto& node : schema) {
         SchemaField scratch;
         const SchemaField& sf = serify_resolve_ref(node, scratch);
-        if (!fm.has(sf.name)) continue;
+        if (!fm.has(sf.name)) throw std::runtime_error("field \"" + sf.name + "\" is not set");
         auto& n=sf.name; auto& t=sf.type;
         // sum values live in a separate container. Inverse of the decode
         // branch: a Variant becomes {tag: payload}.

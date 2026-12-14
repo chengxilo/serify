@@ -820,10 +820,9 @@ pub fn decode_field_map(data: &Value, schema: &[SchemaField]) -> Result<FieldMap
     let obj = data.as_object().ok_or("data is not an object")?;
     let mut fm = FieldMap::new();
     for sf in schema {
-        let v = match obj.get(&sf.name) {
-            Some(v) => v,
-            None => continue,
-        };
+        let v = obj
+            .get(&sf.name)
+            .ok_or_else(|| format!("field {:?} is missing from the data", sf.name))?;
         decode_field(&mut fm, sf, v)?;
     }
     Ok(fm)
@@ -1157,10 +1156,10 @@ fn decode_optional(
 pub fn encode_field_map(fm: &FieldMap, schema: &[SchemaField]) -> Result<Value, String> {
     let mut map = serde_json::Map::new();
     for sf in schema {
-        let fv = match fm.fields.get(&sf.name) {
-            Some(v) => v,
-            None => continue,
-        };
+        let fv = fm
+            .fields
+            .get(&sf.name)
+            .ok_or_else(|| format!("field {:?} is not set", sf.name))?;
         let encoded = encode_field(sf, fv)?;
         map.insert(sf.name.clone(), encoded);
     }
@@ -2471,6 +2470,22 @@ mod tests {
         let schema = vec![sf("a", "u8")]; // short form no longer exists
         let wire = json!({"a": 1});
         assert!(decode_field_map(&wire, &schema).is_err());
+    }
+
+    #[test]
+    fn missing_field_errors() {
+        let schema = vec![sf("a", "uint32"), sf("b", "string")];
+        let err = decode_field_map(&json!({"a": 5}), &schema).unwrap_err();
+        assert_eq!(err, r#"field "b" is missing from the data"#);
+    }
+
+    #[test]
+    fn unset_field_errors() {
+        let schema = vec![sf("a", "uint32"), sf("b", "string")];
+        let mut fm = FieldMap::new();
+        fm.set_u32("a", 5);
+        let err = encode_field_map(&fm, &schema).unwrap_err();
+        assert_eq!(err, r#"field "b" is not set"#);
     }
 
     #[derive(SerifyModel, Debug, PartialEq)]

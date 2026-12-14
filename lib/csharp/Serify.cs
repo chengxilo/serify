@@ -857,7 +857,8 @@ public static class Worker
         var fm = new FieldMap();
         foreach (var sf in schema)
         {
-            if (!data.TryGetProperty(sf.Name, out var el)) continue;
+            if (!data.TryGetProperty(sf.Name, out var el))
+                throw new KeyNotFoundException($"field \"{sf.Name}\" is missing from the data");
             DecodeField(fm, sf, el);
         }
         return fm;
@@ -1132,7 +1133,8 @@ public static class Worker
         var out_ = new Dictionary<string, object?>();
         foreach (var sf in schema)
         {
-            if (!fm.Fields.TryGetValue(sf.Name, out var v)) continue;
+            if (!fm.Fields.TryGetValue(sf.Name, out var v))
+                throw new KeyNotFoundException($"field \"{sf.Name}\" is not set");
             out_[sf.Name] = EncodeField(sf, v);
         }
         return out_;

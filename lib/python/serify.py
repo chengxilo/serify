@@ -183,7 +183,7 @@ def decode_field_map(data: dict[str, Any], schema: _Schema) -> FieldMap:
         name: str = sf["name"]
         typ: str = sf["type"]
         if name not in data:
-            continue
+            raise ValueError(f"field {name!r} is missing from the data")
         _decode_field(fm, name, typ, sf, data[name])
     return fm
 
@@ -477,8 +477,8 @@ def encode_field_map(fm: FieldMap, schema: _Schema) -> dict[str, Any]:
     for sf in schema:
         name: str = sf["name"]
         if name not in fm._fields:
-            continue
-        out[name] = _encode_field(sf["type"], sf, fm._field(name))
+            raise ValueError(f"field {name!r} is not set")
+        out[name] = _encode_field(sf["type"], sf, fm._fields[name])
     return out
 
 

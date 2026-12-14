@@ -277,7 +277,7 @@ func DecodeFieldMap(raw map[string]json.RawMessage, schema []SchemaField) (*Fiel
 	for _, sf := range schema {
 		r, ok := raw[sf.Name]
 		if !ok {
-			continue
+			return nil, fmt.Errorf("field %q is missing from the data", sf.Name)
 		}
 		if err := decodeField(fm, sf, r); err != nil {
 			return nil, fmt.Errorf("field %s: %w", sf.Name, err)
@@ -650,7 +650,7 @@ func EncodeFieldMap(fm *FieldMap, schema []SchemaField) (map[string]any, error) 
 	for _, sf := range schema {
 		v, ok := fm.fields[sf.Name]
 		if !ok {
-			continue
+			return nil, fmt.Errorf("field %q is not set", sf.Name)
 		}
 		enc, err := encodeField(sf, v)
 		if err != nil {

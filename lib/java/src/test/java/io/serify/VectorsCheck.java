@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.NoSuchElementException;
 
 /**
  * Round-trips the vectors every library shares: decoding each wire value and
@@ -79,6 +80,28 @@ public final class VectorsCheck {
             failures += report("field \"gone\" not found".equals(message),
                     getter + " of a missing field throws, naming it", message);
         }
+        var twoFields = WorkerLib.parseSchemaNode(mapper.readTree(
+                "{\"type\":\"struct\",\"fields\":[{\"name\":\"a\",\"type\":\"uint32\"},{\"name\":\"b\",\"type\":\"string\"}]}"), "").fields;
+        String decodeMessage;
+        try {
+            WorkerLib.decodeFieldMap(mapper.readTree("{\"a\":5}"), twoFields);
+            decodeMessage = "returned";
+        } catch (NoSuchElementException e) {
+            decodeMessage = e.getMessage();
+        }
+        failures += report("field \"b\" is missing from the data".equals(decodeMessage),
+                "decoding data that lacks a field throws, naming it", decodeMessage);
+        var onlyA = new WorkerLib.FieldMap();
+        onlyA.setU32("a", 5);
+        String encodeMessage;
+        try {
+            WorkerLib.encodeFieldMap(onlyA, twoFields, mapper);
+            encodeMessage = "returned";
+        } catch (NoSuchElementException e) {
+            encodeMessage = e.getMessage();
+        }
+        failures += report("field \"b\" is not set".equals(encodeMessage),
+                "encoding a FieldMap that lacks a field throws, naming it", encodeMessage);
         var withNone = new WorkerLib.FieldMap();
         withNone.setOptionalString("note", null);
         failures += report(withNone.getOptionalString("note").isEmpty(),

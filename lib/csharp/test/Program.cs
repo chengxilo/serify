@@ -115,6 +115,30 @@ foreach (var (name, get) in new (string, Action<FieldMap>)[]
     }
     failures += Report(message == "field \"gone\" not found", $"{name} of a missing field throws, naming it", new[] { message });
 }
+using var twoFieldsDoc = JsonDocument.Parse(
+    """{"type":"struct","fields":[{"name":"a","type":"uint32"},{"name":"b","type":"string"}]}""");
+var twoFields = SchemaField.ParseNode(twoFieldsDoc.RootElement).Fields;
+using var onlyADoc = JsonDocument.Parse("""{"a":5}""");
+var onlyA = new FieldMap();
+onlyA.SetU32("a", 5);
+foreach (var (what, act, want) in new (string, Action, string)[]
+{
+    ("decoding data that lacks a field", () => Worker.DecodeFieldMap(onlyADoc.RootElement, twoFields), "field \"b\" is missing from the data"),
+    ("encoding a FieldMap that lacks a field", () => Worker.EncodeFieldMap(onlyA, twoFields), "field \"b\" is not set"),
+})
+{
+    string message;
+    try
+    {
+        act();
+        message = "returned";
+    }
+    catch (KeyNotFoundException e)
+    {
+        message = e.Message;
+    }
+    failures += Report(message == want, $"{what} throws, naming it", new[] { message });
+}
 var withNone = new FieldMap();
 withNone.SetOptionalString("note", null);
 failures += Report(withNone.GetOptionalString("note") is null, "an optional getter returns null for a present none",

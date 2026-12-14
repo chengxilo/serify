@@ -143,6 +143,21 @@ foreach (['getU32', 'getListU32', 'getStruct', 'getOptionalString', 'getMap'] as
         check($e->getMessage() === 'field "gone" not found', "$getter of a missing field throws, naming it");
     }
 }
+$twoFields = [['name' => 'a', 'type' => 'uint32'], ['name' => 'b', 'type' => 'string']];
+try {
+    Worker::decodeFieldMap(['a' => 5], $twoFields);
+    check(false, 'decoding data that lacks a field throws');
+} catch (\RuntimeException $e) {
+    check($e->getMessage() === 'field "b" is missing from the data', 'decoding data that lacks a field throws, naming it');
+}
+$onlyA = new FieldMap();
+$onlyA->setU32('a', 5);
+try {
+    Worker::encodeFieldMap($onlyA, $twoFields);
+    check(false, 'encoding a FieldMap that lacks a field throws');
+} catch (\RuntimeException $e) {
+    check($e->getMessage() === 'field "b" is not set', 'encoding a FieldMap that lacks a field throws, naming it');
+}
 $withNone = new FieldMap();
 $withNone->setOptionalString('note', null);
 check($withNone->getOptionalString('note') === null, 'an optional getter returns null for a present none');

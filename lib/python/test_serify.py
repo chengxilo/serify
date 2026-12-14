@@ -64,6 +64,20 @@ def test_forward_refs_resolve():
     assert hints["tags"] == list[str]
 
 
+def test_decode_of_data_missing_a_field_raises() -> None:
+    schema = [{"name": "a", "type": "uint32"}, {"name": "b", "type": "string"}]
+    with pytest.raises(ValueError, match="field 'b' is missing from the data"):
+        decode_field_map({"a": 5}, schema)
+
+
+def test_encode_of_a_field_map_missing_a_field_raises() -> None:
+    schema = [{"name": "a", "type": "uint32"}, {"name": "b", "type": "string"}]
+    fm = FieldMap()
+    fm.set_u32("a", 5)
+    with pytest.raises(ValueError, match="field 'b' is not set"):
+        encode_field_map(fm, schema)
+
+
 @pytest.mark.parametrize("getter", ["get_u32", "get_list_u32", "get_struct", "get_optional_string", "get_map"])
 def test_getter_of_a_missing_field_raises(getter: str) -> None:
     with pytest.raises(KeyError, match="field 'gone' not found"):
