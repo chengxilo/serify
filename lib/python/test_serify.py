@@ -97,6 +97,21 @@ def test_model_with_a_field_the_field_map_lacks_raises() -> None:
         Money.from_field_map(fm)
 
 
+def test_model_with_an_unsupported_field_type_raises() -> None:
+    @serify_model
+    @dataclass
+    class Stamp:
+        at: complex
+
+    with pytest.raises(TypeError, match="unsupported field type"):
+        Stamp(at=1j).to_field_map()
+
+
+def test_model_with_none_in_a_field_that_is_not_optional_raises() -> None:
+    with pytest.raises(ValueError, match="field 'currency' is None, but its type .* is not optional"):
+        Money(amount=5, currency=None).to_field_map()  # type: ignore[arg-type]
+
+
 def test_round_trip_scalars_and_rename():
     u = make_user()
     fm = u.to_field_map()

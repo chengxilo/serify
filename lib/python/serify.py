@@ -671,10 +671,13 @@ def _type_info(hint: Any) -> tuple[str, Any]:
         return ("string", None)
     if hint is bytes:
         return ("bytes", None)
+    if hint is bytearray:
+        return ("bytearray", None)
 
     # Map of known types
     _kind_map = {
         "int": "int64", "float": "float64", "bool": "bool", "str": "string", "bytes": "bytes",
+        "bytearray": "bytearray",
     }
     if isinstance(hint, str) and hint.lower() in _kind_map:
         return (_kind_map[hint.lower()], None)
@@ -688,7 +691,7 @@ def _type_info(hint: Any) -> tuple[str, Any]:
     # Optional (Union[X, None] / X | None)
     if _is_union_with_none(hint):
         inner = _unwrap_optional(args)
-        kind, _ = _type_info(inner) if inner else ("string", None)
+        kind, _ = _type_info(inner)
         if kind == "struct":
             return ("optional_struct", inner)
         elif kind == "string":
@@ -698,7 +701,9 @@ def _type_info(hint: Any) -> tuple[str, Any]:
 
     # list[X]
     if origin is list:
-        inner = args[0] if args else str
+        if not args:
+            raise TypeError("list needs an element type, as list[int]")
+        inner = args[0]
         if isinstance(inner, type) and hasattr(inner, "from_field_map"):
             return ("list_struct", inner)
         if inner in (str, int, float, bool, bytes):
@@ -710,15 +715,15 @@ def _type_info(hint: Any) -> tuple[str, Any]:
 
     # dict[str, X] → map
     if origin is dict:
-        val_inner = args[1] if len(args) > 1 else str
-        return ("map", val_inner)
+        if len(args) != 2:
+            raise TypeError("dict needs a key and a value type, as dict[str, int]")
+        return ("map", args[1])
 
     # Struct: any class with from_field_map
     if isinstance(hint, type) and hasattr(hint, "from_field_map"):
         return ("struct", hint)
 
-    # Fallback
-    return ("string", None)
+    raise TypeError(f"unsupported field type {hint!r}")
 
 
 def _is_union_with_none(hint: Any) -> bool:
@@ -847,45 +852,50 @@ _ACCESSOR_SUFFIX = {
 def _set_fm(fm: FieldMap, key: str, val: Any, hint: Any) -> None:
     """Set *val* into *fm* at *key* based on *hint*."""
     kind, extra = _type_info(hint)
+    if kind == "optional_string":
+        fm.set_optional_string(key, val)
+        return
+    if kind == "optional_struct":
+        fm.set_optional_struct(key, extra.to_field_map(val) if val is not None else None)
+        return
+    if val is None:
+        raise ValueError(f"field {key!r} is None, but its type {hint!r} is not optional")
     if kind in ("uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64"):
-        getattr(fm, f"set_{_ACCESSOR_SUFFIX[kind]}")(key, int(val) if val is not None else 0)
+        getattr(fm, f"set_{_ACCESSOR_SUFFIX[kind]}")(key, int(val))
     elif kind in ("float32", "float64"):
         getattr(fm, f"set_{_ACCESSOR_SUFFIX[kind]}")(key, val)
     elif kind in ("bool", "string"):
         getattr(fm, f"set_{kind}")(key, val)
     elif kind == "bytes":
-        fm.set_bytes(key, bytes(val) if isinstance(val, (bytes, bytearray)) else bytes(val or b""))
+        fm.set_bytes(key, bytes(val))
+    elif kind == "bytearray":
+        # Held, not copied: --audit looks for a serializer that writes to it.
+        fm.set_bytes(key, val)
     elif kind == "list_scalar":
-        fm._fields[key] = list(val or [])
-    elif kind == "optional_string":
-        fm.set_optional_string(key, val)
-    elif kind == "struct" and extra:
-        fm.set_struct(key, extra.to_field_map(val) if val else FieldMap())
-    elif kind == "list_struct" and extra:
-        fm.set_list_struct(key, [extra.to_field_map(x) for x in (val or [])])
-    elif kind == "optional_struct" and extra:
-        fm.set_optional_struct(key, extra.to_field_map(val) if val else None)
+        fm._fields[key] = list(val)
+    elif kind == "struct":
+        fm.set_struct(key, extra.to_field_map(val))
+    elif kind == "list_struct":
+        fm.set_list_struct(key, [extra.to_field_map(x) for x in val])
     elif kind == "map":
         _set_map_fm(fm, key, val, extra)
-    elif kind == "sum" and extra:
+    elif kind == "sum":
         _set_sum(fm, key, val, extra)
     else:
-        fm.set_string(key, str(val) if val is not None else "")
+        raise TypeError(f"field {key!r}: unsupported field type {hint!r}")
 
 
 def _set_map_fm(fm: FieldMap, key: str, val: Any, val_hint: Any) -> None:
     """Set a map<K,V> field, handling str→FieldValue conversion."""
-    out: dict[str, Any] = {}
-    if isinstance(val, dict):
-        for k, v in val.items():
-            out[str(k)] = _map_val(v, val_hint)
-    fm.set_map(key, out)
+    if not isinstance(val, dict):
+        raise TypeError(f"field {key!r} is a map, but holds {type(val).__name__}")
+    fm.set_map(key, {str(k): _map_val(v, val_hint) for k, v in val.items()})
 
 
 def _map_val(v: Any, val_hint: Any) -> Any:
     """Convert a Python value to a FieldMap-compatible value for map storage."""
     if isinstance(val_hint, type) and hasattr(val_hint, "to_field_map"):
-        return val_hint.to_field_map(v) if v else FieldMap()
+        return val_hint.to_field_map(v)
     if val_hint is int:
         return int(v)
     if val_hint is float:
@@ -893,7 +903,7 @@ def _map_val(v: Any, val_hint: Any) -> Any:
     if val_hint is bool:
         return bool(v)
     if val_hint is bytes:
-        return v if isinstance(v, (bytes, bytearray)) else bytes(v or b"")
+        return v if isinstance(v, (bytes, bytearray)) else bytes(v)
     return v
 
 
@@ -906,24 +916,24 @@ def _get_fm(fm: FieldMap, key: str, hint: Any) -> Any:
         return fm.get_bool(key)
     if kind == "string":
         return fm.get_string(key)
-    if kind == "bytes":
+    if kind in ("bytes", "bytearray"):
         return fm.get_bytes(key)
     if kind == "list_scalar":
         return list(fm._field(key))
     if kind == "optional_string":
         return fm.get_optional_string(key)
-    if kind == "struct" and extra:
+    if kind == "struct":
         return extra.from_field_map(fm.get_struct(key))
-    if kind == "list_struct" and extra:
+    if kind == "list_struct":
         return [extra.from_field_map(x) for x in fm.get_list_struct(key)]
-    if kind == "optional_struct" and extra:
+    if kind == "optional_struct":
         inner = fm.get_optional_struct(key)
         return extra.from_field_map(inner) if inner is not None else None
     if kind == "map":
         return _get_map_fm(fm, key, extra)
-    if kind == "sum" and extra:
+    if kind == "sum":
         return _get_sum(fm, key, extra)
-    return fm.get_string(key)
+    raise TypeError(f"field {key!r}: unsupported field type {hint!r}")
 
 
 def _get_map_fm(fm: FieldMap, key: str, val_hint: Any) -> dict[str, Any]:
@@ -938,9 +948,9 @@ def _get_map_fm(fm: FieldMap, key: str, val_hint: Any) -> dict[str, Any]:
 def _unmap_val(v: Any, val_hint: Any) -> Any:
     """Convert a FieldMap-compatible value back to Python."""
     if isinstance(val_hint, type) and hasattr(val_hint, "from_field_map"):
-        if v is None:
-            return val_hint()
-        return val_hint.from_field_map(v) if isinstance(v, FieldMap) else v
+        if not isinstance(v, FieldMap):
+            raise TypeError(f"a map value of {val_hint.__name__} must be a struct, got {type(v).__name__}")
+        return val_hint.from_field_map(v)
     return v
 
 
